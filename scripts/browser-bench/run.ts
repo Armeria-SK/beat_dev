@@ -75,7 +75,6 @@ function writeConfig(dataDir: string, port: number, model: string): void {
   config.routing.background = ['bench'];
   config.tools.browser.enabled = true;
   config.tools.browser.headless = true;
-  config.tools.browser.sites = [];
   config.tools.hooks = { preToolUse: [], postToolUse: [] };
   config.tools.policies = {};
   config.worker.curiosityPerDay = 0;
