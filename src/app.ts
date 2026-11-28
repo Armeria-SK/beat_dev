@@ -233,7 +233,7 @@ export class App {
     this.log = options.log ?? (line => process.stdout.write(`${line}\n`));
     this.#gitNoticeOff = setGitNotice(this.log);
     this.#impersonation = new SearchImpersonation({ log: this.log });
-    this.configStore = new ConfigStore(this.paths.config, { judgeOffAllowed: !dataHoldsInstall(this.paths) });
+    this.configStore = new ConfigStore(this.paths.config);
     const config = this.configStore.load();
     this.#reportDropped();
     ensureWorkspace(this.paths);
@@ -510,14 +510,14 @@ export class App {
     }
     this.#applied ||= json;
     this.#reportDropped();
-    if (this.notifications && this.configStore.takeJudgeOffBlocked()) {
+    if (this.notifications && this.configStore.takeJudgeDefaultOff()) {
       const language = languageOf(config);
-      this.log("[WARN] The settings file says to run without the judge (routing.judgeMode: off), but beat's data folder is beat's own folder or holds it, so the judge stays on. Start beat with a data folder elsewhere (--data-dir) to use it");
-      this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.judge_off_blocked.title'), body: taskText(language, 'notify.judge_off_blocked.body'), link: '#/settings', dedupKey: `judge-off-blocked:${this.bus.bootId}` });
+      this.log('[INFO] The judge is off (the default since the permissions update): actions the code cannot decide are checked with you, and no judge model is called. To use the judge, turn it on in Settings › Models (routing.judgeMode: on)');
+      this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.judge_default_off.title'), body: taskText(language, 'notify.judge_default_off.body'), link: '#/settings', dedupKey: `judge-default-off:${this.bus.bootId}` });
     }
     if (this.notifications && this.configStore.takeStartedOff()) {
       const language = languageOf(config);
-      this.log('[WARN] Started without the judge (routing.judgeMode: off in the settings file). Actions that would go to the judge run without a check. Turn the judge on in Settings › Models if you did not choose this');
+      this.log('[INFO] Started with the judge off (routing.judgeMode: off in the settings file). Actions the code cannot decide are checked with you, and no judge model is called');
       this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.judge_off_start.title'), body: taskText(language, 'notify.judge_off_start.body'), link: '#/settings', dedupKey: `judge-off-start:${this.bus.bootId}` });
     }
     if (this.notifications && this.configStore.takeJudgeOffRefused()) {

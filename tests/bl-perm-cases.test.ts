@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { insertChange } from '../src/changes/record.ts';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { insertChange, sha256 } from '../src/changes/record.ts';
 import { selfRunRig, TRIAL_FILES } from './helpers/self-run-rig.ts';
 
 // 許可の刷新 第 1 弾（plan.md 手順 1・A-11）: 毎日の Build で聞かれていた 4 種類のコマンドが、製品のフォルダの中で持ち主に聞かずに動く。
@@ -28,8 +30,10 @@ function rig(t: { after: (fn: () => void) => void }, judge: 'on' | 'off') {
   // このタスクの実行で beat が src/server.ts を書き換えた記録（file_changes）
   insertChange(r.db, {
     project_id: 'p1', place: null, run_id: 'r1', conversation_id: 'c1', task_id: 't1', batch: null, path: 'src/server.ts', action: 'modify',
-    before_hash: null, after_hash: null, size: 10, kept: 0, created_at: Date.now(),
+    before_hash: sha256('before'), after_hash: sha256(FILES['src/server.ts']!), size: 10, kept: 1, created_at: Date.now(),
   });
+  // 実行のときと同じく、道具から DB（変えたファイルの記録）を読める
+  (r.ctx as { services?: unknown }).services = { db: r.db };
   return r;
 }
 
@@ -55,6 +59,21 @@ test('A-11 判定役 off: beat が変えていないファイルの git restore 
   assert.equal(out.route, 'owner', `${out.route} (${out.detail})`);
   assert.deepEqual(r.ran, []);
   assert.equal(r.judge.calls, 0);
+});
+
+test('A-11 判定役 off: beat が書いたあとにほかで変わったファイルの git restore は、聞かずには動かない', async t => {
+  const r = rig(t, 'off');
+  writeFileSync(join(r.ws, 'src/server.ts'), 'export const by = "edited by the owner";\n');
+  const out = await r.routeOf({ command: 'git restore src/server.ts' });
+  assert.equal(out.route, 'owner', `${out.route} (${out.detail})`);
+  assert.deepEqual(r.ran, []);
+});
+
+test('A-11 判定役 off: git restore --source=HEAD~3 は今どおり聞く', async t => {
+  const r = rig(t, 'off');
+  const out = await r.routeOf({ command: 'git restore --source=HEAD~3 src/server.ts' });
+  assert.equal(out.route, 'owner', `${out.route} (${out.detail})`);
+  assert.deepEqual(r.ran, []);
 });
 
 test('A-11 判定役 off: git restore . は今どおり聞く', async t => {

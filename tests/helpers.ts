@@ -78,7 +78,8 @@ export function testConfig(): AppConfig {
       { id: 'claude-haiku', label: 'Claude Haiku 5.5', provider: 'anthropic', model: 'claude-haiku-5-5', maxOutputTokens: 8192, vision: true },
       { id: 'local', label: 'ローカル', provider: 'local', model: 'qwen3:32b', contextLength: 65536, maxOutputTokens: 8192, vision: false },
     ],
-    routing: { chat: ['claude-sonnet'], background: ['claude-haiku'], retriesPerModel: 2 },
+    // 判定役の既定は切（許可の刷新 第 1 弾）。今までの試験は判定役に回る動きを確かめているので、試験の設定ではオンと書く。既定の切を確かめる試験は鍵を消す
+    routing: { chat: ['claude-sonnet'], background: ['claude-haiku'], retriesPerModel: 2, judgeMode: 'on' },
     research: { when: 'off' },
   };
 }

@@ -116,10 +116,10 @@ const en = {
   'notify.task_failed': 'Task failed: {title}',
   'notify.skill_draft': 'Please review the skill draft: {name}',
   'notify.skill_auto': 'Skill registered without review',
-  'notify.judge_off_blocked.title': "The judge stays on: the data folder is beat's own folder or holds it",
-  'notify.judge_off_blocked.body': 'The settings file says to run without the judge, but that cannot be used while beat keeps its data in its own folder. Start beat with a data folder elsewhere (--data-dir) to use it',
+  'notify.judge_default_off.title': 'The judge is now off by default (no judge model is called)',
+  'notify.judge_default_off.body': 'beat now lets through only what the code can tell is safe and checks the rest with you, without calling a model. To keep using the judge, turn it on in Settings › Models',
   'notify.judge_off_start.title': 'Running without the judge (the settings file said so at start-up)',
-  'notify.judge_off_start.body': 'Actions that would go to the judge run without a check. If you did not choose this, turn the judge on in Settings and check what changed the file',
+  'notify.judge_off_start.body': 'Actions the code cannot tell are safe are checked with you, and no judge model is called. If you did not choose this, turn the judge on in Settings and check what changed the file',
   'notify.judge_off_file.title': 'The settings file was changed to run without the judge, so the judge was kept on',
   'notify.judge_off_file.body': 'This change did not come from beat. If you want to run without the judge, turn it off in Settings (or restart beat to use the file as written). If you did not change the file, check what did',
 

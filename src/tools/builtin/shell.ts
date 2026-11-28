@@ -19,6 +19,7 @@ import { outboundOf, placesOf, pushesOf, type Outbound } from '../hooks/outbound
 import { gitOutboundEnv, isolatedGit, memoGit, ownerHooksPathSet, type GitRun } from '../hooks/outbound-env.ts';
 import { productEnvPath, productEnvReader } from '../hooks/product-env.ts';
 import { productRunOf } from '../hooks/product-run.ts';
+import { changedByBeat } from '../../changes/record.ts';
 import { judgeFilesOf } from '../judge-files.ts';
 import { fixShellRefusal } from '../hooks/fix-guard.ts';
 import { broadPush, gitWithOutsidePath, linkOutOfCopy, mainWrites, namesMain, worktreeGitRefusal, WT_MAIN_PATH, WT_OUTSIDE_PATH, WT_PUSH_BEAT, WT_WRITE_MAIN } from '../hooks/worktree-git.ts';
@@ -205,6 +206,7 @@ function shellOutbound(command: string, statements: readonly StatementFacts[], c
   const outEnv = gitOutboundEnv({
     productRoot: ctx.project?.root, remotes: remotesOf(ctx), dataDir: ctx.paths.data, env, gitExe: gitExe ?? '', ...(git ? { git } : {}), language,
     ...(ctx.place && ctx.project?.root ? { workspaceRoots: [ctx.project.root] } : {}),
+    ...(ctx.project?.root && ctx.services?.db ? { isChanged: (path: string) => changedByBeat(ctx.services!.db!, { projectId: ctx.project!.id, root: ctx.project!.root!, taskId: ctx.task?.id ?? ctx.parent?.taskId, conversationId: ctx.conversationId }, path) } : {}),
     isCreated: path => {
       let yes = false;
       try { yes = ctx.isCreated?.(path) === true; } catch { yes = false; }

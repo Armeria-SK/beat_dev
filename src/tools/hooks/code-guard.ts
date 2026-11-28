@@ -485,11 +485,31 @@ function loopbackFindings(seg: Segment, ctx: CodeContext): CodeFinding[] {
 
 // ── R1.10 git の設定でコードを仕込む ──
 const SAFE_GIT_KEYS = new Set(['user.name', 'user.email']);
+// 値を次の語に取る大域の旗（git -C <dir> など）
+const GIT_GLOBAL_VALUE = new Set(['-C', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--attr-source']);
 function gitConfigFindings(seg: Segment, ctx: CodeContext): CodeFinding[] {
   if (seg.cmd !== 'git') return [];
   const a = seg.args;
-  const subAt = a.findIndex(x => !x.startsWith('-'));
-  const withC = a.some((x, i) => (x === '-c' || /^-c.+=/u.test(x)) && (subAt < 0 || i < subAt));
+  // サブコマンドの前の大域の旗を読む。-c の値（user.name=…）をサブコマンドと取り違えない（許可の刷新 第 1 弾 手順 5）
+  let subAt = -1;
+  let withC = false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const value = x === '-c' ? a[++i] : /^-c(.+)$/su.exec(x)?.[1];
+    if (x === '-c' || (value !== undefined && !x.startsWith('--'))) {
+      // 名前とメールだけの -c は、コードを仕込めない（commit の作者の名前）。ほかの鍵（core.*・alias.* など）は今どおり
+      const key = value?.includes('=') ? value.slice(0, value.indexOf('=')).toLowerCase() : '';
+      if (!SAFE_GIT_KEYS.has(key)) withC = true;
+      continue;
+    }
+    // --config-env は環境変数から設定を入れる。鍵にかかわらず今どおり
+    if (/^--config-env(?:=|$)/u.test(x)) { withC = true; if (x === '--config-env') i++; continue; }
+    if (GIT_GLOBAL_VALUE.has(x)) { i++; continue; }
+    if (x.startsWith('-')) continue;
+    subAt = i;
+    break;
+  }
+
   let writes = false;
   if (a[subAt] === 'config') {
     const rest = a.slice(subAt + 1);

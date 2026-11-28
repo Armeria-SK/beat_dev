@@ -5,6 +5,7 @@ import { Value } from '@sinclair/typebox/value';
 import { configText } from '../shared/messages/config.ts';
 import type { MessageParams } from '../shared/messages/define.ts';
 import { parseAllowEntry } from '../tools/hooks/allow-entry.ts';
+import { ruleErrors } from '../tools/permission-rules.ts';
 import { isEdgeExecutable } from '../shared/browser-path.ts';
 import { checkBaseUrl, isSafeOutboundUrl } from '../shared/url.ts';
 import { mcpToolName, MCP_NAME_MAX } from '../mcp/names.ts';
@@ -12,7 +13,7 @@ import { isSecretEnvName, takenKeyEnvs } from '../shared/provider-key.ts';
 import { TOOL_NAME_PATTERN } from '../tools/tool-policy.ts';
 import { DEFAULT_PROTECT_FILES } from '../tools/hooks/protect-files.ts';
 import { friendlyIssue } from './friendly.ts';
-import { dropLegacy } from './legacy.ts';
+import { dropLegacy, hasPermissionLegacy } from './legacy.ts';
 import { AppConfig, BuiltinHookConfig, CommandHookConfig, HookConfig as HookSchema, isRuntimeModel, MCP_ENV_NAME_PATTERN, MCP_HEADER_NAME_PATTERN, MCP_TOOL_KEY_PATTERN, providerOf, ToolsConfig as ToolsConfigSchema, type HookConfig, type ProviderConfig, type ProviderModelConfig, type ToolsConfig } from './schema.ts';
 
 const ToolsSchema = ToolsConfigSchema();
@@ -118,6 +119,7 @@ function findings(config: AppConfig): Finding[] {
   config.tools.shell.allow.forEach((entry, i) => {
     if (!parseAllowEntry(entry)) add('tools.shell.allow', `Entry ${i + 1} "${entry}" cannot be written this way. Write only a fixed command (a single statement with no quotes, variables, wildcards, substitutions, redirections or separators)`);
   });
+  for (const problem of ruleErrors(config.tools.permissions)) add('tools.permissions', problem);
   for (const name of Object.keys(config.tools.policies)) {
     if (!TOOL_NAME_PATTERN.test(name)) add('tools.policies', `"${name}" cannot be used as a tool name (it must start with a lowercase letter and contain only lowercase letters, digits and _, up to 64 characters)`);
   }
@@ -295,7 +297,7 @@ function fileStamp(path: string): string {
   return `${s.mtimeMs}:${s.size}`;
 }
 
-export const JUDGE_OFF_BLOCKED = "routing.judgeMode: the judge cannot be turned off while beat's data folder is beat's own folder or holds it. Start beat with a data folder elsewhere (--data-dir) first";
+
 
 export class ConfigStore {
   #cache: AppConfig | undefined;
@@ -305,10 +307,11 @@ export class ConfigStore {
   #rewritten: readonly string[] = [];
   #judgeOffRefused = false;
   #startedOff = false;
-  #offBlocked = false;
-  readonly #offAllowed: boolean;
+  #defaultOff = false;
+
+
   readonly path: string;
-  constructor(path: string, options: { judgeOffAllowed?: boolean } = {}) { this.path = path; this.#offAllowed = options.judgeOffAllowed ?? true; }
+  constructor(path: string) { this.path = path; }
 
   get lastError(): ConfigError | undefined { return this.#lastError; }
 
@@ -322,10 +325,11 @@ export class ConfigStore {
     return started;
   }
 
-  takeJudgeOffBlocked(): boolean {
-    const blocked = this.#offBlocked;
-    this.#offBlocked = false;
-    return blocked;
+  // 起動のとき、judgeMode が書かれていないので（既定で）切になった。今までオンで使っていた人に、起動のログで 1 行知らせる
+  takeJudgeDefaultOff(): boolean {
+    const defaultOff = this.#defaultOff;
+    this.#defaultOff = false;
+    return defaultOff;
   }
 
   takeJudgeOffRefused(): boolean {
@@ -362,14 +366,20 @@ export class ConfigStore {
       throw new ConfigError(`The settings file ${this.path} is not valid JSON. It was copied to ${this.path}.bak. Fix it, then start again`);
     }
     const config = parseConfig(raw);
-    if (!this.#offAllowed && config.routing.judgeMode === 'off') {
-      delete config.routing.judgeMode;
-      this.#offBlocked = true;
+    // 許可の刷新: 古い許可の鍵を移す前の設定ファイルの控えを 1 つ残す（最初の 1 回だけ。あとの読み込みでは上書きしない）
+    if (hasPermissionLegacy(raw)) { try { copyFileSync(this.path, `${this.path}.pre-permissions.bak`, constants.COPYFILE_EXCL); } catch { } }
+    // 判定役の既定は切（judgeMode が 'on' のときだけオン）。切は「コードで決め、決められなければ持ち主へ」なので、beat 自身のフォルダの中のデータでも切にできる
+    const off = (c: AppConfig): boolean => c.routing.judgeMode !== 'on';
+    if (!this.#cache && off(config)) {
+
+      // 起動のときに切なら、ログに 1 行知らせる（app.ts）。書かれていない（既定の切）かどうかも分ける
+      if (config.routing.judgeMode === undefined) this.#defaultOff = true;
+      else this.#startedOff = true;
     }
-    if (!this.#cache && config.routing.judgeMode === 'off') this.#startedOff = true;
-    if (this.#cache && this.#cache.routing.judgeMode !== 'off' && config.routing.judgeMode === 'off') {
-      if (this.#cache.routing.judgeMode === undefined) delete config.routing.judgeMode;
-      else config.routing.judgeMode = this.#cache.routing.judgeMode;
+    // 動いている間に、beat の外から設定ファイルでオンを切にした変更は使わない（画面から切るか、起動し直す）
+    if (this.#cache && !off(this.#cache) && off(config)) {
+      config.routing.judgeMode = 'on';
+
       this.#judgeOffRefused = true;
     }
     ({ dropped: this.#dropped, rewritten: this.#rewritten } = dropLegacy(raw));
@@ -399,7 +409,7 @@ export class ConfigStore {
 
   save(config: AppConfig): AppConfig {
     const parsed = parseConfig(config);
-    if (!this.#offAllowed && parsed.routing.judgeMode === 'off') throw new ConfigError('The settings were not saved', [JUDGE_OFF_BLOCKED]);
+
     if (existsSync(this.path)) {
       try { copyFileSync(this.path, `${this.path}.bak`); } catch { }
     }
