@@ -59,12 +59,12 @@ export const en = {
 
   // stage 10
   'access.shellEnabled': 'Turn the shell on',
-  'access.shellAllow': (command: string) => `Add to the commands that run without approval: ${command}`,
-  'access.shellAllowCode': 'This command will run code that beat can also rewrite (scripts, package.json scripts, tests and the like) without checking it',
-  'access.shellAsk': (command: string) => `Remove from the commands that ask for approval: ${command}`,
-  'access.shellDeny': (command: string) => `Remove from the blocked commands: ${command}`,
+  'access.ruleAllow': (rule: string) => `Allow without asking: ${rule}`,
+  'access.ruleAllowCode': 'This rule can run code that beat can also rewrite (scripts, package.json scripts, tests and the like) without checking it',
+  'access.ruleAsk': (rule: string) => `Stop asking first: ${rule}`,
+  'access.ruleDeny': (rule: string) => `Stop refusing: ${rule}`,
   'access.shellEnv': (name: string) => `Pass this environment variable to the shell: ${name}`,
-  'access.outside': 'Change shell commands that reach outside the allowed folders from "Block" to "Ask"',
+  'access.outside': 'Ask first about commands that reach outside the allowed folders, instead of refusing them (removes outside_roots)',
   'access.webFetch': 'Turn on fetching web pages',
   'access.webSearch': 'Turn on web search',
   'access.webSearchEngine': (engine: string) => `Also send web search queries to the search site "${engine}"`,
@@ -96,9 +96,7 @@ export const en = {
   'access.mcpToolLoosened': (id: string, tool: string) => `Loosen the declaration of the tool "${tool}" of the MCP server "${id}" (fewer cases ask for confirmation)`,
   'access.limitRaised': (key: string, from: number, to: number) => `Raise the limit "${key}" from ${from} to ${to}`,
   'access.browserEnabled': 'Turn on browser control (starts a browser used only by beat, which can open, read, click and type on pages)',
-  'access.browserSiteAdded': (site: string) => `Allow the browser to act on the site "${site}"`,
   'access.browserExecutable': 'Run the browser from a program at the path you specify (that program is started by beat and used to open, click and type on pages; Edge is not allowed)',
-  'access.browserSiteWidened': (site: string) => `Widen the sites the browser may act on to "${site}" (subdomains included)`,
   // p0-4
   // p0-7
   'settings.mcp.state.connecting': 'Connecting',

@@ -144,7 +144,10 @@ test('既定の触れないパス: 画面の DEFAULT_DENY は、サーバーの�
 
 test('foldersFromConfig: 設定から、読める形のフォルダだけを取り出す', () => {
   assert.deepEqual(foldersFromConfig({}), { roots: [], deny: [] });
-  assert.deepEqual(foldersFromConfig({ tools: { roots: [{ path: 'a', mode: 'read' }, { path: 1, mode: 'read' }, { path: 'b', mode: 'bad' }], deny: ['x', 2] } }), { roots: [{ path: 'a', mode: 'read' }], deny: ['x'] });
+  const permissions = { deny: ['file_read(x)', 'file_write(x)', 2, 'file_read(y/**)', 'shell_run(rm *)', 'web_fetch(domain:a.example)', 'outside_roots', 'file_read(', 'file_write(~/.ssh)', 'Read(z)'] };
+  assert.deepEqual(foldersFromConfig({ tools: { roots: [{ path: 'a', mode: 'read' }, { path: 1, mode: 'read' }, { path: 'b', mode: 'bad' }], permissions } }), { roots: [{ path: 'a', mode: 'read' }], deny: ['x', '~/.ssh', 'z'] },
+    '触れないパスは tools.permissions.deny の、ワイルドカードの無い file_read・file_write のパス（Claude Code の名前も受ける。重ねない・読めない行は飛ばす）');
+  assert.deepEqual(foldersFromConfig({ tools: { deny: ['old'] } }), { roots: [], deny: [] }, '古い鍵（tools.deny）は読まない（読み込みのときにサーバーが移す）');
 });
 
 test('画面が使う API: フォルダを保存すると config に残り、画面の読み取りで同じ値に戻る', async t => {

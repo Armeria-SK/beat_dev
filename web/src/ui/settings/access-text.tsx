@@ -15,9 +15,9 @@ export function accessText(t: Translate, a: Access): ReactNode {
     case 'root-added': return <>{t('folders.confirm.rootAdded', a.path, t(a.mode === 'write' ? 'folders.mode.write' : 'folders.mode.read'))}{broadNote(t, a.broad)}</>;
     case 'root-write': return <>{t('folders.confirm.rootWrite', a.path)}{broadNote(t, a.broad)}</>;
     case 'shell-enabled': return t('access.shellEnabled');
-    case 'shell-allow-added': return <>{t('access.shellAllow', a.command)}{a.runsCode && <span className="sk-warn">{t('access.shellAllowCode')}</span>}</>;
-    case 'shell-ask-removed': return t('access.shellAsk', a.command);
-    case 'shell-deny-removed': return t('access.shellDeny', a.command);
+    case 'rule-allow-added': return <>{t('access.ruleAllow', a.rule)}{a.runsCode && <span className="sk-warn">{t('access.ruleAllowCode')}</span>}</>;
+    case 'rule-ask-removed': return t('access.ruleAsk', a.rule);
+    case 'rule-deny-removed': return <>{t('access.ruleDeny', a.rule)}{a.builtin && <span className="sk-warn">{t('folders.confirm.denyBuiltin')}</span>}</>;
     case 'shell-env-added': return t('access.shellEnv', a.name);
     case 'outside-loosened': return t('access.outside');
     case 'web-fetch-on': return t('access.webFetch');
@@ -51,8 +51,6 @@ export function accessText(t: Translate, a: Access): ReactNode {
     case 'mcp-tool-loosened': return t('access.mcpToolLoosened', a.id, a.tool);
     case 'limit-raised': return t('access.limitRaised', a.key, a.from, a.to);
     case 'browser-enabled': return t('access.browserEnabled');
-    case 'browser-site-added': return t('access.browserSiteAdded', a.site);
-    case 'browser-site-widened': return t('access.browserSiteWidened', a.site);
     case 'browser-executable': return t('access.browserExecutable');
     case 'tool-policy-loosened': return t('access.toolPolicy', a.tool, t(POLICY_LABEL[a.from]), t(POLICY_LABEL[a.to]));
   }
