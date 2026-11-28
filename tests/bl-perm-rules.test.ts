@@ -105,3 +105,41 @@ test('A-14 ホスト: domain: はサブドメインも、domain:= はそのホ�
   assert.equal(decideByRules(set, { tool: 'web_fetch', hosts: ['docs.example.org'] }, ENV)?.list, 'allow');
   assert.equal(decideByRules(set, { tool: 'web_fetch', hosts: ['api.docs.example.org'] }, ENV), undefined);
 });
+
+// ── 項目 2: deny は、git の大域の旗がどこに挟まっていても勝つ。あとの deny-all が、読めないコマンドの ask に負けない ──
+
+test('A-14 deny: git の大域の旗（-C・--no-pager・-c k=v・--git-dir=）が挟まっても git push の deny に当たる（allow の git * に抜けない）', () => {
+  const set = compileRules({ allow: ['shell_run(git *)'], deny: ['shell_run(git push *)'] });
+  for (const command of [
+    'git push origin main', 'git -C . push origin main', 'git --no-pager push origin main', 'git -c user.name=x -c user.email=y push', 'git --git-dir=.git --work-tree=. push',
+    'git -C ../other -c core.pager=cat push --force', 'git -P push', 'GIT_TRACE=1 git push', 'echo hi && git -C . push',
+  ]) assert.equal(decideByRules(set, shell(command), ENV)?.list, 'deny', command);
+  assert.equal(decideByRules(set, shell('/usr/bin/git -C . push', 'bash'), ENV)?.list, 'deny');
+  assert.equal(decideByRules(set, shell('git.exe --no-pager push', 'powershell'), WIN)?.list, 'deny');
+  // 当てすぎない: サブコマンドが違うもの・引数の中に push があるだけのものは当たらない
+  for (const command of ['git status', 'git log --grep push', 'git commit -m push', 'git -C push status', 'git -C . pull', 'git pushx origin']) {
+    const hit = decideByRules(set, shell(command), ENV);
+    if (command === 'git -C push status') assert.equal(hit?.list, 'deny', '旗の値が push でも、聞く・断る側に倒す（当てすぎは許す）');
+    else assert.equal(hit?.list, 'allow', command);
+  }
+});
+
+test('A-14 deny: 旗の位置の寛容さは ask にも効き、* の無い決まりは語がちょうど同じとき（旗を飛ばしたあと）だけ', () => {
+  const set = compileRules({ ask: ['shell_run(npm publish *)', 'shell_run(git status)'], deny: ['shell_run(rm -rf *)'] });
+  assert.equal(decideByRules(set, shell('npm --prefix ./app publish --tag next'), ENV)?.list, 'ask');
+  assert.equal(decideByRules(set, shell('git -C . status'), ENV)?.list, 'ask', '旗を飛ばしたあとにちょうど同じ');
+  assert.equal(decideByRules(set, shell('git -C . status -s'), ENV), undefined, '* の無い決まりに、残りの語があれば当たらない');
+  assert.equal(decideByRules(set, shell('rm -f -rf build'), ENV)?.list, 'deny');
+  assert.equal(decideByRules(set, shell('rm build'), ENV), undefined);
+});
+
+test('A-14 順: 読めないコマンドの ask は、あとにある deny（deny-all を含む）や ask の決まりに負ける', () => {
+  const unreadable: CallFacts = { tool: 'shell_run', statements: null };
+  assert.equal(decideByRules(compileRules({ deny: ['Bash(rm *)', 'Bash'] }), unreadable, ENV)?.list, 'deny', '最初の shell の決まりで ask を返さず、あとの deny-all まで見る');
+  assert.equal(decideByRules(compileRules({ deny: ['Bash(rm *)', 'Bash'] }), shell('ls'), ENV)?.list, 'deny');
+  assert.equal(decideByRules(compileRules({ ask: ['Bash(npm publish *)'], deny: ['Bash'] }), unreadable, ENV)?.list, 'deny', 'ask の決まりの手前に deny-all があっても同じ');
+  assert.equal(decideByRules(compileRules({ deny: ['Bash(rm *)'], ask: ['shell_run'] }), unreadable, ENV)?.list, 'ask');
+  assert.equal(decideByRules(compileRules({ deny: ['Bash(rm *)'] }), unreadable, ENV)?.list, 'ask', '当たる決まりが読めない側にしか無いなら、今までどおり聞く');
+  assert.equal(decideByRules(compileRules({ deny: ['Bash(rm *)'] }), unreadable, ENV)?.rule, 'Bash(rm *)');
+  assert.equal(decideByRules(compileRules({ allow: ['Bash'], deny: ['file_read(~/.ssh)'] }), unreadable, ENV)?.list, 'allow', 'シェルの語の決まりが無ければ、読めなくても allow の *（道具ごと）は効く');
+});

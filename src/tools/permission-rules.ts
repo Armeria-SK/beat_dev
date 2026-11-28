@@ -170,27 +170,45 @@ const PROGRAM_EXT = /\.(?:exe|cmd|bat|com|ps1)$/iu;
 const programName = (text: string): string => (text.replaceAll('\\', '/').split('/').pop() ?? text).replace(PROGRAM_EXT, '');
 
 // 語の並びの頭と比べる。
-// strict（allow）: どの語も、ふつうの語（変数・ワイルドカード・~ なし）で、コマンドの名前は引用符も無いこと。名前は Windows では大文字小文字を問わない。
-// 緩い（deny・ask）: 引用符を外した値で比べ、コマンドの名前はパスと拡張子を外して比べる。変数の語は「当たるかもしれない」ので当たりにする（聞く・断る側に倒す）
+// strict（allow）: どの語も、ふつうの語（変数・ワイルドカード・~ なし）で、コマンドの名前は引用符も無いこと。名前は Windows では大文字小文字を問わない。語の位置で比べる（旗が挟まれば当てない）
+// 緩い（deny・ask）: 引用符を外した値で比べ、コマンドの名前はパスと拡張子を外して比べる。変数の語は「当たるかもしれない」ので当たりにする（聞く・断る側に倒す）。
+//   決まりの語のあいだに、旗（- で始まる語）と、旗のすぐあとの 1 語（旗の値）が挟まっていても飛ばして比べる（git -C . push・git --no-pager push・git -c k=v push が git push の deny を抜けない）
+function looseWords(rule: PermissionRule, got: readonly Word[], windows: boolean): boolean {
+  const want = rule.words ?? [];
+  if (!got.length || !want.length) return false;
+  const head = got[0]!;
+  if (!head.dynamic && !head.glob) {
+    const name = programName(head.text);
+    if (!(windows ? name.toLowerCase() === want[0]!.toLowerCase() : name === want[0])) return false;
+  }
+  let at = 1;
+  for (let k = 1; k < want.length; k++) {
+    let valueNext = false;
+    for (;;) {
+      const w = got[at];
+      if (!w) return false;
+      if (w.dynamic || w.glob || w.text === want[k]) { at++; break; }
+      if (w.text.startsWith('-')) { valueNext = true; at++; continue; }
+      if (valueNext) { valueNext = false; at++; continue; }
+      return false;
+    }
+  }
+  return rule.rest === true || at === got.length;
+}
+
 function wordsMatch(rule: PermissionRule, words: readonly string[] | readonly Word[], strict: boolean, windows: boolean): boolean {
   const want = rule.words ?? [];
   const got = words as readonly Word[];
+  if (!strict) return looseWords(rule, got, windows);
   if (got.length < want.length) return false;
   if (!rule.rest && got.length !== want.length) return false;
   for (let i = 0; i < want.length; i++) {
     const w = got[i]!;
-    if (strict) {
-      if (w.kind !== 'plain' || w.dynamic || w.glob || w.home || (i === 0 && w.quoted)) return false;
-      const same = i === 0 && windows ? w.text.toLowerCase() === want[i]!.toLowerCase() : w.text === want[i];
-      if (!same) return false;
-    } else {
-      if (w.dynamic || w.glob) continue;
-      const text = i === 0 ? programName(w.text) : w.text;
-      const same = i === 0 && windows ? text.toLowerCase() === want[i]!.toLowerCase() : text === want[i];
-      if (!same) return false;
-    }
+    if (w.kind !== 'plain' || w.dynamic || w.glob || w.home || (i === 0 && w.quoted)) return false;
+    const same = i === 0 && windows ? w.text.toLowerCase() === want[i]!.toLowerCase() : w.text === want[i];
+    if (!same) return false;
   }
-  if (strict && rule.rest) {
+  if (rule.rest) {
     // 残りの語にコードの塊（スクリプトブロック・括弧の式・splat）があれば、当てない
     for (let i = want.length; i < got.length; i++) if (got[i]!.kind !== 'plain') return false;
   }
@@ -217,19 +235,21 @@ export interface RuleHit { list: RuleList; rule: string }
 // deny → ask → allow の順に見る。当たりが無ければ undefined（あとはモードで決める）
 export function decideByRules(set: RuleSet, facts: CallFacts, env: MatchEnv): RuleHit | undefined {
   const own = (rule: PermissionRule) => rule.tools.has(facts.tool);
+  // 読めないコマンドは、deny・ask の語の決まりに当たるかもしれない: 聞く側（ask）に倒す。ただし最後まで見てから（あとの deny・ask の決まりに当たれば、そちらが先）。deny で断るのは読めたものだけ
+  let unreadable: string | undefined;
   for (const list of ['deny', 'ask'] as const) {
     for (const rule of set[list]) {
       if (!own(rule)) continue;
       if (rule.kind === 'any') return { list, rule: rule.text };
       if (rule.kind === 'shell') {
-        // 読めないコマンドは、deny・ask の決まりに当たるかもしれない: 聞く側（ask）に倒す。deny で断るのは読めたものだけ
-        if (facts.statements === null) return { list: 'ask', rule: rule.text };
-        if (facts.statements && shellLoose(rule, facts.statements, env.windows)) return { list, rule: rule.text };
+        if (facts.statements === null) unreadable ??= rule.text;
+        else if (facts.statements && shellLoose(rule, facts.statements, env.windows)) return { list, rule: rule.text };
       } else if (rule.kind === 'path') {
         if ((facts.paths ?? []).some(path => pathMatches(rule, path, env))) return { list, rule: rule.text };
       } else if ((facts.hosts ?? []).some(host => hostMatches(rule, host))) return { list, rule: rule.text };
     }
   }
+  if (unreadable !== undefined) return { list: 'ask', rule: unreadable };
   const allows = set.allow.filter(own);
   if (!allows.length) return undefined;
   const any = allows.find(rule => rule.kind === 'any');

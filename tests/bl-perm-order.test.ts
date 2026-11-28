@@ -16,8 +16,9 @@ test('A-14 順: deny は allow に勝つ（git * を allow、git push * を deny
   const r = rig(t, { allow: ['shell_run(git *)'], deny: ['shell_run(git push *)'] });
   const out = await r.call('shell_run', { command: 'git push origin main' });
   assert.equal(out.decision, 'deny', out.output.content);
-  assert.equal(out.decidedBy, 'rule-deny');
-  assert.match(out.output.content, /git push \*/u);
+  // 旗の無い push は、シェルの見張りが持つ同じ決まりの語の頭の比べ（builtin）が先に断る。決まり（rule-deny）で断るのは旗を挟んだ形（下の試験）
+  assert.equal(out.decidedBy, 'builtin');
+  assert.match(out.output.content, /git push/u);
   assert.deepEqual(r.ran, []);
   assert.equal(r.pending.list({ status: 'waiting' }).length, 0);
 });
@@ -70,5 +71,35 @@ test('A-14 順: allow の決まりが覆わないつないだ文は、決まり�
   const r = rig(t, { allow: ['shell_run(git restore *)'] });
   const out = await r.call('shell_run', { command: 'git restore src/cli.ts; git clean -fdx' });
   assert.notEqual(out.decidedBy, 'rule-allow', out.output.content);
+  assert.deepEqual(r.ran, []);
+});
+
+test('A-14 順: git の大域の旗を挟んでも deny は勝つ（git -C . push・--no-pager push・-c k=v push・--git-dir= push）', async t => {
+  const r = rig(t, { allow: ['shell_run(git *)'], deny: ['shell_run(git push *)'] });
+  for (const command of ['git -C . push origin main', 'git --no-pager push origin main', 'git -c core.pager=cat push', 'git --git-dir=.git push']) {
+    const out = await r.call('shell_run', { command });
+    assert.equal(out.decision, 'deny', `${command}: ${out.output.content}`);
+    assert.equal(out.decidedBy, 'rule-deny', command);
+  }
+  assert.deepEqual(r.ran, []);
+  assert.equal(r.pending.list({ status: 'waiting' }).length, 0);
+});
+
+test('A-14 順: git の旗を挟んだ ask の決まりも聞く。deny のサブコマンドが違えば当てすぎない', async t => {
+  const r = rig(t, { allow: ['shell_run(git *)'], ask: ['shell_run(git reset *)'], deny: ['shell_run(git push *)'] });
+  const asked = await r.call('shell_run', { command: 'git -C . reset --hard HEAD~1' });
+  assert.equal(asked.decidedBy, 'pending', asked.output.content);
+  assert.deepEqual(r.ran, []);
+  const out = await r.call('shell_run', { command: 'git -C . status' });
+  assert.equal(out.decision, 'allow', out.output.content);
+  assert.equal(out.decidedBy, 'rule-allow');
+  assert.deepEqual(r.ran, ['git -C . status']);
+});
+
+test('A-14 順: 個別の deny のあとに deny-all があっても、どのコマンドも断る', async t => {
+  const r = rig(t, { deny: ['shell_run(rm *)', 'shell_run'] });
+  const out = await r.call('shell_run', { command: 'echo hi' });
+  assert.equal(out.decision, 'deny', out.output.content);
+  assert.equal(out.decidedBy, 'rule-deny');
   assert.deepEqual(r.ran, []);
 });
