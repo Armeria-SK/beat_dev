@@ -16,7 +16,7 @@ import { OPENAI_URL } from '../onboarding-steps.ts';
 import { planKeyFor } from './commit.ts';
 import { CommitField, Group, ListField, NumberField, Row, SecretField, Seg, Select, Switch, useSet, type Option } from './controls.tsx';
 import { RuntimeModelPill, RuntimesGroup } from './runtimes.tsx';
-import { JUDGE_OFF, judgeBackups, judgeChoice, judgeIsOff, keyLine, lastChecked, modelReach, moveItem, providerReach, rolesOf, scoutBackups, scoutChoice, scoutEffort, setConversation, setFallback, setJudge, setScout, setScoutEffort, type ModelReach } from './view.ts';
+import { judgeBackups, judgeChoice, judgeIsOff, keyLine, lastChecked, modelReach, moveItem, providerReach, rolesOf, scoutBackups, scoutChoice, scoutEffort, setConversation, setFallback, setJudge, setJudgeOn, setScout, setScoutEffort, type ModelReach } from './view.ts';
 
 type Json = Record<string, any>;
 type T = ReturnType<typeof useT>;
@@ -399,7 +399,8 @@ export function ModelsPanel() {
         </Row>
         <Row k="roles:judge" title={t('ui.set.models.judge')} desc={judgeIsOff(ctx.config) ? t('ui.set.models.judgeOffDesc') : t('ui.set.models.judgeDesc')}
           below={backups.length > 0 && <span className="bt-meta">{t('ui.set.models.judgeBackups', backups.map(modelName).join(', '))}</span>}>
-          <Select value={judgeChoice(ctx.config)} options={[{ value: '', label: t('ui.set.models.judgeSame') }, ...providerOptions, { value: JUDGE_OFF, label: t('ui.set.models.judgeOff') }]} label={t('ui.set.models.judge')} onChange={id => void ctx.commit('roles:judge', c => setJudge(c, id))} />
+          <Switch checked={!judgeIsOff(ctx.config)} label={t('ui.set.models.judge')} disabled={ctx.busy !== null} onChange={on => void ctx.commit('roles:judge', c => setJudgeOn(c, on))} />
+          <Select value={judgeChoice(ctx.config)} options={[{ value: '', label: t('ui.set.models.judgeSame') }, ...providerOptions]} label={t('ui.set.models.judgeModel')} onChange={id => void ctx.commit('roles:judge', c => setJudge(c, id))} />
         </Row>
         <Row k="roles:fallback" title={t('ui.set.models.fallback')} desc={t('ui.set.models.fallbackDesc')}
           below={<OrderList k="fallback" ids={roles.fallback} label={t('ui.set.models.fallback')} models={models.filter(m => m.id !== roles.conversation && !isRuntimeEntry(m))} onChange={ids => void ctx.commit('roles:fallback', c => setFallback(c, ids))} />} />

@@ -25,7 +25,6 @@ export type Access =
   | { kind: 'web-search-on' }
   // 検索の問いを送る先（tools.web.engines）を足す。外す・並べ替えるだけなら数えない
   | { kind: 'web-search-engine-added'; engine: string }
-  | { kind: 'judge-off' }
   | { kind: 'skills-auto-register' }
   | { kind: 'hook-added'; stage: HookStage; hook: HookSummary }
   | { kind: 'hook-edited'; stage: HookStage; hook: HookSummary }
@@ -321,7 +320,6 @@ export function accessWidening(before: Config, after: Config): Access[] {
   const engines = (web: unknown): string[] => (Array.isArray(obj(web).engines) ? strings(obj(web).engines) : [...DEFAULT_SEARCH_ENGINES]);
   for (const engine of added(engines(bt.web), engines(at.web))) out.push({ kind: 'web-search-engine-added', engine });
   if (obj(before.skills).askBeforeRegister !== false && obj(after.skills).askBeforeRegister === false) out.push({ kind: 'skills-auto-register' });
-  if (obj(before.routing).judgeMode !== 'off' && obj(after.routing).judgeMode === 'off') out.push({ kind: 'judge-off' });
   out.push(...hookChanges(before, after, 'preToolUse'), ...hookChanges(before, after, 'postToolUse'));
   out.push(...providerChanges(before, after));
   out.push(...toolPolicyChanges(before, after));
