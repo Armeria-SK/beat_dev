@@ -91,6 +91,8 @@ export interface PreCheck {
   readPaths?: string[];
   pushes?: Array<{ dir: string | null; parsed?: boolean }>;
   gitStaging?: true;
+  // シェル: どの文も、beat が書いたファイルを名指しで戻すだけの git restore（outbound.ts の onlyBeatOwnRestores）。判定役が切のとき、list.git_moves の確かめの種類 code を通してよい条件
+  ownRestore?: true;
   reasonKeys?: string[];
   productRun?: 'product-code' | 'product-git';
   ownerReason?: string;

@@ -536,6 +536,8 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
     return done();
   }
   if (!classified.statements.length) add('deny', say('guard.no_command'));
+  // 読むだけの foreach（決まった文字の並びを回る）は、値ごとに書き下した文として、ふつうのパスの読みで調べている。ループの形そのものは一覧に無いので、ふつうの確かめを 1 つ付ける
+  if (classified.statements.some(st => st.fromLoop === true)) add('ask', say('list.loop_read'));
 
   const reasonText = (r: Reason): string => (r.key.startsWith('ask.') ? text('guard.needs_approval', { reason: text(r.key) }) : text(r.key, r.params));
   const fromReason = (r: Reason): Said => ({ key: r.id ?? r.key, text: reasonText(r) });

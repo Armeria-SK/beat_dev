@@ -16,7 +16,7 @@ import { DEV_RUNNERS, NODE_SKIP_FLAG } from '../hooks/decision-order.ts';
 import { isInterpreter, packageScriptName, packageScriptView, PWSH_FILE_FLAG, selfTouchMarkers, type BeatPorts } from '../hooks/code-guard.ts';
 import { expandPath, isInside, placePath } from '../hooks/scope.ts';
 import { checkShellCommand, type CheckedPath, type StatementFacts } from '../hooks/shell-guard.ts';
-import { outboundOf, placesOf, pushesOf, type Outbound } from '../hooks/outbound.ts';
+import { onlyBeatOwnRestores, outboundOf, placesOf, pushesOf, type Outbound } from '../hooks/outbound.ts';
 import { gitOutboundEnv, isolatedGit, memoGit, ownerHooksPathSet, type GitRun } from '../hooks/outbound-env.ts';
 import { productEnvPath, productEnvReader } from '../hooks/product-env.ts';
 import { productRunOf } from '../hooks/product-run.ts';
@@ -202,7 +202,7 @@ function remotesOf(ctx: ToolContext): Remote[] | undefined {
   try { return parseRemotes(ctx.services?.projects?.get(ctx.project.id)?.remotes); } catch { return []; }
 }
 
-function shellOutbound(command: string, statements: readonly StatementFacts[], ctx: ToolContext, env: Record<string, string>, gitExe: string | undefined, git: GitRun | undefined, language: Language, created: Set<string>): Outbound | undefined {
+function shellOutbound(command: string, statements: readonly StatementFacts[], ctx: ToolContext, env: Record<string, string>, gitExe: string | undefined, git: GitRun | undefined, language: Language, created: Set<string>, own: { restore: boolean }): Outbound | undefined {
   if (!statements.length) return { kind: 'send', reason: outboundText(language, 'send.unknown_command', { cmd: command.trim().slice(0, 80) }), targets: [] };
   const outEnv = gitOutboundEnv({
     productRoot: ctx.project?.root, remotes: remotesOf(ctx), dataDir: ctx.paths.data, env, gitExe: gitExe ?? '', ...(git ? { git } : {}), language,
@@ -215,7 +215,10 @@ function shellOutbound(command: string, statements: readonly StatementFacts[], c
       return yes;
     },
   });
-  try { return outboundOf({ tool: 'shell', statements }, outEnv); } catch (error) {
+  try {
+    own.restore = onlyBeatOwnRestores(statements, outEnv);
+    return outboundOf({ tool: 'shell', statements }, outEnv);
+  } catch (error) {
     return { kind: 'send', reason: outboundText(language, 'send.unknown_command', { cmd: `${command.trim().slice(0, 60)} (${(error as Error).message.slice(0, 60)})` }), targets: [] };
   }
 }
@@ -506,7 +509,8 @@ export function shellPreCheck(input: ShellInput, ctx: ToolContext): PreCheck {
   const paths = approvalPaths(verdict.paths);
   const pathsMore = approvalPathsMore(verdict.paths);
   const created = new Set<string>();
-  const outbound = verdict.decision === 'deny' ? undefined : shellOutbound(input.command, verdict.statements, ctx, childEnv, gitExe, git, language, created);
+  const own = { restore: false };
+  const outbound = verdict.decision === 'deny' ? undefined : shellOutbound(input.command, verdict.statements, ctx, childEnv, gitExe, git, language, created, own);
   const places = placesOf(verdict.statements, cwd.cwd);
   const pushes = pushesOf(verdict.statements, verdict.reasonKeys);
   if (input.background === true && pushes.length) return { decision: 'deny', reasons: [guardText(language, 'shell.background_push')] };
@@ -534,7 +538,7 @@ export function shellPreCheck(input: ShellInput, ctx: ToolContext): PreCheck {
   const runFacts = pushed ? { ownerReason: 'files' in pushed ? pendingText('en', 'owner_protected_push', { files: pushed.files.join('; ') }) : pendingText('en', 'owner_push_unchecked') }
     : run && 'run' in run ? { productRun: run.run } : run && 'secret' in run ? { ownerReason: pendingText('en', 'owner_secret_commit', { path: run.secret }) }
     : run && 'secretMessage' in run ? { ownerReason: pendingText('en', 'owner_secret_message') } : {};
-  const effects = { writes: verdict.writes, cwd: cwd.cwd, readPaths, ...ruleShapeField(verdict.decision, verdict.statements, ctx.project?.root, outbound, { scripts: verdict.scripts, ownHooksDir: verdict.ownHooksDir, git, ownerHooks, config: ctx.config }), ...(outbound ? { outbound } : {}), ...(places.length ? { places } : {}), ...(pushes.length ? { pushes } : {}), ...(gitStagingOnly(verdict.statements) ? { gitStaging: true as const } : {}), ...(created.size ? { created: [...created].sort() } : {}) };
+  const effects = { writes: verdict.writes, cwd: cwd.cwd, readPaths, ...ruleShapeField(verdict.decision, verdict.statements, ctx.project?.root, outbound, { scripts: verdict.scripts, ownHooksDir: verdict.ownHooksDir, git, ownerHooks, config: ctx.config }), ...(outbound ? { outbound } : {}), ...(places.length ? { places } : {}), ...(pushes.length ? { pushes } : {}), ...(gitStagingOnly(verdict.statements) ? { gitStaging: true as const } : {}), ...(own.restore ? { ownRestore: true as const } : {}), ...(created.size ? { created: [...created].sort() } : {}) };
   const codeTouch = verdict.decision === 'deny' ? undefined : installTouchOf(verdict.statements, ctx.policy, cwd.cwd);
   if (codeTouch && !verdict.onceOnly) return { decision: 'ask', reasons: [guardText(language, 'code.self_touch', { markers: codeTouch }), ...verdict.reasons], reasonKeys: ['code.self_touch', ...verdict.reasonKeys], details, paths, pathsMore, askKinds: [...new Set([...verdict.askKinds, 'code' as const])], ...(verdict.fetched ? { fetched: true } : {}), ...effects };
   if (!verdict.onceOnly || verdict.decision === 'deny') return { decision: verdict.decision, reasons: verdict.reasons, reasonKeys: verdict.reasonKeys, details, paths, pathsMore, ...(verdict.decision === 'ask' ? { askKinds: verdict.askKinds } : {}), ...(verdict.fetched ? { fetched: true } : {}), ...effects, ...runFacts };

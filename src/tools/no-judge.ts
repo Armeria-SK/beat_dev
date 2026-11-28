@@ -42,7 +42,9 @@ export function decidesWithoutJudge(input: NoJudgeInput): boolean {
   if (first.judgeFiles !== undefined || first.preview?.length) return false;
   const keys = first.reasonKeys ?? [];
   if (!keys.length || !keys.every(key => NO_JUDGE_SAFE_KEYS.has(key))) return false;
-  if (![...input.askKinds].every(kind => NO_JUDGE_SAFE_KINDS.has(kind))) return false;
+  // 確かめの種類 code は、どの文も「beat が書いたファイルを名指しで戻すだけの git restore」で、理由が git の作業ツリー・索引の書き込みだけのときに限って通す（list.git_moves は、指示ファイルを書き換えうるので種類が code）
+  const ownRestore = first.ownRestore === true && first.outbound === undefined && keys.every(key => key === 'list.git_moves' || key === 'list.git_write');
+  if (![...input.askKinds].every(kind => NO_JUDGE_SAFE_KINDS.has(kind) || (kind === 'code' && ownRestore))) return false;
   if ((first.pathsMore ?? 0) > 0) return false;
   for (const p of first.paths ?? []) if (!p.path || !insideAny(p.path, roots)) return false;
   for (const path of [...(first.writes ?? []), ...(first.places ?? []), ...(first.readPaths ?? [])]) if (!insideAny(path, roots)) return false;

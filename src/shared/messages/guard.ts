@@ -78,6 +78,7 @@ const en = {
   'list.header': 'The {header} header of {cmd} can pass off the destination and reach the API of beat itself, so it is checked',
   'list.send': 'This form sends data out ({cmd})',
   'list.read_dynamic': 'The path to read is unknown (a variable or an expansion: {input})',
+  'list.loop_read': 'It repeats read-only commands over a fixed list of files (each file is checked as a path to read)',
   'list.wild_many': 'The wildcard matches too many items to check them all ({input})',
   'list.cwd_unknown': 'The working folder is unknown (after cd with a variable, for example), so the relative path {input} cannot be checked',
   'lex.denied': 'The way it is written cannot be judged: {detail}. Write it more simply, or put it in a script file and run that (the contents are shown for your check)',

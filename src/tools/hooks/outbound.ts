@@ -345,6 +345,18 @@ function beatOwnRestore(argWords: StatementFacts['words'], st: StatementFacts, e
   return named.every(text => text !== '.' && !text.startsWith(':') && !/[*?[]/u.test(text) && env.isChanged!(resolve(st.cwd!, text)));
 }
 
+// どの文も、beat が書いたファイルを名指しで戻すだけの git restore か（旗なしの git・パイプ・リダイレクト・変数なし）。判定役が切のとき、確かめの種類 code の list.git_moves を通してよい条件に使う
+export function onlyBeatOwnRestores(statements: readonly StatementFacts[], env: OutboundEnv): boolean {
+  const all = flatten(statements);
+  if (!all.length) return false;
+  return all.every(st => {
+    if (st.program !== 'git' || st.gitGlobal.length > 0 || st.inner !== undefined || st.unknownInner !== undefined || st.shapes.length > 0 || st.env.length > 0) return false;
+    if (st.code.length > 0 || st.codeDynamic || st.redirected === true || st.piped === true) return false;
+    const sub = st.words[1];
+    return sub !== undefined && !sub.dynamic && sub.text === 'restore' && beatOwnRestore(st.words.slice(2), st, env);
+  });
+}
+
 function deleteHit(targets: StatementFacts['targets'], env: OutboundEnv): Hit | undefined {
   const known = targets.flatMap(t => (t.path ? [t.path] : []));
   if (!env.productRoot) return hit('delete', 'delete.no_product', {}, known);
