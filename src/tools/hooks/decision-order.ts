@@ -82,6 +82,29 @@ export function nodeFileIndex(program: string, args: ReadonlyArray<{ text: strin
   return at;
 }
 
+// 先に読み込むコードのファイル（--import・--require・-r の値）として認める形: 製品のコードのファイルの名前だけ（data: や https: の URL・パッケージの名前は外す）
+export const NODE_PRELOAD_FILE = /^(?![A-Za-z][A-Za-z0-9+.-]*:)[A-Za-z0-9_./\\-]+\.(?:js|mjs|cjs|ts|mts|cts)$/u;
+
+// node の試験の形: node [決まった旗 | --import <ファイル> | --require <ファイル> | -r <ファイル>]... --test [ファイル]...
+// 形に合えば、先に読み込むファイルと試験のファイルを返す。ほかの旗があれば undefined
+export function nodeTestParts<W extends { text: string }>(args: readonly W[]): { preloads: W[]; files: W[] } | undefined {
+  const preloads: W[] = [];
+  let at = 0;
+  while (at < args.length && args[at]!.text !== '--test') {
+    const t = args[at]!.text;
+    const joined = /^(--import|--require)=(.+)$/su.exec(t);
+    if (joined) { preloads.push({ ...args[at]!, text: joined[2]! }); at++; continue; }
+    const next = args[at + 1];
+    if (/^(?:--import|--require|-r)$/u.test(t) && next !== undefined && !next.text.startsWith('-')) { preloads.push(next); at += 2; continue; }
+    if (NODE_SKIP_FLAG.test(t)) { at++; continue; }
+    return undefined;
+  }
+  if (args[at]?.text !== '--test') return undefined;
+  const files = args.slice(at + 1);
+  if (files.some(w => w.text.startsWith('-'))) return undefined;
+  return { preloads, files };
+}
+
 // どれも、あとで起こすプロセスの起動時に読み込まれ、コードを動かせる（NODE_OPTIONS=--require ./put.js など）。NODE_ENV のような設定だけの値は含めない
 export const CODE_ENV = new RegExp(`^(?:${[
   'NODE_OPTIONS', 'NODE_PATH', 'BASH_ENV', 'ENV', 'PYTHONSTARTUP', 'PYTHONPATH', 'PYTHONHOME', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT', 'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH',

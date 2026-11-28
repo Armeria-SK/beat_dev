@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync, readFileSync, statSync, type Dirent } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { GIT_IDENTITY } from './allowlist-git.ts';
-import { DEV_RUNNERS, GIT_IDENTITY_KEY, nodeFileIndex, PRODUCT_CODE_KEYS, SERVICE_PROGRAMS } from './decision-order.ts';
+import { DEV_RUNNERS, GIT_IDENTITY_KEY, NODE_PRELOAD_FILE, nodeFileIndex, nodeTestParts, PRODUCT_CODE_KEYS, SERVICE_PROGRAMS } from './decision-order.ts';
 import { sanitizeModelInputText } from '../../shared/redaction.ts';
 import { definesCommand } from './outbound.ts';
 import { isInside, isSecretPath, realish } from './scope.ts';
@@ -289,8 +289,10 @@ export function productRunOf(input: ProductRunInput): ProductRunResult {
       if (!file || !inside(root, resolve(st.cwd!, file))) return undefined;
     }
     if (own.has('list.node_test')) {
-      const [flag, ...files] = st.words.slice(1);
-      if (!flag || flag.dynamic || flag.text !== '--test' || files.some(w => w.dynamic || w.glob || !plainPathInside(w.text, st.cwd!, root))) return undefined;
+      // 先に読み込むファイル（--import など）も試験のファイルも、製品の中のふつうのパスだけ（自分で書いた試験の実行）
+      const parts = nodeTestParts(st.words.slice(1));
+      if (!parts || parts.preloads.some(w => !NODE_PRELOAD_FILE.test(w.text))) return undefined;
+      if ([...parts.preloads, ...parts.files].some(w => w.dynamic || w.glob || !plainPathInside(w.text, st.cwd!, root))) return undefined;
     }
     if (st.program !== 'git') {
       if (!runnerStaysInside(st, root)) return undefined;
