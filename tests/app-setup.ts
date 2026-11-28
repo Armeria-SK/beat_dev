@@ -30,7 +30,8 @@ export async function startApp(t: { after: (fn: () => void | Promise<void>) => v
   const config = testConfig();
   config.providers = [{ id: 'fake', kind: 'openai_compatible', baseUrl: 'http://127.0.0.1:1/v1', apiKeyEnv: 'FAKE_KEY', maxParallel: 1, timeoutMs: 10_000 }];
   config.models = options.models ?? [fakeModel('m1'), fakeModel('m2')];
-  config.routing = { chat: config.models.map(m => m.id), background: [], retriesPerModel: 0 };
+  // 判定役の既定は切（許可の刷新 第 1 弾）。この台は、判定役に回る動きを確かめる試験のためオンにする。切を確かめる試験は configure で judgeMode を 'off' にする
+  config.routing = { chat: config.models.map(m => m.id), background: [], retriesPerModel: 0, judgeMode: 'on' };
   options.configure?.(config);
   writeFileSync(paths.config, JSON.stringify(config));
   const adapters = new Map<string, FakeAdapter>();

@@ -41,7 +41,7 @@ async function setup(t: { after: (fn: () => void) => void }) {
   const config = testConfig();
   config.providers = [{ id: 'fake', kind: 'openai_compatible', baseUrl: 'http://127.0.0.1:1/v1', maxParallel: 1, timeoutMs: 10_000 }];
   config.models = [{ id: 'm', provider: 'fake', model: 'x', contextLength: 65536, maxOutputTokens: 1024, vision: false }];
-  config.routing = { chat: ['m'], background: [], retriesPerModel: 0 };
+  config.routing = { chat: ['m'], background: [], retriesPerModel: 0, judgeMode: 'on' };
   config.memory.review = false;
   writeFileSync(paths.config, JSON.stringify(config));
   let adapter!: JudgeAdapter;
@@ -232,7 +232,7 @@ test('実行の途中で落ちて、起動し直したあとのやり直しも�
   const config = testConfig();
   config.providers = [{ id: 'fake', kind: 'openai_compatible', baseUrl: 'http://127.0.0.1:1/v1', maxParallel: 1, timeoutMs: 10_000 }];
   config.models = [{ id: 'm', provider: 'fake', model: 'x', contextLength: 65536, maxOutputTokens: 1024, vision: false }];
-  config.routing = { chat: ['m'], background: [], retriesPerModel: 0 };
+  config.routing = { chat: ['m'], background: [], retriesPerModel: 0, judgeMode: 'on' };
   config.memory.review = false;
   writeFileSync(paths.config, JSON.stringify(config));
   const databasePath = join(dir, 'beat.db');

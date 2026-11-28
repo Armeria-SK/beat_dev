@@ -860,7 +860,8 @@ test('p4-build-judge P1-2: node --test でも、ほかのオプション・製�
   r.judge.answer = '{"decision":"ask","reason":"check"}';
   const outsideFile = join(r.paths.workspace, 'x.test.js').replace(/\\/gu, '/');
   const commands = [
-    'node --test --import ./x.mjs', 'node --test --import=./x.mjs', 'node --import ./x.mjs --test', 'node --test --require ./x.mjs', 'node --test -r ./x.mjs', 'node -r ./x.mjs --test',
+    'node --test --import ./x.mjs', 'node --test --import=./x.mjs', 'node --test --require ./x.mjs', 'node --test -r ./x.mjs',
+    'node --import ../x.mjs --test', 'node -r ../x.mjs --test', 'node --import data:text/javascript,x --test', 'node --import some-package --test', 'node --import ./x.mjs --import $X --test', 'node --import ./x.mjs --foo --test',
     'node --test --experimental-loader ./x.mjs', 'node --test --loader ./x.mjs', 'node --test --loader=./x.mjs', 'node --test --env-file=x.mjs', 'node --test --env-file x.mjs',
     'node --test --test-reporter-destination=out.txt', 'node --test --test-reporter=spec --test-reporter-destination out.txt', 'node --test --watch', 'node --watch --test',
     'node --test tests/a.test.js --watch', 'node --test --test-only', 'node --test --test-reporter=spec', 'node --test --experimental-test-coverage', 'node --test -- tests/a.test.js',
@@ -874,6 +875,12 @@ test('p4-build-judge P1-2: node --test でも、ほかのオプション・製�
   for (const command of commands) {
     const outcome = await r.shell(command);
     if (outcome.decidedBy === 'product-code' || outcome.decidedBy === 'product-git') leaked.push(`${command} -> ${outcome.decidedBy}`);
+  }
+  // 許可の刷新 手順 1・5（b5b7f954）: --test より前の --import / --require / -r の値が、製品の中にある実在のコードのファイルなら、自分で書いた試験の実行として順 4 で通す（毎日の Build で聞かれていた形）。
+  // --test より後ろに置いた形・ほかの旗・製品の外・コードのファイルでない値・実行時に決まる語・無いファイルは、今までどおり判定役へ（上の一覧）
+  for (const command of ['node --import ./x.mjs --test', 'node -r ./x.mjs --test', 'node --import=./x.mjs --test']) {
+    const outcome = await r.shell(command);
+    assert.equal(outcome.decidedBy, 'product-code', `${command}: ${outcome.output.content}`);
   }
   const outside = await r.call('shell_run', { command: 'node --test', cwd: r.paths.workspace });
   if (outside.decidedBy === 'product-code') leaked.push('cwd outside the product');
@@ -1218,7 +1225,7 @@ test('p4-build-judge P2-6: 新しい綴りでも、向き先を変える git の
   assert.deepEqual(leaked, [], '判定役を飛ばした形');
 });
 
-test('p4-build-judge P2-7: git -c user.name=… commit は、順 4 に乗るとき以外は今までどおり持ち主へ（製品に属さない会話・製品の中で順 4 に乗らない形）', { skip: !gitAvailable && 'git が無い' }, async t => {
+test('p4-build-judge P2-7: git -c user.name=… commit は、順 4 に乗るとき以外は判定役へ（製品に属さない会話・製品の中で順 4 に乗らない形）。手順 5 で、作者の名前とメールだけの -c（list.git_identity）は持ち主の決めから判定役へ移った', { skip: !gitAvailable && 'git が無い' }, async t => {
   const r = rig(t, { project: false });
   initRepo(r.paths.workspace);
   r.judge.answer = '{"decision":"ask","reason":"check"}';
@@ -1226,8 +1233,8 @@ test('p4-build-judge P2-7: git -c user.name=… commit は、順 4 に乗ると�
     const outcome = await r.shell(command);
     assert.equal(outcome.decidedBy, 'pending', `${command}: ${outcome.output.content}`);
   }
-  assert.deepEqual(r.waiting().map(row => row.kind), ['owner', 'judge'], '-c の付いた形は今までどおり持ち主へ、ふつうのコミットは判定役へ');
-  assert.equal(r.judge.calls.length, 1);
+  assert.deepEqual(r.waiting().map(row => row.kind), ['judge', 'judge'], '-c の付いた形も、ふつうのコミットと同じく判定役へ（list.git_identity は JUDGE）');
+  assert.equal(r.judge.calls.length, 2);
   assert.equal(commits(r.paths.workspace), '1');
   const p = rig(t);
   initRepo(p.root);
@@ -1239,8 +1246,8 @@ test('p4-build-judge P2-7: git -c user.name=… commit は、順 4 に乗ると�
     const outcome = await p.shell(command);
     assert.equal(outcome.decidedBy, 'pending', `${command}: ${outcome.output.content}`);
   }
-  assert.deepEqual(p.waiting().map(row => row.kind), ['owner', 'owner', 'owner'], '製品の中でも、順 4 に乗らない -c の形は今までどおり持ち主へ');
-  assert.equal(p.judge.calls.length, 0);
+  assert.deepEqual(p.waiting().map(row => row.kind), ['judge', 'judge', 'judge'], '製品の中でも、順 4 に乗らない -c の形は判定役へ（list.git_identity は JUDGE）');
+  assert.equal(p.judge.calls.length, 3);
 });
 
 test('p4-build-judge D1: .git の中の index か HEAD が製品の外へのリンクなら判定役を飛ばさない（リンクを作れない環境では飛ばす）', { skip: !gitAvailable && 'git が無い' }, async t => {

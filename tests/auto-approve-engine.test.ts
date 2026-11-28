@@ -173,7 +173,7 @@ async function webApp(t: { after: (fn: () => void) => void }, options: { judgeLi
   const config = testConfig();
   config.providers = [{ id: 'fake', kind: 'openai_compatible', baseUrl: 'http://127.0.0.1:1/v1', maxParallel: 1, timeoutMs: 10_000 }];
   config.models = [fakeModel('m')];
-  config.routing = { chat: ['m'], background: [], retriesPerModel: 0 };
+  config.routing = { chat: ['m'], background: [], retriesPerModel: 0, judgeMode: 'on' };
   config.memory.review = false;
   writeFileSync(paths.config, JSON.stringify(config));
   const network: PageNetwork = {

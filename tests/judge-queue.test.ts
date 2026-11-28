@@ -218,7 +218,7 @@ test('4-1 routing.judge: この PC のモデルを選んだ会話でも、ほか
     models: [fakeModel('m1'), fakeModel('ext1', { provider: 'ext' })], tools: [outsideRead],
     configure: c => {
       c.providers.push({ id: 'ext', kind: 'openai_compatible', baseUrl: 'https://models.example.test/v1', maxParallel: 1, timeoutMs: 10_000 });
-      c.routing = { chat: ['m1'], background: [], judge: ['ext1'], retriesPerModel: 0 };
+      c.routing = { chat: ['m1'], background: [], judge: ['ext1'], retriesPerModel: 0, judgeMode: 'on' };
     },
   });
   const id = uuid(61);

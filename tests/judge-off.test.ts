@@ -22,6 +22,8 @@ import type { AskKind, PreCheck, ToolContext, ToolDef } from '../src/tools/types
 import { tempDir, testConfig } from './helpers.ts';
 
 // J-4: 判定なしで動かすモード（routing.judgeMode: 'off'）。判定役に回るはずの呼び出しだけを、判定役なしに通す。ほかの止まる決まりは今までどおり
+// 許可の刷新 第 1 弾 手順 4: 判定役の既定は切。切のあいだは、コードが「製品の中だけ・外へ送らない」と言い切れるシェルの呼び出し（src/tools/no-judge.ts）だけを通し、言い切れないもの（シェル以外・知らない形）は持ち主の Pending に積む。
+// 試験の道具の呼び出しはシェル（shell_run）で、既定の理由は「製品の中へのリダイレクト」（list.redirect）。ここから鍵・種類を変えて、通る形と持ち主へ行く形を確かめる
 
 const ALLOW = '{"decision":"allow","reason":"in scope"}';
 
@@ -44,7 +46,7 @@ function setup(t: { after: (fn: () => void) => void }, mutate: (c: AppConfig) =>
   const events: RunEvent[] = [];
   const policy = buildPolicy(parsed, paths);
   const workspace = defaultWorkspace(policy, paths);
-  const world: World = { reasons: ['reads outside'], askKinds: ['outside_read'], keys: ['guard.touches_outside'], writes: [], redo: undefined };
+  const world: World = { reasons: ['writes a file inside the product'], askKinds: ['precheck'], keys: ['list.redirect'], writes: [], redo: undefined };
   let checks = 0;
   let ran = 0;
   const probe = (name: string, extra: Partial<ToolDef> = {}): ToolDef => ({
@@ -61,7 +63,7 @@ function setup(t: { after: (fn: () => void) => void }, mutate: (c: AppConfig) =>
     execute: async () => { ran++; return { content: 'ran' }; },
     ...extra,
   });
-  const registry = new ToolRegistry().register(probe('probe'))
+  const registry = new ToolRegistry().register(probe('shell_run'))
     .register(probe('mcp__s1__put', { effect: 'write', mcp: { server: 's1', tool: 'put' } })).register(probe('mcp__s1__get', { effect: 'network', mcp: { server: 's1', tool: 'get' } }));
   const pending = new PendingStore(db, { tools: registry, dataDir: paths.data });
   const prompts: ClassifierPrompt[] = [];
@@ -75,7 +77,7 @@ function setup(t: { after: (fn: () => void) => void }, mutate: (c: AppConfig) =>
     permissionMode: () => state.modes.shift() ?? state.mode, conversationTainted: () => false, config: () => { if (state.broken) throw new Error('x'); return state.config ?? parsed; },
     ...(options.judge === false ? {} : { autoClassify: async (prompt: ClassifierPrompt) => { prompts.push(prompt); return ALLOW; } }),
   };
-  const call = (c: ToolContext = ctx, name = 'probe') => runToolCall({ id: `call-${Math.random()}`, name, arguments: { v: 'a' } }, c, deps);
+  const call = (c: ToolContext = ctx, name = 'shell_run') => runToolCall({ id: `call-${Math.random()}`, name, arguments: { v: 'a' } }, c, deps);
   const fromNextRedo = (redo: (check: PreCheck) => PreCheck) => { const start = checks; world.redo = check => (checks > start + 1 ? redo(check) : check); };
   return { parsed, paths, ctx, call, world, prompts, state, events, db, pending, workspace, ran: () => ran, fromNextRedo };
 }
@@ -84,11 +86,12 @@ type Setup = ReturnType<typeof setup>;
 const judgeRows = (s: Setup): number => Number((s.db.prepare('SELECT COUNT(*) AS n FROM judge_calls').get() as { n: number }).n);
 const waitingKind = (s: Setup): string | undefined => s.pending.list({ status: 'waiting' })[0]?.kind;
 
-test('J-4: 鍵が無い古い設定は On。値は on / off だけ', () => {
-  const plain = parseConfig(testConfig());
-  assert.equal(plain.routing.judgeMode, undefined);
-  assert.equal(judgeOff(plain), false);
+test('J-4: 鍵が無い設定は Off（許可の刷新で既定が切に変わった）。値は on / off だけ', () => {
   const config = testConfig();
+  delete config.routing.judgeMode;
+  const plain = parseConfig(config);
+  assert.equal(plain.routing.judgeMode, undefined);
+  assert.equal(judgeOff(plain), true);
   config.routing.judgeMode = 'on';
   assert.equal(judgeOff(parseConfig(config)), false);
   config.routing.judgeMode = 'off';
@@ -111,7 +114,7 @@ test('J-4: Off では、判定役に回るはずの呼び出しが判定役を�
   const row = s.db.prepare('SELECT decided_by, decision, approval_id FROM tool_calls').get() as { decided_by: string; decision: string; approval_id: string | null };
   assert.deepEqual([row.decided_by, row.decision], ['no-judge', 'allow']);
   const kept = s.db.prepare('SELECT reasons FROM approvals WHERE id = ?').get(row.approval_id) as { reasons: string } | undefined;
-  assert.deepEqual(JSON.parse(kept?.reasons ?? '[]'), ['reads outside', 'Ran without the judge (judge turned off in Settings)'], '判定役に渡るはずだった理由を残す');
+  assert.deepEqual(JSON.parse(kept?.reasons ?? '[]'), ['writes a file inside the product', 'Ran without the judge (judge turned off in Settings)'], '判定役に渡るはずだった理由を残す');
   assert.equal(s.pending.judged(0).allowed, 0);
   assert.equal(s.pending.list({ status: 'waiting' }).length, 0);
 });
@@ -132,7 +135,7 @@ test('J-4: Off では J-3 の覚えた答えを引かず、覚えもしない。
   assert.equal((await s.call()).decidedBy, 'no-judge');
   assert.equal((await s.call()).decidedBy, 'no-judge');
   const on = structuredClone(s.parsed);
-  delete on.routing.judgeMode;
+  on.routing.judgeMode = 'on';
   s.state.config = on;
   const first = await s.call();
   assert.equal(first.decidedBy, 'auto-mode', 'Off のあいだに覚えたものは無いので、判定役に回る');
@@ -181,7 +184,7 @@ test('J-4: Off でも、守るファイルのフック・道具の方針の Ask�
   hook.world.writes = [join(hook.workspace, 'guarded.txt')];
   assert.equal((await hook.call()).decidedBy, 'pending');
   assert.equal(waitingKind(hook), 'hook');
-  const policy = setup(t, c => { off(c); c.tools.policies = { probe: 'ask' }; });
+  const policy = setup(t, c => { off(c); c.tools.policies = { shell_run: 'ask' }; });
   assert.equal((await policy.call()).decidedBy, 'pending');
   assert.equal(waitingKind(policy), 'policy');
   const ownerKey = setup(t);
@@ -213,7 +216,7 @@ test('J-4（P3 で反転）: Off で、外を読んだタスク・タスクの�
     const seen: unknown[] = [];
     for (const tainted of [false, true]) {
       const s = setup(t);
-      const out = await s.call({ ...shape(s.ctx), taint: { tainted, sources: tainted ? ['web_fetch'] : [] } }, 'probe');
+      const out = await s.call({ ...shape(s.ctx), taint: { tainted, sources: tainted ? ['web_fetch'] : [] } }, 'shell_run');
       seen.push([out.decidedBy, out.decidedBy === 'pending' ? waitingKind(s) : null, s.ran(), s.prompts.length]);
     }
     assert.deepEqual(seen[1], seen[0], `${i}: ${JSON.stringify(seen)}`);
@@ -285,15 +288,18 @@ test('J-4: 今の設定が読めないときは、判定なしにしない（Off
   assert.notEqual(out.decidedBy, 'no-judge');
 });
 
-test('J-4: Off でも、MCP のサーバーの書く道具（effect: write）は判定役の代わりに持ち主の Pending に積む。書かない MCP の道具は判定なしで動く。On では判定役が見る', async t => {
+test('J-4: Off でも、MCP のサーバーの書く道具（effect: write）は判定役の代わりに持ち主の Pending に積む。書かない MCP の道具も、Off が通すのはシェルの呼び出しだけなので持ち主へ。On では判定役が見る', async t => {
   const s = setup(t);
   const out = await s.call(s.ctx, 'mcp__s1__put');
   assert.equal(out.decidedBy, 'pending', out.output.content);
   assert.equal(waitingKind(s), 'owner');
+  assert.match(s.pending.list({ status: 'waiting' })[0]!.reason, /writing tool of the MCP server/u);
   assert.equal(s.prompts.length, 0);
   assert.equal(s.ran(), 0);
   const read = await s.call(s.ctx, 'mcp__s1__get');
-  assert.equal(read.decidedBy, 'no-judge');
+  assert.equal(read.decidedBy, 'pending', '書かない MCP の道具は、シェルでないのでコードでは言い切れない（手順 4）');
+  assert.match(s.pending.list({ status: 'waiting' }).find(r => r.tool === 'mcp__s1__get')!.reason, /cannot tell from the command alone/u);
+  assert.deepEqual([s.ran(), s.prompts.length], [0, 0]);
   const on = setup(t, keepOn);
   const judged = await on.call(on.ctx, 'mcp__s1__put');
   assert.equal(on.prompts.length, 1, judged.decidedBy);
@@ -309,7 +315,9 @@ test('control-bodies: Off でも、beat が中を読めない PowerShell の制�
   assert.deepEqual([s.ran(), s.prompts.length], [0, 0]);
   const readable = setup(t);
   readable.world.keys = ['shape.control'];
-  assert.equal((await readable.call()).decidedBy, 'no-judge', '読めた制御の形は今までどおり判定なしで動く');
+  assert.equal((await readable.call()).decidedBy, 'pending', '読めた制御の形（shape.control）も、安全と言い切れる鍵の一覧（手順 4）に無いので持ち主へ。読めない形と違い、文面は「言い切れない」');
+  assert.match(readable.pending.list({ status: 'waiting' })[0]!.reason, /cannot tell from the command alone/u);
+  assert.deepEqual([readable.ran(), readable.prompts.length], [0, 0]);
   const on = setup(t, keepOn);
   on.world.keys = ['shape.control_opaque', 'shape.control'];
   assert.equal((await on.call()).decidedBy, 'auto-mode');

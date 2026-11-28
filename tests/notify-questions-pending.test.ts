@@ -196,7 +196,7 @@ test('5-4-s タスクの実行で急ぐ質問を記録すると、未読の知�
   const sent: Array<{ kind: string; title: string }> = [];
   const s = await startApp(t, {
     configure: c => {
-      c.routing = { chat: ['m1'], background: ['m1'], retriesPerModel: 0 };
+      c.routing = { chat: ['m1'], background: ['m1'], retriesPerModel: 0, judgeMode: 'on' };
       c.memory.review = false;
       (c as { notify: unknown }).notify = { channels: [{ id: 'phone', kind: 'webhook', urlEnv: URL_ENV }], publicBaseUrl: '' };
     },

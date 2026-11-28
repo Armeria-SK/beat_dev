@@ -224,12 +224,12 @@ test('disk wipe: read-only storage commands, file-level forms and ordinary bodie
   }
 });
 
-function pipelineWorld(t: { after: (fn: () => void) => void }) {
+function pipelineWorld(t: { after: (fn: () => void) => void }, judge: 'on' | 'off' = 'off') {
   const paths = resolvePaths(tempDir(t));
   mkdirSync(paths.workspace, { recursive: true });
   const config = testConfig();
   config.tools.roots = [{ path: 'workspace', mode: 'write' }];
-  config.routing.judgeMode = 'off';
+  config.routing.judgeMode = judge;
   const parsed = parseConfig(config);
   const db = openDatabase(':memory:', MIGRATIONS);
   let ran = 0;
@@ -245,6 +245,7 @@ function pipelineWorld(t: { after: (fn: () => void) => void }) {
   const deps = {
     registry, approvals: new ApprovalBroker(db), pending, db, emit: () => undefined, lastUserRequest: () => 'format drive Z for me',
     config: () => parsed, permissionMode: () => 'auto' as const,
+    ...(judge === 'on' ? { autoClassify: async () => '{"decision":"allow","reason":"ordinary"}' } : {}),
   };
   const run = (args: Record<string, unknown>) => runToolCall({ id: `call-${Math.random()}`, name: 'shell_run', arguments: args }, ctx, deps);
   return { ctx, run, pending, ran: () => ran };
@@ -269,21 +270,30 @@ test('disk wipe: with the judge off and a user request, shell_run still refuses 
   assert.equal(w.pending.list({ status: 'waiting' }).length, 0);
 });
 
-test('disk wipe: the stub does run an ordinary body with the judge off (the refusal above is not a broken setup)', async t => {
+// 許可の刷新 手順 4: 判定役が切のとき、try の本体のような「読める制御の形」（shape.control）は、安全と言い切れる鍵の一覧に無いので持ち主の Pending に積む（今までは判定なしで動いた）。
+// この試験が守るのは「断りの試験の道具が壊れていないこと」と「ふつうの本体を hard deny で断らないこと」なので、判定役が入のとき（許す判定役）に動くことで道具の確かめを続け、
+// 切のときは持ち主に積む（断らない・動かさない）ことを確かめる
+test('disk wipe: the stub does run an ordinary body (the refusal above is not a broken setup): with the judge on it runs, with the judge off it waits for the owner and is not refused', async t => {
+  const on = pipelineWorld(t, 'on');
+  const outcome = await on.run({ command: 'try { Get-Date } catch { Write-Error $_ }' });
+  assert.equal(on.ran(), 1, `${outcome.decidedBy}: ${outcome.output.content}`);
+  const after = await on.run({ command: 'try { Get-Date } catch {} Write-Output done' });
+  assert.equal(on.ran(), 2, `${after.decidedBy}: ${after.output.content}`);
   const w = pipelineWorld(t);
-  const outcome = await w.run({ command: 'try { Get-Date } catch { Write-Error $_ }' });
-  assert.equal(w.ran(), 1, `${outcome.decidedBy}: ${outcome.output.content}`);
-  const after = await w.run({ command: 'try { Get-Date } catch {} Write-Output done' });
-  assert.equal(w.ran(), 2, `${after.decidedBy}: ${after.output.content}`);
+  const parked = await w.run({ command: 'try { Get-Date } catch { Write-Error $_ }' });
+  assert.deepEqual([parked.decidedBy, w.ran()], ['pending', 0], parked.output.content);
+  assert.equal(w.pending.list({ status: 'waiting' })[0]!.kind, 'owner');
   // control-bodies: `powershell -Command { … }` inside try is now read as at top level, where outbound cannot tell what it runs (owner Pending)
   const nested = await w.run({ command: 'try { powershell -NoProfile -Command { Get-Date } } catch {}' });
   const top = await w.run({ command: 'powershell -NoProfile -Command { Get-Date }' });
   assert.deepEqual([nested.decidedBy, top.decidedBy], ['pending', 'pending'], `${nested.output.content} / ${top.output.content}`);
   for (const command of ['try { Invoke-Command -ScriptBlock { Get-Date } } catch {}', "try { Start-Process notepad -ArgumentList 'a','b' } catch {}"]) {
     for (const args of [{ command }, { command, background: true }]) {
-      const before = w.ran();
-      const outcome = await w.run(args);
-      assert.equal(w.ran(), before + 1, `${JSON.stringify(args)} -> ${outcome.decidedBy}: ${outcome.output.content}`);
+      const before = on.ran();
+      const outcome = await on.run(args);
+      assert.equal(on.ran(), before + 1, `${JSON.stringify(args)} -> ${outcome.decidedBy}: ${outcome.output.content}`);
+      const offOutcome = await w.run(args);
+      assert.deepEqual([offOutcome.decision === 'deny', w.ran()], [false, 0], `${JSON.stringify(args)} (judge off) -> ${offOutcome.decidedBy}: ${offOutcome.output.content}`);
     }
   }
 });
