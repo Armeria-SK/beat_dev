@@ -22,7 +22,7 @@ import { PendingStore } from '../src/pending/store.ts';
 import { replayAction } from '../src/pending/replay.ts';
 import { toolText } from '../src/shared/messages/tools.ts';
 import { FakeBrowserDriver, type FakeEffect, type FakePage, type FakeRow, type FakeSite } from './helpers/fake-browser.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, setSites } from './helpers.ts';
 
 // T-20〜T-29（AU-6b）: browser_click / browser_type。偽の driver で、パイプライン込みの流れを確かめる（本物のブラウザは起動しない）
 
@@ -70,7 +70,7 @@ function rig(t: { after: (fn: () => void | Promise<void>) => void }, options: {
   mkdirSync(paths.workspace, { recursive: true });
   const config = testConfig();
   config.tools.browser.enabled = true;
-  config.tools.browser.sites = ['example.com'];
+  setSites(config, ['example.com']);
   options.mutate?.(config);
   const parsed = parseConfig(config);
   const driver = new FakeBrowserDriver().site(PAGE, SITE).site(OTHER, OTHER_SITE);
@@ -383,7 +383,7 @@ test('4-3b-2: 一覧外のサイトの browser_open と、一覧のサイトで�
 
 test('T-24（9-1b）: サイト一覧に無いサイト・空の一覧の、送信でない押す・入れるは判定役へ（ask・web・送るに数えない）。送信は送る', async t => {
   for (const sites of [['other.example.org'], []]) {
-    const r = rig(t, { mutate: c => { c.tools.browser.sites = sites; } });
+    const r = rig(t, { mutate: c => { setSites(c, sites); } });
     await opened(r);
     for (const [tool, input] of [[browserClick, { ref: 'e7' }], [browserType, { ref: 'e1', text: 'a' }]] as const) {
       const check = await preCheck(r, tool, input);
@@ -540,7 +540,7 @@ test('T-29: 方針が allow でも、password 欄の拒否は外れず、サイ�
   const secret = await observe(r, 'browser_type', { ref: 'e5', text: 'hunter2' });
   assert.equal(secret.outcome.decision, 'deny');
   assert.equal(secret.outcome.output.isError, true);
-  const outside = rig(t, { mutate: c => { c.tools.browser.sites = ['other.example.org']; c.tools.policies = { browser_click: 'allow' }; } });
+  const outside = rig(t, { mutate: c => { setSites(c, ['other.example.org']); c.tools.policies = { browser_click: 'allow' }; } });
   const outsidePage = await opened(outside);
   const result = await observe(outside, 'browser_click', { ref: 'e2' });
   assert.equal(result.outcome.decidedBy, 'pending');

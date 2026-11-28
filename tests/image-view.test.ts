@@ -21,7 +21,7 @@ import { buildPolicy, defaultWorkspace } from '../src/tools/policy.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 import type { ToolContext } from '../src/tools/types.ts';
 import type { PageNetwork, PageResponse } from '../src/tools/web/public-page.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, addRules, pathDenyRules } from './helpers.ts';
 
 type Net = PageNetwork & { resolves: string[]; gets: string[] };
 
@@ -295,7 +295,7 @@ test('image_view: path と url の両方・どちらも無いときは断る', a
 });
 
 test('image_view: 作業フォルダの外・秘密・禁止の場所は断り、読むだけのフォルダは読める', async t => {
-  const s = setup(t, c => { c.tools.deny = ['workspace/locked']; });
+  const s = setup(t, c => { addRules(c, { deny: pathDenyRules(['locked']) }); });
   put(s, 'secrets/a.png', png(11, 11));
   put(s, 'locked/a.png', png(12, 12));
   writeFileSync(join(s.paths.data, 'outside.png'), png(13, 13));

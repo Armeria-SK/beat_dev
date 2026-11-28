@@ -4,7 +4,6 @@ import type { ValueError } from '@sinclair/typebox/errors';
 import { Value } from '@sinclair/typebox/value';
 import { configText } from '../shared/messages/config.ts';
 import type { MessageParams } from '../shared/messages/define.ts';
-import { parseAllowEntry } from '../tools/hooks/allow-entry.ts';
 import { ruleErrors } from '../tools/permission-rules.ts';
 import { isEdgeExecutable } from '../shared/browser-path.ts';
 import { checkBaseUrl, isSafeOutboundUrl } from '../shared/url.ts';
@@ -13,7 +12,7 @@ import { isSecretEnvName, takenKeyEnvs } from '../shared/provider-key.ts';
 import { TOOL_NAME_PATTERN } from '../tools/tool-policy.ts';
 import { DEFAULT_PROTECT_FILES } from '../tools/hooks/protect-files.ts';
 import { friendlyIssue } from './friendly.ts';
-import { dropLegacy, hasPermissionLegacy } from './legacy.ts';
+import { dropLegacy, hasPermissionLegacy, type LegacyOptions } from './legacy.ts';
 import { AppConfig, BuiltinHookConfig, CommandHookConfig, HookConfig as HookSchema, isRuntimeModel, MCP_ENV_NAME_PATTERN, MCP_HEADER_NAME_PATTERN, MCP_TOOL_KEY_PATTERN, providerOf, ToolsConfig as ToolsConfigSchema, type HookConfig, type ProviderConfig, type ProviderModelConfig, type ToolsConfig } from './schema.ts';
 
 const ToolsSchema = ToolsConfigSchema();
@@ -64,7 +63,7 @@ export function defaultTools(): ToolsConfig {
 
 export function resetConfig(current: AppConfig): AppConfig {
   const next = defaultConfig();
-  return { ...next, timezone: current.timezone, ui: structuredClone(current.ui), server: structuredClone(current.server), tools: { ...next.tools, roots: structuredClone(current.tools.roots), deny: [...current.tools.deny], hooks: { ...next.tools.hooks, preToolUse: [structuredClone(DEFAULT_PROTECT_FILES)] } } };
+  return { ...next, timezone: current.timezone, ui: structuredClone(current.ui), server: structuredClone(current.server), tools: { ...next.tools, roots: structuredClone(current.tools.roots), permissions: { ...next.tools.permissions, deny: [...current.tools.permissions.deny] }, hooks: { ...next.tools.hooks, preToolUse: [structuredClone(DEFAULT_PROTECT_FILES)] } } };
 }
 
 interface Finding extends ConfigIssue { text: string }
@@ -116,9 +115,6 @@ function findings(config: AppConfig): Finding[] {
       else if (runtimeModelIds.has(id) && !(route === 'chat' && index === 0)) add(`routing.${route}`, `Model "${id}" runs through a runtime. A runtime model can only be the first model of routing.chat (the conversation)`);
     });
   }
-  config.tools.shell.allow.forEach((entry, i) => {
-    if (!parseAllowEntry(entry)) add('tools.shell.allow', `Entry ${i + 1} "${entry}" cannot be written this way. Write only a fixed command (a single statement with no quotes, variables, wildcards, substitutions, redirections or separators)`);
-  });
   for (const problem of ruleErrors(config.tools.permissions)) add('tools.permissions', problem);
   for (const name of Object.keys(config.tools.policies)) {
     if (!TOOL_NAME_PATTERN.test(name)) add('tools.policies', `"${name}" cannot be used as a tool name (it must start with a lowercase letter and contain only lowercase letters, digits and _, up to 64 characters)`);
@@ -135,15 +131,10 @@ function findings(config: AppConfig): Finding[] {
 
 // ブラウザの道具（tools.browser）の内容の検査。実行ファイルが在るかは見ない（無ければ道具が「見つからない」を返す。設定の保存は通す）
 function browserFindings(config: AppConfig, add: (path: string, message: string, label?: string) => void): void {
-  const { channel, executablePath, sites } = config.tools.browser;
+  const { channel, executablePath } = config.tools.browser;
   if (channel === 'path' && executablePath === '') add('tools.browser.executablePath', 'When channel is path, the location of the browser executable (executablePath) is required');
   if (executablePath !== '' && !isAbsolute(executablePath)) add('tools.browser.executablePath', 'Write the location of the executable as an absolute path');
   if (isEdgeExecutable(executablePath)) add('tools.browser.executablePath', 'Browser control does not work with Microsoft Edge. Specify the executable of Google Chrome or another Chromium-based browser');
-  const seen = new Set<string>();
-  for (const site of sites) {
-    if (seen.has(site)) add('tools.browser.sites', `"${site}" is duplicated`);
-    seen.add(site);
-  }
 }
 
 // 外の送り先（notify）の内容の検査。値の入る環境変数がプロバイダの鍵と重なる設定は断る（鍵を外の送り先へ渡す形を作らせない）
@@ -253,8 +244,9 @@ function hookRowErrors(errors: ValueError[]): ValueError[] {
   });
 }
 
-export function parseConfig(raw: unknown): AppConfig {
-  const withDefaults = Value.Default(AppConfig, Value.Clone(dropLegacy(raw).config));
+// options.dataDir: 設定ファイルのあるフォルダ。今までの tools.deny の相対パスはここから数えていたので、古い鍵を移すとき（config/legacy.ts）に使う
+export function parseConfig(raw: unknown, options: LegacyOptions = {}): AppConfig {
+  const withDefaults = Value.Default(AppConfig, Value.Clone(dropLegacy(raw, options).config));
   if (!Value.Check(AppConfig, withDefaults)) {
     // 正規表現や「Expected string to match …」はそのまま見せない。項目ごとの友好的な文（src/shared/messages/config.ts）にする
     const errors = hookRowErrors([...Value.Errors(AppConfig, withDefaults)]).slice(0, 20).map(e => { const friendly = friendlyIssue(e); return { e, friendly, message: friendly ? configText('en', friendly.code, friendly.params) : e.message }; });
@@ -365,9 +357,10 @@ export class ConfigStore {
       try { copyFileSync(this.path, `${this.path}.bak`); } catch { }
       throw new ConfigError(`The settings file ${this.path} is not valid JSON. It was copied to ${this.path}.bak. Fix it, then start again`);
     }
-    const config = parseConfig(raw);
-    // 許可の刷新: 古い許可の鍵を移す前の設定ファイルの控えを 1 つ残す（最初の 1 回だけ。あとの読み込みでは上書きしない）
+    // 許可の刷新: 古い許可の鍵を移す前の設定ファイルの控えを 1 つ残す（最初の 1 回だけ。あとの読み込みでは上書きしない。読み込みが断られる設定でも残す）
     if (hasPermissionLegacy(raw)) { try { copyFileSync(this.path, `${this.path}.pre-permissions.bak`, constants.COPYFILE_EXCL); } catch { } }
+    const legacy: LegacyOptions = { dataDir: dirname(this.path) };
+    const config = parseConfig(raw, legacy);
     // 判定役の既定は切（judgeMode が 'on' のときだけオン）。切は「コードで決め、決められなければ持ち主へ」なので、beat 自身のフォルダの中のデータでも切にできる
     const off = (c: AppConfig): boolean => c.routing.judgeMode !== 'on';
     if (!this.#cache && off(config)) {
@@ -382,7 +375,7 @@ export class ConfigStore {
 
       this.#judgeOffRefused = true;
     }
-    ({ dropped: this.#dropped, rewritten: this.#rewritten } = dropLegacy(raw));
+    ({ dropped: this.#dropped, rewritten: this.#rewritten } = dropLegacy(raw, legacy));
     this.#cache = config;
     this.#stamp = stamp;
     return structuredClone(config);
@@ -400,7 +393,7 @@ export class ConfigStore {
     const tools = (raw.tools ??= {}) as Record<string, any>;
     const hooks = (tools.hooks ??= {}) as Record<string, any>;
     hooks.preToolUse = [...(Array.isArray(hooks.preToolUse) ? hooks.preToolUse : []), hook];
-    parseConfig(raw);
+    parseConfig(raw, { dataDir: dirname(this.path) });
     try { copyFileSync(this.path, `${this.path}.bak`); } catch { }
     atomicWriteFile(this.path, `${JSON.stringify(raw, null, 2)}\n`);
     this.#stamp = '';

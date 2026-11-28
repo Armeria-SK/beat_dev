@@ -10,7 +10,7 @@ import { BrowserSession } from '../src/tools/browser/session.ts';
 import { browserClick, browserClose, browserFind, browserOpen, browserRead, browserScreenshot, FIND_MAX_ELEMENTS, FIND_MAX_PLACES, FIND_READ_CHARS } from '../src/tools/builtin/browser.ts';
 import type { ToolContext, ToolDef, ToolOutput } from '../src/tools/types.ts';
 import { FakeBrowserDriver, TINY_PNG, type FakeRow } from './helpers/fake-browser.ts';
-import { testConfig } from './helpers.ts';
+import { testConfig, setSites } from './helpers.ts';
 
 // T-07 / T-08 / T-10: browser_open / browser_read / browser_screenshot / browser_close
 
@@ -127,7 +127,7 @@ test('browser_open: 外部の見出し・枠・本文・触れるもの・足跡
 });
 
 test('サイト一覧にあるサイトは footer が「操作の一覧にあります」になる', async t => {
-  const r = rig(t, c => { c.tools.browser.sites = ['example.com']; });
+  const r = rig(t, c => { setSites(c, ['example.com']); });
   r.driver.site('https://www.example.com/', { title: 't', text: 'x' });
   const out = await run(browserOpen, { url: 'https://www.example.com/' }, r.ctx());
   assert.ok(out.content.includes(r.text('browser.mode_listed')));
@@ -391,7 +391,7 @@ test('browser_screenshot: タブが無ければ、起動せずに失敗する', 
 const TAINTED = { tainted: true, sources: ['web_fetch'] };
 
 test('R6: 一覧のサイト + クエリ付き → ask（web・送るに数える・確かめに URL）', async t => {
-  const r = rig(t, c => { c.tools.browser.sites = ['example.com']; });
+  const r = rig(t, c => { setSites(c, ['example.com']); });
   const check = await browserOpen.preCheck!({ url: 'https://example.com/logout?token=1' }, r.ctx());
   assert.equal(check.decision, 'ask');
   assert.deepEqual(check.askKinds, ['web']);
@@ -402,7 +402,7 @@ test('R6: 一覧のサイト + クエリ付き → ask（web・送るに数え�
 });
 
 test('R6（P3 で反転）: 一覧のサイトでも、外を読んだあとのクエリなしの GET は通る。クエリ付きは外を読んだかを問わず ask（R18）', async t => {
-  const r = rig(t, c => { c.tools.browser.sites = ['example.com']; });
+  const r = rig(t, c => { setSites(c, ['example.com']); });
   const check = await browserOpen.preCheck!({ url: 'https://example.com/account/delete' }, r.ctx({ taint: TAINTED }));
   assert.equal(check.decision, 'allow');
   const query = await browserOpen.preCheck!({ url: 'https://example.com/a?x=1' }, r.ctx({ taint: TAINTED }));
@@ -412,32 +412,32 @@ test('R6（P3 で反転）: 一覧のサイトでも、外を読んだあとの�
 });
 
 test('R6: 一覧外のサイトは今までどおり（クエリ付き・taint 済みでも読むだけ）', async t => {
-  const r = rig(t, c => { c.tools.browser.sites = ['example.com']; });
+  const r = rig(t, c => { setSites(c, ['example.com']); });
   assert.equal((await browserOpen.preCheck!({ url: 'https://other.example.org/a?x=1' }, r.ctx())).decision, 'allow');
   assert.equal((await browserOpen.preCheck!({ url: 'https://other.example.org/a' }, r.ctx({ taint: TAINTED }))).decision, 'allow');
-  const empty = rig(t, c => { c.tools.browser.sites = []; });
+  const empty = rig(t, c => { setSites(c, []); });
   assert.equal((await browserOpen.preCheck!({ url: 'https://example.com/a?x=1' }, empty.ctx({ taint: TAINTED }))).decision, 'allow');
 });
 
 test('R6: 一覧のサイトでも taint なし・クエリなしなら通る（根ページ・パスだけ）', async t => {
-  const r = rig(t, c => { c.tools.browser.sites = ['example.com']; });
+  const r = rig(t, c => { setSites(c, ['example.com']); });
   assert.equal((await browserOpen.preCheck!({ url: 'https://example.com/' }, r.ctx())).decision, 'allow');
   assert.equal((await browserOpen.preCheck!({ url: 'https://example.com/docs/page' }, r.ctx())).decision, 'allow');
 });
 
 test('R6: 一覧のサイト + 秘密入りクエリは理由が 2 つ重なる。無効なら deny のまま（ブラウザは起動しない）', async t => {
-  const r = rig(t, c => { c.tools.browser.sites = ['example.com']; });
+  const r = rig(t, c => { setSites(c, ['example.com']); });
   const both = await browserOpen.preCheck!({ url: `https://example.com/?k=${SECRET}` }, r.ctx());
   assert.equal(both.decision, 'ask');
   assert.equal(both.reasons.length, 2);
   assert.equal(both.askKinds?.length, 2);
-  const off = rig(t, c => { c.tools.browser.sites = ['example.com']; c.tools.browser.enabled = false; });
+  const off = rig(t, c => { setSites(c, ['example.com']); c.tools.browser.enabled = false; });
   assert.equal((await browserOpen.preCheck!({ url: 'https://example.com/a?x=1' }, off.ctx({ taint: TAINTED }))).decision, 'deny');
   assert.equal(off.driver.launches, 0);
 });
 
 test('R6(b)（P3 で反転）: 会話がすでに外を読んでいても、クエリなしの GET は通る（会話の印は読まない）', async t => {
-  const r = rig(t, c => { c.tools.browser.sites = ['example.com']; });
+  const r = rig(t, c => { setSites(c, ['example.com']); });
   const clean = { tainted: false, sources: [] as string[] };
   let asked = 0;
   const check = await browserOpen.preCheck!({ url: 'https://example.com/account/delete' }, r.ctx({ taint: clean, conversationTainted: () => { asked++; return true; } }));

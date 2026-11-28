@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { startApp } from './app-setup.ts';
-import { removeDir } from './helpers.ts';
+import { addRules, pathDenyRules, removeDir } from './helpers.ts';
 
 // beat 8-5a: Files の欄の口（読むだけ）。製品のフォルダと知識のフォルダ（data/projects/<id>/）の中だけを、1 段ずつ見せる
 
@@ -30,7 +30,7 @@ async function setup(t: Parameters<typeof startApp>[0], options: { deny?: (dir: 
   const made = await s.json('/api/projects', 'POST', { root: shop });
   assert.equal(made.status, 201, JSON.stringify(made.body));
   const id = (made.body.project as { id: string }).id;
-  if (options.deny) s.app.configStore.save({ ...s.app.config(), tools: { ...s.app.config().tools, deny: options.deny(shop) } });
+  if (options.deny) { const config = s.app.config(); addRules(config, { deny: pathDenyRules(options.deny(shop)) }); s.app.configStore.save(config); }
   const list = (dir: string, tree = 'product') => s.json(`/api/projects/${id}/files?tree=${tree}&dir=${encodeURIComponent(dir)}`, 'GET');
   const read = (path: string, tree = 'product') => s.json(`/api/projects/${id}/file?tree=${tree}&path=${encodeURIComponent(path)}`, 'GET');
   return { ...s, id, shop, outside, products, list, read };

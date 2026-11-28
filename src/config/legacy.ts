@@ -1,3 +1,8 @@
+import { isAbsolute } from 'node:path';
+import { parseAllowEntry } from '../tools/hooks/allow-entry.ts';
+import { resolveConfigPath } from '../tools/hooks/scope.ts';
+import { parsePermissionRule } from '../tools/permission-rules.ts';
+
 export interface LegacyKey {
   path: string;
   removedIn: string;
@@ -88,13 +93,23 @@ function rewriteModelLimits(config: Record<string, unknown>): string[] {
 }
 
 // 許可の刷新 第 1 弾: 今までの許可の鍵を tools.permissions（Claude Code の「道具(指定)」の書き方）へ移す。同じ効き目になる形:
-//   tools.shell.allow / ask / deny の「git status」 → shell_run(git status *)（今までも語の頭で比べていた）
-//   tools.deny の「~/.ssh」 → file_read(~/.ssh) と file_write(~/.ssh) の deny（シェルのパスの断りも、この 2 つから作る）
+//   tools.shell.allow / ask / deny の「git status」 → shell_run(git status *)（今までも語の頭で比べていた）。
+//     ask・deny の項目が、今の書き方（引用符・ワイルドカードなど）で書けないときは、書ける頭の語までを deny・ask にする（今までより広く、断る・聞く側に倒れる）。allow は書けなければ移さない（広げない）
+//   tools.deny の「~/.ssh」 → file_read(~/.ssh) と file_write(~/.ssh) の deny（シェルのパスの断りも、この 2 つから作る）。
+//     相対のパスは、今までと同じくデータのフォルダから数えた絶対パスにして移す（決まりの相対は製品のフォルダから数えるので、そのままでは別の場所を指す）。.. を含むパスも、絶対パスにして移す
 //   tools.outsideRoots: 'deny' → deny の outside_roots 1 行。'ask' は何も足さない（作業フォルダの外は既定で聞く）
 //   tools.browser.sites の「example.com」「=example.com」 → browser_act(domain:example.com)・browser_act(domain:=example.com) の allow
-// tools.deny が書かれていなかった設定は、今までの既定（~/.ssh・~/.aws・~/.gnupg）を deny に入れる。移したあとの古い鍵は消す（書き戻さない）
+// tools.deny が書かれていなかった設定は、今までの既定（~/.ssh・~/.aws・~/.gnupg）を deny に入れる。移したあとの古い鍵は消す（書き戻さない）。
+// 移せなかった行は、読み込みを止めずに rewritten へ 1 行ずつ残す（起動のログに出る）
 export const PERMISSION_LEGACY_KEYS = ['tools.shell.allow', 'tools.shell.ask', 'tools.shell.deny', 'tools.deny', 'tools.outsideRoots', 'tools.browser.sites'] as const;
 const OLD_DENY_DEFAULT = ['~/.ssh', '~/.aws', '~/.gnupg'];
+const RULE_LISTS_MAX = 500;
+const RULE_TEXT_MAX = 1000;
+
+export interface LegacyOptions {
+  // 設定ファイルのあるフォルダ（データのフォルダ）。今までの tools.deny の相対パスは、ここから数えていた
+  dataDir?: string;
+}
 
 export function hasPermissionLegacy(raw: unknown): boolean {
   if (!isObject(raw) || !isObject(raw.tools)) return false;
@@ -104,40 +119,79 @@ export function hasPermissionLegacy(raw: unknown): boolean {
     || (isObject(tools.browser) && Object.hasOwn(tools.browser, 'sites'));
 }
 
-function rewritePermissions(config: Record<string, unknown>): string[] {
+const slashed = (path: string): string => path.replaceAll('\\', '/');
+const hasDotDot = (path: string): boolean => slashed(path).split('/').includes('..');
+
+// 今までの tools.deny の 1 行 → 決まりに書くパス。~/ と、.. の無い絶対パスはそのまま。相対と、.. を含むものは、今までと同じ数え方（データのフォルダから）の絶対パスにする。決められなければ undefined
+function legacyDenyPath(entry: string, dataDir: string | undefined): string | undefined {
+  const text = entry.trim();
+  const home = text === '~' || /^~[\\/]/u.test(text);
+  if ((home || isAbsolute(text)) && !hasDotDot(text)) return slashed(text);
+  if (!home && !isAbsolute(text) && dataDir === undefined) return hasDotDot(text) ? undefined : slashed(text);
+  return slashed(resolveConfigPath(text, dataDir ?? ''));
+}
+
+// 今までの shell の 1 行 → 決まりの文。語の頭（コマンドの名前と、そのあとの旗・語）で比べていた。書ける形（ふつうの語だけ）の頭までを使う
+function legacyShellRule(entry: string, list: 'allow' | 'ask' | 'deny'): { rule: string; whole: boolean } | undefined {
+  const tokens = entry.trim().split(/\s+/u).filter(Boolean);
+  const plain: string[] = [];
+  for (const token of tokens) {
+    if (token === '*' || parseAllowEntry(token) === null) break;
+    plain.push(token);
+  }
+  if (!plain.length) return undefined;
+  const whole = plain.length === tokens.length;
+  if (!whole && list === 'allow') return undefined;
+  return { rule: `shell_run(${plain.join(' ')} *)`, whole };
+}
+
+function rewritePermissions(config: Record<string, unknown>, options: LegacyOptions): string[] {
   if (!hasPermissionLegacy(config)) return [];
   const tools = config.tools as Record<string, unknown>;
   const had = isObject(tools.permissions);
   const permissions = (had ? tools.permissions : {}) as Record<string, unknown>;
   const list = (name: 'allow' | 'ask' | 'deny'): unknown[] => (Array.isArray(permissions[name]) ? permissions[name] : (permissions[name] = [])) as unknown[];
-  const add = (name: 'allow' | 'ask' | 'deny', rule: string): void => { const rules = list(name); if (!rules.includes(rule)) rules.push(rule); };
   const rewritten: string[] = [];
+  // 書けない・長すぎる・多すぎるものは、読み込みを止めずに移さない（理由を残す）
+  const add = (name: 'allow' | 'ask' | 'deny', rule: string, from: string): boolean => {
+    const rules = list(name);
+    try { parsePermissionRule(rule); } catch (error) { rewritten.push(`${from} → not carried over (${(error as Error).message})`); return false; }
+    if (rule.length > RULE_TEXT_MAX || (!rules.includes(rule) && rules.length >= RULE_LISTS_MAX)) { rewritten.push(`${from} → not carried over (too long or too many rules)`); return false; }
+    if (!rules.includes(rule)) rules.push(rule);
+    return true;
+  };
   // permissions の無かった設定は、今までの tools.deny の既定から始める（tools.deny が書いてあれば、下でその中身に置き換わる）
-  if (!had && !Object.hasOwn(tools, 'deny')) for (const p of OLD_DENY_DEFAULT) { add('deny', `file_read(${p})`); add('deny', `file_write(${p})`); }
+  if (!had && !Object.hasOwn(tools, 'deny')) for (const p of OLD_DENY_DEFAULT) { add('deny', `file_read(${p})`, 'tools.deny default'); add('deny', `file_write(${p})`, 'tools.deny default'); }
   const shell = tools.shell;
   if (isObject(shell)) {
     for (const name of ['allow', 'ask', 'deny'] as const) {
       if (!Object.hasOwn(shell, name)) continue;
       for (const entry of Array.isArray(shell[name]) ? shell[name] as unknown[] : []) {
         if (typeof entry !== 'string' || !entry.trim()) continue;
-        const rule = `shell_run(${entry.trim()} *)`;
-        add(name, rule);
-        rewritten.push(`tools.shell.${name} "${entry}" → tools.permissions.${name} "${rule}"`);
+        const from = `tools.shell.${name} "${entry}"`;
+        const made = legacyShellRule(entry, name);
+        if (!made) { rewritten.push(`${from} → not carried over (it cannot be written as a rule${name === 'allow' ? '' : ': it does not start with plain words'})`); continue; }
+        if (add(name, made.rule, from)) rewritten.push(`${from} → tools.permissions.${name} "${made.rule}"${made.whole ? '' : ' (the part of the entry after its plain words could not be written, so the rule covers every command starting with them)'}`);
       }
       delete shell[name];
     }
   }
   if (Object.hasOwn(tools, 'deny')) {
+    // 空の一覧も、持ち主が既定を外した選びとして残す（既定を戻さない）
+    list('deny');
     for (const entry of Array.isArray(tools.deny) ? tools.deny as unknown[] : []) {
       if (typeof entry !== 'string' || !entry.trim()) continue;
-      add('deny', `file_read(${entry.trim()})`);
-      add('deny', `file_write(${entry.trim()})`);
-      rewritten.push(`tools.deny "${entry}" → tools.permissions.deny "file_read(${entry.trim()})", "file_write(${entry.trim()})"`);
+      const from = `tools.deny "${entry}"`;
+      const path = legacyDenyPath(entry, options.dataDir);
+      if (path === undefined) { rewritten.push(`${from} → not carried over (a relative path with .. cannot be placed without the data folder)`); continue; }
+      const read = add('deny', `file_read(${path})`, from);
+      const write = add('deny', `file_write(${path})`, from);
+      if (read && write) rewritten.push(`${from} → tools.permissions.deny "file_read(${path})", "file_write(${path})"`);
     }
     delete tools.deny;
   }
   if (Object.hasOwn(tools, 'outsideRoots')) {
-    if (tools.outsideRoots === 'deny') { add('deny', 'outside_roots'); rewritten.push('tools.outsideRoots "deny" → tools.permissions.deny "outside_roots"'); }
+    if (tools.outsideRoots === 'deny' && add('deny', 'outside_roots', 'tools.outsideRoots "deny"')) rewritten.push('tools.outsideRoots "deny" → tools.permissions.deny "outside_roots"');
     delete tools.outsideRoots;
   }
   const browser = tools.browser;
@@ -145,8 +199,7 @@ function rewritePermissions(config: Record<string, unknown>): string[] {
     for (const site of Array.isArray(browser.sites) ? browser.sites as unknown[] : []) {
       if (typeof site !== 'string' || !site.trim()) continue;
       const rule = `browser_act(domain:${site.trim()})`;
-      add('allow', rule);
-      rewritten.push(`tools.browser.sites "${site}" → tools.permissions.allow "${rule}"`);
+      if (add('allow', rule, `tools.browser.sites "${site}"`)) rewritten.push(`tools.browser.sites "${site}" → tools.permissions.allow "${rule}"`);
     }
     delete browser.sites;
   }
@@ -154,11 +207,11 @@ function rewritePermissions(config: Record<string, unknown>): string[] {
   return rewritten;
 }
 
-export function dropLegacy(raw: unknown): { config: unknown; dropped: string[]; rewritten: string[] } {
+export function dropLegacy(raw: unknown, options: LegacyOptions = {}): { config: unknown; dropped: string[]; rewritten: string[] } {
   if (!isObject(raw)) return { config: raw, dropped: [], rewritten: [] };
   const config = structuredClone(raw);
   const dropped = LEGACY_KEYS.filter(key => dropPath(config, key.path.split('.'))).map(key => key.path);
   const moved = hasPermissionLegacy(config);
-  const rewritten = [...rewriteOllama(config), ...rewriteSearch(config), ...rewriteModelLimits(config), ...rewritePermissions(config)];
+  const rewritten = [...rewriteOllama(config), ...rewriteSearch(config), ...rewriteModelLimits(config), ...rewritePermissions(config, options)];
   return dropped.length || rewritten.length || moved ? { config, dropped, rewritten } : { config: raw, dropped, rewritten };
 }

@@ -21,7 +21,7 @@ import { buildPolicy, defaultWorkspace } from '../src/tools/policy.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 import { findExecutable, resolveShell, runProcess, scrubEnv } from '../src/tools/shell/runner.ts';
 import type { ExecuteInfo, ToolContext, ToolDef } from '../src/tools/types.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, addRules, shellRules } from './helpers.ts';
 
 function setup(t: { after: (fn: () => void) => void }, mutate: (c: AppConfig) => void = () => undefined) {
   const paths: AppPaths = resolvePaths(tempDir(t));
@@ -302,7 +302,7 @@ test('V7: 積んだあとで判定が deny になったら（設定が変わる�
   writeFileSync(join(s.paths.workspace, 'put.js'), "require('node:fs').writeFileSync('ran.txt', 'x');\n");
   await s.call('shell_run', { command: 'node put.js' });
   const request = latest(s);
-  s.ctx.config.tools.shell.deny = ['node'];
+  addRules(s.ctx.config, { deny: shellRules(['node']) });
   const outcome = await s.approve(request.id);
   assert.equal(outcome.status, 'failed', outcome.output);
   assert.match(outcome.output ?? '', /denied/u);

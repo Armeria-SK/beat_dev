@@ -25,7 +25,7 @@ import type { BrowserDriver } from '../src/tools/browser/driver.ts';
 import { deniedLoopbackPorts } from '../src/tools/browser/loopback.ts';
 import { BrowserSession } from '../src/tools/browser/session.ts';
 import type { AskKind, HeldValue, PreCheck, ToolContext, ToolDef } from '../src/tools/types.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, addRules, shellRules } from './helpers.ts';
 
 const PS = process.platform === 'win32';
 const DEL = PS ? 'Remove-Item build/out.txt' : 'rm build/out.txt';
@@ -36,7 +36,7 @@ function rig(t: { after: (fn: () => void) => void }, mutate: (c: AppConfig) => v
   mkdirSync(paths.workspace, { recursive: true });
   const raw = testConfig();
   raw.tools.roots = [{ path: 'workspace', mode: 'write' }];
-  raw.tools.shell.ask = [ASKED];
+  addRules(raw, { ask: shellRules([ASKED]) });
   mutate(raw);
   const config = parseConfig(raw);
   const db = openDatabase(':memory:', MIGRATIONS);

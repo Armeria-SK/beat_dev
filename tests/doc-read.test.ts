@@ -22,7 +22,7 @@ import { buildPolicy, defaultWorkspace } from '../src/tools/policy.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 import type { ToolContext } from '../src/tools/types.ts';
 
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, addRules, pathDenyRules } from './helpers.ts';
 
 // tests/file-search.test.ts の setup を写したもの。registry には docRead だけ
 function setup(t: { after: (fn: () => void) => void }, mutate: (c: AppConfig) => void = () => undefined) {
@@ -258,7 +258,7 @@ test('doc_read: 長い文書は 200,000 文字で打ち切り、そう書き添�
 });
 
 test('doc_read: 作業フォルダの外・秘密・禁止の場所は断り、読むだけのフォルダは読める', async t => {
-  const s = setup(t, c => { c.tools.deny = ['workspace/locked']; });
+  const s = setup(t, c => { addRules(c, { deny: pathDenyRules(['locked']) }); });
   put(s, 'secrets/a.docx', docxBytes('secret text'));
   put(s, 'locked/a.docx', docxBytes('locked text'));
   writeFileSync(join(s.paths.data, 'outside.pdf'), tinyPdf('Outside text'));

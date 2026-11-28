@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import type { StopReason, ToolCall } from '../src/engine/types.ts';
 import { rootKeyOf } from '../src/projects/work-folder.ts';
 import { fakeModel, settled, startApp, uuid, waitFor } from './app-setup.ts';
-import { withLoad, type Script } from './helpers.ts';
+import { withLoad, type Script, setSites } from './helpers.ts';
 import { FakeBrowserDriver } from './helpers/fake-browser.ts';
 
 // backlog L132 + L152: 本物の App では、実行が終わった瞬間に Browser の欄の「beat が動いている」の札が消える（60 秒の猶予を待たない）
@@ -22,7 +22,7 @@ test('L132/L152: 実行が動いているあいだ札は出たまま、実行が
   const driver = new FakeBrowserDriver().site(PAGE, { title: 'Start', text: 'start page' });
   const s = await startApp(t, {
     models: [fakeModel('m1')], browserDriver: driver,
-    configure: c => { c.tools.browser.enabled = true; c.tools.browser.sites = ['example.com']; c.routing = { chat: ['m1'], background: ['m1'], retriesPerModel: 0 }; c.memory.review = false; },
+    configure: c => { c.tools.browser.enabled = true; setSites(c, ['example.com']); c.routing = { chat: ['m1'], background: ['m1'], retriesPerModel: 0 }; c.memory.review = false; },
   });
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });

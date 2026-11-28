@@ -168,14 +168,14 @@ test('内容の問題は ID で書いた場所（path）つきで返し、文（
   config.models.push({ id: 'no-ctx', provider: 'local', model: 'x', maxOutputTokens: 1024, vision: false });
   config.models.push({ id: 'too-big', provider: 'local', model: 'x', contextLength: 8192, maxOutputTokens: 8192, vision: false });
   config.routing.chat = ['missing'];
-  config.tools.shell.allow = ['npm test', 'npm test; rm -rf .'];
+  config.tools.permissions.allow = ['shell_run(npm test)', 'shell_run(npm test; rm -rf .)'];
   config.server.origins = ['http://a.example/path'];
   const { problems, issues } = issuesOf(config);
 
   const paths = issues.map(i => i.path);
   for (const path of [
     'providers.local.id', 'providers.oa.baseUrl', 'providers.remote.baseUrl', 'models.claude-sonnet.id', 'models.orphan.provider',
-    'models.too-big.maxOutputTokens', 'routing.chat', 'tools.shell.allow', 'server.origins',
+    'models.too-big.maxOutputTokens', 'routing.chat', 'tools.permissions', 'server.origins',
   ]) assert.ok(paths.includes(path), `${path} が無い: ${paths.join(', ')}`);
   assert.ok(!paths.includes('models.no-ctx.contextLength'), 'contextLength は書かなくてよい（model-auto）');
   assert.equal(issues.length, problems.length, '文と同じ数');

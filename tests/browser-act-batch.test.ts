@@ -18,7 +18,7 @@ import { buildPolicy, defaultWorkspace } from '../src/tools/policy.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 import { effectivePolicy, toolPolicy } from '../src/tools/tool-policy.ts';
 import type { PreCheck, ToolContext } from '../src/tools/types.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, setSites } from './helpers.ts';
 import { FakeBrowserDriver, type FakePage, type FakeRow, type FakeSite } from './helpers/fake-browser.ts';
 
 // browser-rethink P5: browser_act（click / type / wait を 1 往復で順に）。偽の driver で、パイプライン込みの流れを確かめる（本物のブラウザは起動しない）。
@@ -85,7 +85,7 @@ function rig(t: TestContext, options: RigOptions = {}) {
   mkdirSync(paths.workspace, { recursive: true });
   const config = testConfig();
   config.tools.browser.enabled = true;
-  config.tools.browser.sites = ['example.com'];
+  setSites(config, ['example.com']);
   options.mutate?.(config);
   const parsed = parseConfig(config);
   const driver = new FakeBrowserDriver()

@@ -332,7 +332,7 @@ export async function browserActCheck(kind: 'click' | 'type', input: ActInput, c
           ? { decision: 'ask', reasons: [guardText(language, 'web.secret_text')], askKinds: ['web'], bind, preview, fetched: true } satisfies PreCheck
           : { decision: 'ask', reasons: [guardText(language, 'web.secret_text')], reasonKeys: ['web.secret_text'], askKinds: ['web'], bind, preview, fetched: true } satisfies PreCheck;
       }
-      switch (actRoute(found, api.config.sites, ownerTextsOf(ctx), devServer)) {
+      switch (actRoute(found, api.sites, ownerTextsOf(ctx), devServer)) {
         case 'submit':
           return { decision: 'ask', reasons: [guardText(language, 'browser.act.reason')], askKinds: ['web'], sends: true, submits: true, bind, preview, fetched: true } satisfies PreCheck;
         case 'judge':

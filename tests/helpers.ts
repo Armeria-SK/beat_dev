@@ -10,6 +10,22 @@ import type { ToolCall } from '../src/engine/types.ts';
 import { isCore } from '../src/tools/registry.ts';
 import { DEFERRED_HEADER } from '../src/tools/builtin/tool-search.ts';
 
+// 許可の刷新 第 1 弾: 古い許可の鍵（tools.shell.allow・ask・deny、tools.deny、tools.outsideRoots、tools.browser.sites）の代わりに、tools.permissions へ決まりを足す
+export interface PermissionRules { allow?: readonly string[]; ask?: readonly string[]; deny?: readonly string[] }
+export function addRules(config: Pick<AppConfig, 'tools'>, rules: PermissionRules): void {
+  const p = config.tools.permissions;
+  config.tools.permissions = { allow: [...p.allow, ...(rules.allow ?? [])], ask: [...p.ask, ...(rules.ask ?? [])], deny: [...p.deny, ...(rules.deny ?? [])] };
+}
+// 古い tools.shell.allow・ask・deny の「git status」→ shell_run(git status *)
+export const shellRules = (commands: readonly string[]): string[] => commands.map(command => `shell_run(${command} *)`);
+// 古い tools.deny の 1 行 → file_read と file_write の deny（相対は、製品のフォルダから。製品が無ければ作業フォルダから）
+export const pathDenyRules = (paths: readonly string[]): string[] => paths.map(path => path.replaceAll('\\', '/')).flatMap(path => [`file_read(${path})`, `file_write(${path})`]);
+// 古い tools.browser.sites を、そのまま置き換える（browser_act(domain:…) の allow）
+export function setSites(config: Pick<AppConfig, 'tools'>, sites: readonly string[]): void {
+  const p = config.tools.permissions;
+  config.tools.permissions = { ...p, allow: [...p.allow.filter(rule => !rule.startsWith('browser_act(domain:')), ...sites.map(site => `browser_act(domain:${site})`)] };
+}
+
 // T-1: 渡っていない核でない道具は、本物のモデルと同じく、一覧に名前があれば同じ往復の前に tool_search で読み込んでから呼ぶ（tool_search が渡る実行だけ）
 export function withLoad(call: ToolCall, req: Pick<ModelRequest, 'tools' | 'system'>): ToolCall[] {
   const names = req.tools.map(tool => tool.name);

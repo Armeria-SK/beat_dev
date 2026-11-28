@@ -9,7 +9,7 @@ import { eraseConversation } from '../src/db/erase.ts';
 import { MIGRATIONS } from '../src/db/migrations.ts';
 import { Uploads } from '../src/uploads/store.ts';
 import { fakeModel, settled, startApp, uuid } from './app-setup.ts';
-import { reply, tempDir, withLoad, type Script } from './helpers.ts';
+import { reply, tempDir, withLoad, type Script, setSites } from './helpers.ts';
 import { FakeBrowserDriver, TINY_PNG } from './helpers/fake-browser.ts';
 
 // backlog L798: browser_screenshot の画面の写しは、messages.parts に base64 で入れず、添付と同じ uploads のファイルに置き、発言には id だけ残す
@@ -26,7 +26,7 @@ test('L798: 本物の App で browser_screenshot を呼ぶと、写しはファ�
   const driver = new FakeBrowserDriver().site(PAGE, { title: 'Start', text: 'start page' });
   const s = await startApp(t, {
     models: [fakeModel('m1', { vision: true })], browserDriver: driver,
-    configure: c => { c.tools.browser.enabled = true; c.tools.browser.sites = ['example.com']; c.routing = { chat: ['m1'], background: ['m1'], retriesPerModel: 0 }; c.memory.review = false; },
+    configure: c => { c.tools.browser.enabled = true; setSites(c, ['example.com']); c.routing = { chat: ['m1'], background: ['m1'], retriesPerModel: 0 }; c.memory.review = false; },
   });
   s.adapter().scripts = [callScript('browser_open', { url: PAGE }), callScript('browser_screenshot', {}), reply('見ました')];
   const id = uuid(98);
@@ -101,7 +101,7 @@ test('L798: ファイルが無くなった画像は、モデルに渡さず、�
   const driver = new FakeBrowserDriver().site(PAGE, { title: 'Start', text: 'start page' });
   const s = await startApp(t, {
     models: [fakeModel('m1', { vision: true })], browserDriver: driver,
-    configure: c => { c.tools.browser.enabled = true; c.tools.browser.sites = ['example.com']; c.routing = { chat: ['m1'], background: ['m1'], retriesPerModel: 0 }; c.memory.review = false; },
+    configure: c => { c.tools.browser.enabled = true; setSites(c, ['example.com']); c.routing = { chat: ['m1'], background: ['m1'], retriesPerModel: 0 }; c.memory.review = false; },
   });
   s.adapter().scripts = [callScript('browser_open', { url: PAGE }), callScript('browser_screenshot', {}), reply('見ました'), reply('二回目'), reply('三回目')];
   const id = uuid(97);

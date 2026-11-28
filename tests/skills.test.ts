@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { builtinTools } from '../src/app.ts';
+import { denyFoldersOf } from '../src/config/permissions.ts';
 import { defaultConfig } from '../src/config/store.ts';
 import type { SkillDraft, SkillSummary } from '../web/src/api.ts';
 import { en } from '../web/src/i18n/en.ts';
@@ -138,7 +139,7 @@ test('広すぎる場所: . と .. を使った書き方でも、フォルダを
 });
 
 test('既定の触れないパス: 画面の DEFAULT_DENY は、サーバーの既定値と同じ', () => {
-  assert.deepEqual([...DEFAULT_DENY], defaultConfig().tools.deny);
+  assert.deepEqual([...DEFAULT_DENY], denyFoldersOf(defaultConfig()));
 });
 
 test('foldersFromConfig: 設定から、読める形のフォルダだけを取り出す', () => {

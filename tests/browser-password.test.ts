@@ -26,7 +26,7 @@ import { buildPolicy, defaultWorkspace } from '../src/tools/policy.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 import type { PreCheck, ToolContext } from '../src/tools/types.ts';
 import { fakeModel, settled, startApp, uuid } from './app-setup.ts';
-import { tempDir, testConfig, withLoad, type Script } from './helpers.ts';
+import { tempDir, testConfig, withLoad, type Script, setSites } from './helpers.ts';
 import { FakeBrowserDriver, type FakePage, type FakeSite } from './helpers/fake-browser.ts';
 
 // browser-rethink P7: 暗証番号の欄。beat が自分で起動して、いま動いている開発サーバーのページの password・認証コードの欄にだけ、password の引数で試しの値を入れてよい。
@@ -78,7 +78,7 @@ function rig(t: TestContext, options: RigOptions = {}) {
   mkdirSync(paths.workspace, { recursive: true });
   const config = testConfig();
   config.tools.browser.enabled = true;
-  config.tools.browser.sites = ['example.com'];
+  setSites(config, ['example.com']);
   options.mutate?.(config);
   const parsed = parseConfig(config);
   const driver = new FakeBrowserDriver().site(LISTED, loginSite()).site(DEV, loginSite()).site(OTHER_LOOP, loginSite());
@@ -417,7 +417,7 @@ test('P7: 会話の AI が password を渡した呼び出し（断られても�
   const driver = new FakeBrowserDriver().site(LISTED, loginSite());
   const s = await startApp(t, {
     models: [fakeModel('m1')], browserDriver: driver,
-    configure: c => { c.tools.browser.enabled = true; c.tools.browser.sites = ['example.com']; c.routing = { chat: ['m1'], background: ['m1'], retriesPerModel: 0 }; c.memory.review = false; },
+    configure: c => { c.tools.browser.enabled = true; setSites(c, ['example.com']); c.routing = { chat: ['m1'], background: ['m1'], retriesPerModel: 0 }; c.memory.review = false; },
   });
   const events: RunEvent[] = [];
   s.app.bus.subscribe(e => events.push(e.event));

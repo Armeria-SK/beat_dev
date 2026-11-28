@@ -16,7 +16,7 @@ import type { Notifications } from '../notify/notifications.ts';
 import { languageOf } from '../shared/language.ts';
 import { taskText } from '../shared/messages/tasks.ts';
 import { askBeforeRegister, growSkills } from '../tools/skills/store.ts';
-import { resolveConfigPath } from '../tools/hooks/scope.ts';
+import { denyPathsResolved } from '../config/permissions.ts';
 import type { TaskControl } from '../tools/types.ts';
 import { OWNER_FIX, OWNER_RUN_KV, SCOUT_RUN, TASK_EVENTS_WINDOW, type Task, type TaskEvent, type TaskStore } from './store.ts';
 import type { ScoutRoute } from '../engine/chat.ts';
@@ -1073,7 +1073,7 @@ export class Worker {
     const project = this.#d.projects && needsSnapshot(this.#d.db, task) ? this.#d.projects.get(task.project_id!) : undefined;
     if (project) {
       const dataDir = dirname(this.#d.projects!.dir);
-      tasks.event(task.id, SNAPSHOT_EVENT, 'beat', snapshotLine(await snapshotBeforeBuild(project.root, task.id, dataDir, c.tools.deny.map(p => resolveConfigPath(p, dataDir)))));
+      tasks.event(task.id, SNAPSHOT_EVENT, 'beat', snapshotLine(await snapshotBeforeBuild(project.root, task.id, dataDir, denyPathsResolved(c, project.root))));
       if (tasks.get(task.id)?.status !== 'running') return 'idle';
     }
     const mainRoot = placed?.kind === 'worktree' ? this.#d.projects?.get(task.project_id!)?.root : undefined;

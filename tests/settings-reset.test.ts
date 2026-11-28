@@ -9,6 +9,7 @@ import { placePath } from '../src/tools/hooks/scope.ts';
 import { buildPolicy } from '../src/tools/policy.ts';
 import { accessWidening } from '../web/src/settings/access.ts';
 import { startApp } from './app-setup.ts';
+import { addRules, pathDenyRules, shellRules } from './helpers.ts';
 
 const KEY = 'Zk3qP9xW7mB2vN8cLd5Tq1';
 const ENV_TEXT = `# my keys\nFAKE_KEY=${KEY}\nOTHER=1\n`;
@@ -21,10 +22,9 @@ async function start(t: Parameters<typeof startApp>[0]) {
       c.timezone = 'Europe/Berlin';
       c.ui.explainLanguage = 'ja';
       c.tools.roots = [{ path: 'workspace', mode: 'write' }, { path: 'reference', mode: 'read' }];
-      c.tools.deny = [...c.tools.deny, '~/private'];
+      addRules(c, { deny: [...pathDenyRules(['~/private']), ...shellRules(['rm'])], ask: shellRules(['npm publish']) });
       c.tools.hooks.preToolUse = [{ matcher: 'shell_run', command: ['node', 'guard.js'], timeoutMs: 1000, onError: 'deny' }];
       c.tools.policies = { file_write: 'ask' };
-      c.tools.shell.deny = ['rm *'];
       c.profile.name = 'Mine';
     },
   });
@@ -59,7 +59,9 @@ test('Reset: 設定ファイルの控えを書いてから既定に戻し、控�
   assert.deepEqual(now.tools.shell, fresh.tools.shell);
   assert.deepEqual(now.profile, fresh.profile);
   assert.deepEqual(now.tools.roots, was.tools.roots, 'フォルダは残す');
-  assert.deepEqual(now.tools.deny, was.tools.deny, '触れないパスは残す');
+  assert.deepEqual(now.tools.permissions.deny, was.tools.permissions.deny, '触れないパス・断るコマンドは残す');
+  assert.deepEqual(now.tools.permissions.ask, fresh.tools.permissions.ask, '聞く決まり・通す決まりは既定に戻す');
+  assert.deepEqual(now.tools.permissions.allow, fresh.tools.permissions.allow);
   assert.deepEqual(now.server, was.server, '待ち受けと認証は残す');
   assert.deepEqual(JSON.parse(readFileSync(s.paths.config, 'utf8')), now, 'ファイルにも書かれている');
   assert.deepEqual(done.body.config, now);
@@ -79,7 +81,7 @@ test('Reset の下見（GET）: 戻したあとの設定を返すだけで、何
   assert.equal(readFileSync(s.paths.config, 'utf8'), before);
   assert.deepEqual(s.backups(), []);
   const kinds = accessWidening(s.app.config(), preview.body.config).map(a => a.kind);
-  assert.deepEqual(kinds.filter(kind => kind !== 'web-search-engine-added').sort(), ['hook-removed', 'provider-key', 'shell-deny-removed', 'tool-policy-loosened'], '試験の設定には Anthropic が無いので、既定のプロバイダが戻るのも並ぶ');
+  assert.deepEqual(kinds.filter(kind => kind !== 'web-search-engine-added').sort(), ['hook-removed', 'provider-key', 'tool-policy-loosened'], '試験の設定には Anthropic が無いので、既定のプロバイダが戻るのも並ぶ');
   assert.equal(kinds.filter(kind => kind === 'web-search-engine-added').length, DEFAULT_SEARCH_ENGINES.length - 1, '試験の設定の検索先は DuckDuckGo だけなので、既定に戻すと残りの先が足される');
   const done = await s.json('/api/settings/reset', 'POST', {});
   assert.deepEqual(done.body.config, preview.body.config, '下見と実際は同じ');

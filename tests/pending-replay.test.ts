@@ -30,7 +30,7 @@ import { buildPolicy, defaultWorkspace } from '../src/tools/policy.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 import type { PreCheck, ToolContext, ToolDef } from '../src/tools/types.ts';
 import { FakeBrowserDriver, type FakePage, type FakeRow, type FakeSite } from './helpers/fake-browser.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, setSites, addRules, pathDenyRules } from './helpers.ts';
 
 type Seen = { home?: string | undefined; parent?: ToolContext['parent']; task?: string | undefined; tainted: boolean; conversationTainted: boolean };
 
@@ -142,7 +142,7 @@ test('承認の時点でパスが禁止になっていた（tools.deny を足し
   const check = await fileRead.preCheck!(input, s.ctxFor());
   const row = await s.park({ tool: 'file_read', input, check });
   const next = structuredClone(s.config());
-  next.tools.deny = [...next.tools.deny, secretDir];
+  addRules(next, { deny: pathDenyRules([secretDir]) });
   s.setConfig(next);
   const outcome = await s.approve(row.id);
   assert.equal(outcome.status, 'failed');
@@ -794,7 +794,7 @@ function browserSetup(t: { after: (fn: () => void | Promise<void>) => void }) {
   mkdirSync(paths.workspace, { recursive: true });
   const raw = testConfig();
   raw.tools.browser.enabled = true;
-  raw.tools.browser.sites = ['example.com'];
+  setSites(raw, ['example.com']);
   const config = parseConfig(raw);
   const start = (names: readonly string[]) => {
     const made = new FakeBrowserDriver().site(ROWS_URL, rowsSite(names));

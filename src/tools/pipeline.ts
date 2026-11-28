@@ -65,12 +65,16 @@ export const RULE_ALLOW = 'rule-allow';
 export const RULE_DENY = 'rule-deny';
 export const RULE_ASK = 'rule-ask';
 
-const compiledRules = new WeakMap<object, RuleSet>();
-// 設定を読むときに書けない行は断っている（store.ts）。それでも読めなければ投げる（呼び出しは動かない側に倒れる）
+const compiledRules = new WeakMap<object, { signature: string; set: RuleSet }>();
+// 設定を読むときに書けない行は断っている（store.ts）。それでも読めなければ投げる（呼び出しは動かない側に倒れる）。
+// 読み込んだ設定は呼び出しのあいだ変わらないが、同じ設定の一覧を書き換えて使い回すことがあるので、中身が同じときだけ前の読みを使う
 function permissionRulesOf(config: AppConfig): RuleSet {
   const texts = config.tools.permissions ?? { allow: [], ask: [], deny: [] };
-  let set = compiledRules.get(texts);
-  if (!set) { set = compileRules(texts); compiledRules.set(texts, set); }
+  const signature = JSON.stringify([texts.allow, texts.ask, texts.deny]);
+  const known = compiledRules.get(texts);
+  if (known?.signature === signature) return known.set;
+  const set = compileRules(texts);
+  compiledRules.set(texts, { signature, set });
   return set;
 }
 

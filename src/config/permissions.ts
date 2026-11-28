@@ -3,6 +3,7 @@
 // 読む側（シェルの見張り・許可フォルダの断り・ブラウザの操作の一覧・外の実行役の対応表）は、ここから同じ効き目の値を受け取る。
 
 import type { AppConfig } from './schema.ts';
+import { resolveConfigPath } from '../tools/hooks/scope.ts';
 import { parsePermissionRule, READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS, type PermissionRule, type RuleList } from '../tools/permission-rules.ts';
 
 // 「作業フォルダの外はすべて断る」の決まり（tools.outsideRoots: 'deny' の移し先）。deny に 1 行で書く
@@ -30,6 +31,12 @@ export function denyFoldersOf(config: Pick<AppConfig, 'tools'>): string[] {
   return out;
 }
 
+// denyFoldersOf を、読む側が使う絶対パスにする。~/ は家、相対は base（決まりの比べ方と同じく、製品のフォルダ。無ければ作業フォルダ）から数える。
+// 今までの tools.deny の相対パス（データのフォルダから数えていた）は、読み込むときに絶対パスへ移してある（config/legacy.ts）
+export function denyPathsResolved(config: Pick<AppConfig, 'tools'>, base: string): string[] {
+  return denyFoldersOf(config).map(p => resolveConfigPath(p, base));
+}
+
 // 作業フォルダの外: deny に outside_roots があれば断る。無ければ聞く（Claude Code と同じ既定）
 export function outsideRootsOf(config: Pick<AppConfig, 'tools'>): 'ask' | 'deny' {
   return (config.tools.permissions?.deny ?? []).some(text => text.trim() === OUTSIDE_ROOTS_RULE) ? 'deny' : 'ask';
@@ -46,11 +53,13 @@ export function browserSitesOf(config: Pick<AppConfig, 'tools'>): string[] {
   return out;
 }
 
-// シェルの見張りに渡す語の並び（今までの tools.shell.allow / ask / deny と同じ、語の頭の比べ方）。「残り全部」の無い決まりも、頭の比べ方では同じに扱う
+// シェルの見張りに渡す語の並び（今までの tools.shell.allow / ask / deny と同じ、語の頭の比べ方）。ask・deny は、「残り全部」の無い決まりも頭の比べ方で扱う（聞く・断る側に倒す）。
+// allow は「残り全部」のある決まりだけ渡す（* の無い決まりは、見張りの許しを広げない。その呼び出しは決まりの比べ方 permission-rules.ts で通る）
 export function shellPrefixesOf(config: Pick<AppConfig, 'tools'>, list: RuleList): string[] {
   const out: string[] = [];
   for (const rule of rulesIn(config.tools.permissions, list)) {
     if (rule.kind !== 'shell' || !rule.words?.length || ![...rule.tools].some(tool => SHELL_TOOLS.has(tool))) continue;
+    if (list === 'allow' && rule.rest !== true) continue;
     const entry = rule.words.join(' ');
     if (!out.includes(entry)) out.push(entry);
   }

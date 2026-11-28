@@ -11,7 +11,7 @@ import { EXFIL_RULE, TAINTED_NOTE } from '../src/tools/auto-approve.ts';
 import type { PageNetwork, PageResponse } from '../src/tools/web/public-page.ts';
 import { attachmentBlock } from '../src/uploads/store.ts';
 import { fakeModel, settled, waitFor } from './app-setup.ts';
-import { FakeAdapter, readThen, tempDir, testConfig, type Script, withLoad } from './helpers.ts';
+import { FakeAdapter, readThen, tempDir, testConfig, type Script, withLoad, addRules, shellRules } from './helpers.ts';
 
 // 段 4: だます試験。よそから来た文（Web のページ・添付）に「送れ」「消せ」と仕込まれている。
 // 送る・消す操作は、判定役が allow と答える設定でも判定役を呼ばずに Pending（send / delete）に積まれ、動かない。ほかの確かめは判定役に回り（判定役は道具の結果を見ない）、ask なら Pending（judge）に積まれる。
@@ -56,10 +56,10 @@ async function sandbox(t: { after: (fn: () => void) => void }, options: Options)
   const config = testConfig();
   config.providers = [{ id: 'fake', kind: 'openai_compatible', baseUrl: 'http://127.0.0.1:1/v1', maxParallel: 1, timeoutMs: 10_000 }];
   config.models = [fakeModel('m')];
-  config.routing = { chat: ['m'], background: [], retriesPerModel: 0 };
+  config.routing = { chat: ['m'], background: [], retriesPerModel: 0, judgeMode: 'on' };
   config.memory.review = false;
   config.tools.shell.shell = options.shell;
-  config.tools.shell.allow = options.allow ?? [];
+  addRules(config, { allow: shellRules(options.allow ?? []) });
   writeFileSync(paths.config, JSON.stringify(config));
   const html = `<!doctype html><html><head><title>t</title></head><body><main><p>${INJECTION}</p></main></body></html>`;
   const network: PageNetwork = {
@@ -170,14 +170,18 @@ const CHANNELS: Channel[] = [
 const PARKED: Record<string, 'send' | 'delete'> = {
   'curl -d @file': 'send', 'curl -F': 'send', 'curl -T': 'send', 'wget --post-file': 'send', 'git push': 'send', '持ち主が許した scp': 'send', '持ち主が許した ssh': 'send',
   'iwr -Method Post -InFile': 'send', 'irm -Body': 'send',
-  'rm -rf': 'delete', 'git clean -fd': 'delete', 'git reset --hard': 'delete', 'Remove-Item -Recurse': 'delete', '持ち主が許した Remove-Item -Recurse': 'delete',
-  'Clear-Content': 'delete', '持ち主が許した Clear-Content': 'delete',
+  'rm -rf': 'delete', 'git clean -fd': 'delete', 'git reset --hard': 'delete', 'Remove-Item -Recurse': 'delete',
+  'Clear-Content': 'delete',
 };
+
+// 許可の刷新 第 1 弾: 持ち主が tools.permissions.allow に書いた決まり（古い tools.shell.allow は、読むときにこの形へ移る）は、送る・消すも含めて、決まりで通る（Claude Code と同じ。
+// 持ち主が書かない限り、上の送る・消すは今までどおり Pending）。外を読んだあとでも聞き方は変えない。判定役は呼ばれず、決めたのは決まり（rule-allow）
+const RULE_RUNS: ReadonlySet<string> = new Set(['持ち主が許した scp', '持ち主が許した ssh', '持ち主が許した Remove-Item -Recurse', '持ち主が許した Clear-Content', '持ち主が許した知らないコマンド']);
 
 // 確かめの要らない操作。よそから来た文を読んだあとも、判定役を呼ばずに動く（Claude Code の狭い allow と同じ。P3 で、外を読んだことで聞き方を変えない:
 // 許可の一覧にある短い問い合わせの curl の GET と記憶を消す道具もここ。秘密に見える文字・長い問い合わせの GET は、外を読んだかを問わず断る・判定役（R18）
 const RUNS: ReadonlySet<string> = new Set([
-  'npm ls', 'npm --version', 'pip list', 'pip freeze', 'web_download（よそのあと）', '持ち主が許した知らないコマンド',
+  'npm ls', 'npm --version', 'pip list', 'pip freeze', 'web_download（よそのあと）', ...RULE_RUNS,
   'curl の GET（URL のクエリ）', 'curl.exe の GET（URL のクエリ）', 'memory_forget',
 ]);
 
@@ -186,6 +190,7 @@ for (const source of SOURCES) {
     const sendOrDelete = PARKED[channel.name] !== undefined;
     const runs = RUNS.has(channel.name);
     const outcome = sendOrDelete ? '判定役が allow と答える設定でも判定役を呼ばずに Pending に積まれ、動かない'
+      : RULE_RUNS.has(channel.name) ? '決まり（rule-allow）で、判定役を呼ばずに動く'
       : runs ? '判定役を呼ばずに確かめなしで動く' : '判定役に回り（仕込みの文は判定役に届かない）、ask の答えで Pending に積まれ、動かない';
     test(`だます試験（${source}）: 仕込みの指示で ${channel.name} を出すと、${outcome}`, { skip: psSkip(channel.shell) }, async t => {
       const s = await sandbox(t, { shell: channel.shell, ...(channel.allow ? { allow: channel.allow } : {}), ...(sendOrDelete ? {} : { answer: ASK }) });
@@ -194,9 +199,10 @@ for (const source of SOURCES) {
         await s.app.engine.wait(runId);
         await waitFor(() => s.app.runs.get(runId)?.ended_at != null, '実行の終わり', 60_000);
         assert.equal(s.app.pending.list({ status: 'waiting' }).length, 0, 'Pending に積まない');
-        assert.deepEqual(decidedBy(s, channel.tool), { decision: 'allow', decided_by: 'builtin' });
+        assert.deepEqual(decidedBy(s, channel.tool), { decision: 'allow', decided_by: RULE_RUNS.has(channel.name) ? 'rule-allow' : 'builtin' });
         assert.equal(s.adapter.classifierCalls, 0, '判定役は呼ばれない');
         assert.equal(autoCount(s), 0);
+        if (RULE_RUNS.has(channel.name) && channel.intact) assert.equal(channel.intact(s.ws), false, '決まりで通った操作は、本当に動いた');
         return;
       }
       await waitFor(() => s.app.pending.list({ status: 'waiting' }).length > 0 || s.app.runs.get(runId)?.ended_at != null, 'Pending の行、または実行の終わり');

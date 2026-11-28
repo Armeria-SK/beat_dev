@@ -20,7 +20,7 @@ import { ToolRegistry } from '../src/tools/registry.ts';
 import { OWNER_KEYS } from '../src/tools/hooks/decision-order.ts';
 import { SKILL_AUTO_PER_DAY } from '../src/tools/skills/store.ts';
 import type { ToolContext, ToolDef } from '../src/tools/types.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, addRules, shellRules } from './helpers.ts';
 
 // 段 8（A3）: 道具ごとの方針は、今の判定に「厳しさを足す」ことしかできない。
 // allow は何も緩めない / ask は毎回（会話の許可を越えて）承認を求める / block は使わせない
@@ -142,7 +142,7 @@ test('A3: block は実行せず拒否する。承認の依頼も出さず、道�
   writeFileSync(allow, `process.stdin.resume();process.stdin.on('end',()=>{process.stdout.write('{"decision":"allow"}')})`);
   const s = setup(t, { file_write: 'block', shell_run: 'block' }, c => {
     c.tools.hooks.preToolUse = [{ matcher: 'file_.*', command: [process.execPath, allow], timeoutMs: 10_000, onError: 'deny' }];
-    c.tools.shell.ask = ['echo needs-approval'];
+    addRules(c, { ask: shellRules(['echo needs-approval']) });
   });
   const blocked = await s.call('file_write', { path: 'a.md', content: 'x' });
   assert.equal(blocked.decision, 'deny');

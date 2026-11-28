@@ -30,7 +30,7 @@ import { buildPolicy, defaultWorkspace } from '../src/tools/policy.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 import type { PreCheck, ToolContext } from '../src/tools/types.ts';
 import { fakeModel, settled, startApp, uuid } from './app-setup.ts';
-import { tempDir, testConfig, withLoad, type Script } from './helpers.ts';
+import { tempDir, testConfig, withLoad, type Script, setSites } from './helpers.ts';
 import { FakeBrowserDriver, type FakePage, type FakeSite } from './helpers/fake-browser.ts';
 
 // 9-1b: 押す・入れるの決め方（Approach 4 の 6 つの順・送信の見分け D-5・持ち主の URL D-7・送信の守り D-8）。
@@ -74,7 +74,7 @@ function rig(t: TestContext, options: RigOptions = {}) {
   mkdirSync(paths.workspace, { recursive: true });
   const config = testConfig();
   config.tools.browser.enabled = true;
-  config.tools.browser.sites = ['example.com'];
+  setSites(config, ['example.com']);
   const parsed = parseConfig(config);
   const driver = new FakeBrowserDriver().site(LISTED, site()).site(UNLISTED, site()).site(DEV, site()).site(OTHER_LOOP, site());
   const session = new BrowserSession({ driver, config: () => parsed, paths: { browserProfile: 'C:\\data\\browser-profile' }, secrets: () => [], canShowWindow: () => true });
@@ -355,8 +355,8 @@ async function engine(t: TestContext) {
   const s = await startApp(t, {
     models: [fakeModel('m1')], browserDriver: driver, judge: '{"decision":"ask","reason":"check"}',
     configure: c => {
-      c.tools.browser.enabled = true; c.tools.browser.sites = ['example.com']; c.tools.policies = { browser_open: 'allow' };
-      c.routing = { chat: ['m1'], background: ['m1'], retriesPerModel: 0 }; c.memory.review = false; c.worker.maxRunsPerHour = 100;
+      c.tools.browser.enabled = true; setSites(c, ['example.com']); c.tools.policies = { browser_open: 'allow' };
+      c.routing = { chat: ['m1'], background: ['m1'], retriesPerModel: 0, judgeMode: 'on' }; c.memory.review = false; c.worker.maxRunsPerHour = 100;
     },
   });
   const judged = () => (s.app.db.prepare("SELECT COUNT(*) AS n FROM judge_calls WHERE tool = 'browser_click'").get() as { n: number }).n;

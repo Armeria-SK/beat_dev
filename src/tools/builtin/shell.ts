@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Type } from '@sinclair/typebox';
+import { outsideRootsOf, shellPrefixesOf } from '../../config/permissions.ts';
 import type { AppConfig, Language } from '../../config/schema.ts';
 import { languageOf } from '../../shared/language.ts';
 import { guardText } from '../../shared/messages/guard.ts';
@@ -466,7 +467,7 @@ export function shellPreCheck(input: ShellInput, ctx: ToolContext): PreCheck {
   const git = gitExe ? memoGit(isolatedGit({ dataDir: ctx.paths.data, env: childEnv, gitExe, productRoot: ctx.project?.root ?? undefined })) : undefined;
   const ownerHooks = once(() => !gitExe || ownerHooksPathSet(gitExe, ctx.paths.data));
   const checked = checkShellCommand(input.command, cwd.cwd, {
-    policy: ctx.policy, outsideRoots: ctx.config.tools.outsideRoots, allow: shell.allow, ask: shell.ask, deny: shell.deny, language,
+    policy: ctx.policy, outsideRoots: outsideRootsOf(ctx.config), allow: shellPrefixesOf(ctx.config, 'allow'), ask: shellPrefixesOf(ctx.config, 'ask'), deny: shellPrefixesOf(ctx.config, 'deny'), language,
     selfHosts: selfHostsOf(ctx.config), shell: spec.name as ShellKind, windows: process.platform === 'win32', dataDir: ctx.paths.data,
     gitIsolated,
     which: name => findExecutable(name, childEnv, cwd.cwd, { powershell }),

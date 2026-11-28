@@ -10,7 +10,7 @@ import { checkFilePath } from '../src/tools/builtin/files.ts';
 import { DEFAULT_PROTECT_FILES } from '../src/tools/hooks/protect-files.ts';
 import { buildPolicy } from '../src/tools/policy.ts';
 import type { ToolContext } from '../src/tools/types.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, addRules } from './helpers.ts';
 
 // AR-8a: 実行役の承認の求めを beat の検査の形に写し、モデルを呼ばない守りだけを当てる（src/runtimes/approval-map.ts）。
 // 断る守りは閉じた一覧（REFUSALS）。写せない・知らないものは、断らず持ち主に回す
@@ -145,7 +145,7 @@ test('読む道具（Read・Glob・Grep）: 秘密の場所は断り、製品の
 });
 
 test('読む道具: 設定が「外は許さない」なら、製品の外を読む求めは聞かずに断る（outside_read）。「聞く」の設定なら今までどおり聞く', t => {
-  const strict = world(t, { mutate: config => { config.tools.outsideRoots = 'deny'; } });
+  const strict = world(t, { mutate: config => { addRules(config, { deny: ['outside_roots'] }); } });
   const outsideFile = join(strict.base, 'outside.txt');
   for (const [tool, input] of [
     ['Read', { file_path: outsideFile }], ['Glob', { pattern: '*', path: strict.base }], ['Grep', { pattern: 'x', path: strict.base }],
@@ -172,7 +172,7 @@ test('Glob の pattern: ワイルドカードより前の場所にも守りを�
   assert.ok(upward.checks.some(line => line.includes(w.base)), JSON.stringify(upward.checks));
   assert.equal(refusedWith(glob(join(w.root, '.ssh', '*'))), 'secret');
   assert.equal(refusedWith(glob('*', join(w.root, '.ssh'))), 'secret');
-  const strict = world(t, { mutate: config => { config.tools.outsideRoots = 'deny'; } });
+  const strict = world(t, { mutate: config => { addRules(config, { deny: ['outside_roots'] }); } });
   assert.equal(refusedWith(glob(join(strict.base, 'elsewhere', '**'), undefined, strict.ctx)), 'outside_read');
   assert.equal(refusedWith(glob('../../**/*.ts', undefined, strict.ctx)), 'outside_read');
   const grep = asked(mapApproval(w.ctx, { tool: 'Grep', input: { pattern: join(w.base, 'elsewhere') } }));
@@ -206,7 +206,7 @@ test('シェルの求め: 秘密を読む・製品の外へ書く・beat 自身�
   for (const [what, command] of [['a delete that cannot be undone', 'rm -rf .'], ['running with administrator rights', 'sudo ls'], ['a fork bomb', ':(){ :|:& };:']] as const) assert.equal(refusedWith(run(command)), 'shell_deny', `${what}: what the beat shell tool refuses is not asked about`);
   assert.equal(refusedWith(run('Remove-Item -Recurse -Force .', 'PowerShell')), 'shell_deny');
   assert.equal(asked(run('cat ../outside.txt')).checked, true, 'reading outside the product folder is asked about when the setting says ask');
-  const strict = world(t, { mutate: config => { config.tools.outsideRoots = 'deny'; } });
+  const strict = world(t, { mutate: config => { addRules(config, { deny: ['outside_roots'] }); } });
   assert.equal(refusedWith(mapApproval(strict.ctx, { tool: 'Bash', input: { command: 'cat ../outside.txt' } })), 'shell_deny', 'and refused when the setting says deny, as the beat shell tool does');
   const asks = asked(run('npm test'));
   assert.deepEqual([asks.checked, asks.reply, asks.checks.length > 0], [true, false, true], 'what the beat shell tool would ask about is parked with its reasons, and not offered as "do not ask again"');

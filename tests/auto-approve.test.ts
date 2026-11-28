@@ -26,7 +26,7 @@ import { ToolRegistry } from '../src/tools/registry.ts';
 import { PendingStore } from '../src/pending/store.ts';
 import { replayAction } from '../src/pending/replay.ts';
 import type { AskKind, PreCheck, ToolContext, ToolDef } from '../src/tools/types.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, addRules, shellRules } from './helpers.ts';
 
 // 段 8b: 自動承認。確かめ（ask）のうち決まった範囲だけを判定役（AI）に聞く。判定役が何と答えても、範囲の外・拒否・今回だけ・毎回・フック・送る・消す（と、どちらか分からない）操作は通さない。
 // Q16: よそから来た文を読んだあと（種類 taint）も判定役に回す。送る・消すだけは、読む前も後も、コードが必ず持ち主に回す
@@ -956,7 +956,7 @@ test('この会話でよそから来た文を読んだことがある（前の�
 });
 
 test('持ち主が書いた確かめ（tools.shell.ask）は policy、人格の書き込みは owner の Pending で、判定役に回さない。秘密の入った Web の読み取りは断る', async t => {
-  const owner = await setup(t, { mutate: c => { c.tools.shell.ask = [process.platform === 'win32' ? 'Get-Content' : 'cat']; } });
+  const owner = await setup(t, { mutate: c => { addRules(c, { ask: shellRules([process.platform === 'win32' ? 'Get-Content' : 'cat']) }); } });
   const ownerSeen = await parked(owner, 'shell_run', { command: owner.readOutside });
   assert.deepEqual([ownerSeen.kind, ownerSeen.kinds], ['policy', ['outside_read', 'owner']]);
   const web = await setup(t);
