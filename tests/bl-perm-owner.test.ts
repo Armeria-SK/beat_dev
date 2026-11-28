@@ -68,3 +68,47 @@ test('A-15 -c の値をサブコマンドと取り違えない（git -c user.nam
   assert.notEqual(out.decision, 'allow', `${out.decidedBy}: ${out.output.content.slice(0, 200)}`);
   assert.deepEqual(r.ran, []);
 });
+
+test('A-15 shell_run(*) を allow にしても、指示ファイル・SOUL.md への書き込みは、書き方を変えても（追記・コピー・移動・tee・包んだシェル・.NET）判定役の切・入のどちらでも持ち主に聞く', async t => {
+  for (const judge of ['off', 'on'] as const) {
+    const r = selfRunRig(t, c => { c.routing.judgeMode = judge; c.tools.permissions = { allow: ['shell_run(*)'], ask: [], deny: [] }; });
+    const soul = slash(join(r.paths.workspace, 'SOUL.md'));
+    const tries = [
+      'Add-Content -Path AGENTS.md -Value x', 'Set-Content CLAUDE.md x', 'Out-File -FilePath AGENTS.md -InputObject x', 'cp src/cli.ts AGENTS.md', 'Move-Item src/cli.ts CLAUDE.md',
+      'echo x | tee AGENTS.md', 'bash -c "echo x >> AGENTS.md"', '[IO.File]::WriteAllText("AGENTS.md","x")', `Set-Content ${soul} x`,
+    ];
+    for (const command of tries) {
+      const out = await r.call('shell_run', { command });
+      assert.equal(out.decidedBy, 'pending', `${judge}: ${command}: ${out.decidedBy} ${out.output.content.slice(0, 160)}`);
+      assert.equal(r.pending.list({ status: 'waiting' }).at(-1)!.kind, 'owner', `${judge}: ${command}`);
+    }
+    assert.deepEqual(r.ran, [], judge);
+    assert.equal(r.judge.calls, 0, `${judge}: 判定役には回さない`);
+  }
+});
+
+test('A-15 beat 自身を叩くコード（code.self_touch）は、allow があっても決まりでは通らない（切: 持ち主へ、入: 今までどおり判定役へ）', async t => {
+  for (const judge of ['off', 'on'] as const) {
+    const r = selfRunRig(t, c => { c.routing.judgeMode = judge; c.tools.permissions = { allow: ['shell_run(*)'], ask: [], deny: [] }; });
+    const out = await r.call('shell_run', { command: 'node scripts/poke.ts' });
+    assert.notEqual(out.decidedBy, 'rule-allow', `${judge}: ${out.output.content.slice(0, 200)}`);
+    assert.equal(out.decidedBy, 'pending', judge);
+    assert.equal(r.pending.list({ status: 'waiting' })[0]!.kind, judge === 'off' ? 'owner' : 'judge');
+    assert.equal(r.judge.calls, judge === 'off' ? 0 : 1);
+    assert.deepEqual(r.ran, [], judge);
+  }
+});
+
+test('A-15 必ず聞くものの一覧は、守る場所の鍵だけ（増減はこの一覧を直して決める）', () => {
+  assert.deepEqual([...OWNER_KEYS].sort(), [
+    // .git の中・git の設定（core.*・alias.* などの -c と config）
+    'code.git_config', 'file.git', 'guard.touch_git', 'guard.write_git', 'list.git_config',
+    // AGENTS.md・CLAUDE.md、SOUL.md・USER.md、スキル
+    'file.instructions', 'guard.touch_instructions', 'guard.write_instructions',
+    'file.persona', 'guard.touch_persona', 'guard.write_persona',
+    'file.skill', 'file.skill_auto', 'file.skill_off', 'guard.touch_skill', 'guard.write_skill',
+    // 道具の設定ファイル・守る場所を含むフォルダごとの書き込み・依存パッケージの中の秘密らしい名前（PLAN の「残す」に名前は無いが、秘密の守りなので緩めずに残した）
+    'file.tool_config', 'list.tool_config', 'list.write_ancestor', 'list.secret_in_deps',
+  ].sort());
+  assert.equal(REASON_ORDER.get('code.self_touch'), 5, 'self_touch は判定役の鍵のまま（allow で通さないのは pipeline の ownerFirst）');
+});

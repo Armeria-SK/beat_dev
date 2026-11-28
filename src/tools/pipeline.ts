@@ -487,7 +487,9 @@ export async function runToolCall(call: ToolCall, ctx: ToolContext, deps: Pipeli
     const owned = decision === 'ask' ? ownerKeysOf(keys) : [];
     const ownerPolicy = decision === 'ask' && keys.some(key => POLICY_KEYS.has(key));
     // allow の決まり: 必ず聞くもの（OWNER・持ち主のフック・道具ごとの Ask）が無いときだけ通す。外へ送る・消すものも、判定役に回るものも通す（持ち主が書いた決まり。Claude Code と同じ）
-    const ownerFirst = hookAsks.length > 0 || policyAsk || ownerPolicy || (first?.ownerReason !== undefined && decision === 'ask') || owned.length > 0;
+    // beat 自身の API・データを叩くコード（code.self_touch）も、allow の決まりでは通さない（beat が自分の承認待ちを許せてしまうため）。判定役か持ち主に回る
+    const selfTouch = decision === 'ask' && keys.includes(SELF_TOUCH_KEY);
+    const ownerFirst = hookAsks.length > 0 || policyAsk || ownerPolicy || selfTouch || (first?.ownerReason !== undefined && decision === 'ask') || owned.length > 0;
     const ruleAllows = permission?.list === 'allow' && !ownerFirst;
     if (ruleAllows) { decision = 'allow'; decidedBy = RULE_ALLOW; }
     const parkAs: { kind: PendingKind; reason: string } | undefined = ruleAllows ? undefined : sendOrDelete ? { kind: sendOrDelete.kind as PendingKind, reason: sendOrDelete.reason }
