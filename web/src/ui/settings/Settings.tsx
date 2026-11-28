@@ -13,6 +13,7 @@ import { Loading, SettingsContext, type Ask, type Pending, type SetCtx } from '.
 import { confirmable, escAsksLeave, hasUnsaved, serial } from './flow.ts';
 import { AdvancedPanel, AppearancePanel, PersonaPanel } from './customize.tsx';
 import { McpPanel } from './mcp.tsx';
+import { PermissionsPanel } from './permissions.tsx';
 import { ResearchPanel } from './research.tsx';
 import { CATEGORIES, categoryById, DEFAULT_CATEGORY, GROUP_LABEL, isCategory, matchCategories, type CategoryId, type GroupId } from './rows.ts';
 
@@ -133,6 +134,7 @@ export function Settings({ section, onClose, held, onReplay, onSaved, onProfile 
     switch (current) {
       case 'models': body = <ModelsPanel />; break;
       case 'skills': body = <SkillsPanel />; break;
+      case 'permissions': body = <PermissionsPanel />; break;
       case 'background': body = <BackgroundPanel />; break;
       case 'research': body = <ResearchPanel />; break;
       case 'folders': body = <FoldersPanel />; break;

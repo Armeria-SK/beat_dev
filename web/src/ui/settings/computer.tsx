@@ -8,7 +8,7 @@ import { addRoot, foldersFromConfig, removeRoot, setRootMode, type RootMode } fr
 import { Button } from '../parts.tsx';
 import { RowConfirm } from '../RowConfirm.tsx';
 import { editListItem, hookCommandLabel } from './commit.ts';
-import { CommitField, Group, ListField, NumberField, Row, Seg, Switch, useSet } from './controls.tsx';
+import { CommitField, Group, ListField, NumberField, PermissionsLink, Row, Seg, Switch, useSet } from './controls.tsx';
 
 type Json = Record<string, any>;
 const errorText = (error: unknown, fallback: string): string => (error instanceof ApiError ? error.message : fallback);
@@ -38,16 +38,8 @@ export function FoldersPanel() {
         <Row k="root:add" title={t('ui.set.folders.add')} desc={t('ui.set.folders.addDesc')}>
           <CommitField value="" label={t('ui.set.folders.addField')} mono placeholder={t('ui.set.folders.addPh')} resetKey={folders.roots.map(r => r.path).join('\n')} onCommit={path => { if (path) setRoots('root:add', c => addRoot(foldersFromConfig(c), path, 'read').roots); }} />
         </Row>
+        <PermissionsLink k="folders:limits" title={t('ui.set.folders.limits')} desc={t('ui.set.folders.limitsDesc')} />
         <p className="bt-meta">{t('ui.product.foldersNote')}</p>
-      </Group>
-      <Group title={t('ui.set.folders.limits')}>
-        <Row k="folders:deny" title={t('ui.set.folders.deny')} desc={t('ui.set.folders.denyDesc')}
-          below={<ListField items={folders.deny} label={t('ui.set.folders.deny')} placeholder="~/.ssh" disabled={busy} onChange={deny => void ctx.commit('folders:deny', c => updateAt(c, 'tools', { deny }))} />} />
-        <Row k="folders:outside" title={t('ui.set.folders.outside')} desc={t('ui.set.folders.outsideDesc')}>
-          <Seg value={(ctx.config.tools?.outsideRoots as string | undefined) ?? 'ask'} label={t('ui.set.folders.outside')} disabled={busy}
-            options={[{ value: 'ask', label: t('ui.tools.ask') }, { value: 'deny', label: t('ui.tools.block') }]}
-            onChange={outsideRoots => void ctx.commit('folders:outside', c => updateAt(c, 'tools', { outsideRoots }))} />
-        </Row>
       </Group>
     </>
   );
@@ -212,8 +204,7 @@ export function BrowserPanel() {
         <Row k="browser:use" title={t('ui.set.browser.use')} desc={t('ui.set.browser.useDesc')}>
           <Switch checked={browser.enabled === true} label={t('ui.set.browser.use')} disabled={busy} onChange={enabled => set('browser:use', { enabled })} />
         </Row>
-        <Row k="browser:sites" title={t('ui.set.browser.sites')} desc={t('ui.set.browser.sitesDesc')}
-          below={<ListField items={(browser.sites ?? []) as string[]} label={t('ui.set.browser.sites')} placeholder="example.com" disabled={busy} onChange={sites => set('browser:sites', { sites })} />} />
+        <PermissionsLink k="browser:sites" title={t('ui.set.browser.sitesIn')} desc={t('ui.set.browser.sitesInDesc')} />
         <Row k="browser:state" title={t('ui.set.browser.profile')} desc={current ? stateText(current) : status === 'failed' ? t('ui.set.loadFailed') : t('ui.set.loading')}
           below={clearing && <RowConfirm warn={t('ui.set.browser.clearWarn')} note={t('ui.set.browser.clearNote')} action={t('ui.set.browser.clear')} busy={busy} onConfirm={() => void act(api.browserProfileReset, t('ui.set.browser.cleared'))} onKeep={() => setClearing(false)} />}>
           <Button small disabled={busy || !current || !current.enabled || current.loginOpen || !current.canShowWindow} onClick={() => void act(api.browserLogin, t('ui.set.browser.opened'))}>{t('ui.set.browser.open')}</Button>

@@ -87,6 +87,12 @@ export function Row({ k, title, desc, children, below }: { k: string; title: Rea
   );
 }
 
+export function PermissionsLink({ k, title, desc }: { k: string; title: ReactNode; desc: ReactNode }) {
+  const t = useT();
+  const ctx = useSet();
+  return <Row k={k} title={title} desc={desc}><Button small onClick={() => ctx.openCategory('permissions')}>{t('ui.set.perm.open')}</Button></Row>;
+}
+
 export function Switch({ checked, label, disabled, onChange }: { checked: boolean; label: string; disabled?: boolean; onChange: (next: boolean) => void }) {
   return <button type="button" className="bt-switch" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={() => onChange(!checked)} />;
 }

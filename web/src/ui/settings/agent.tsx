@@ -14,7 +14,7 @@ import { Button, Pill, type PillTone } from '../parts.tsx';
 import { RowConfirm } from '../RowConfirm.tsx';
 import { OPENAI_URL } from '../onboarding-steps.ts';
 import { planKeyFor } from './commit.ts';
-import { CommitField, Group, ListField, NumberField, Row, SecretField, Seg, Select, Switch, useSet, type Option } from './controls.tsx';
+import { CommitField, Group, NumberField, PermissionsLink, Row, SecretField, Seg, Select, Switch, useSet, type Option } from './controls.tsx';
 import { RuntimeModelPill, RuntimesGroup } from './runtimes.tsx';
 import { judgeBackups, judgeChoice, judgeIsOff, keyLine, lastChecked, modelReach, moveItem, providerReach, rolesOf, scoutBackups, scoutChoice, scoutEffort, setConversation, setFallback, setJudge, setJudgeOn, setScout, setScoutEffort, type ModelReach } from './view.ts';
 
@@ -506,7 +506,6 @@ export function SkillsPanel() {
           <Button small onClick={goSkills}>{t('ui.set.skills.open')}</Button>
         </Row>
       </Group>
-      <RulesGroup />
       <Group title={t('ui.set.shell.title')}>
         <Row k="shell:enabled" title={t('ui.set.shell.enabled')} desc={t('ui.set.shell.enabledDesc')}>
           <Switch checked={shell.enabled !== false} label={t('ui.set.shell.enabled')} disabled={busy} onChange={enabled => setShell('shell:enabled', { enabled })} />
@@ -517,12 +516,7 @@ export function SkillsPanel() {
         <Row k="shell:timeout" title={t('ui.set.shell.timeout')} desc={t('ui.set.unit.seconds')}>
           <NumberField k="shell:timeout" value={shell.timeoutSec as number} min={1} max={3600} label={t('ui.set.shell.timeout')} onCommit={v => setShell('shell:timeout', { timeoutSec: v })} />
         </Row>
-        <Row k="shell:allow" title={t('ui.set.shell.allow')} desc={t('ui.set.shell.allowDesc')}
-          below={<ListField items={(shell.allow ?? []) as string[]} label={t('ui.set.shell.allow')} placeholder="git status" disabled={busy} onChange={allow => setShell('shell:allow', { allow })} />} />
-        <Row k="shell:ask" title={t('ui.set.shell.ask')} desc={t('ui.set.shell.askDesc')}
-          below={<ListField items={(shell.ask ?? []) as string[]} label={t('ui.set.shell.ask')} placeholder="npm publish" disabled={busy} onChange={list => setShell('shell:ask', { ask: list })} />} />
-        <Row k="shell:deny" title={t('ui.set.shell.deny')} desc={t('ui.set.shell.denyDesc')}
-          below={<ListField items={(shell.deny ?? []) as string[]} label={t('ui.set.shell.deny')} placeholder="rm -rf" disabled={busy} onChange={deny => setShell('shell:deny', { deny })} />} />
+        <PermissionsLink k="shell:rules" title={t('ui.set.shell.rules')} desc={t('ui.set.shell.rulesDesc')} />
       </Group>
     </>
   );

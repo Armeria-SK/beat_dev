@@ -59,7 +59,7 @@ test('ui/PendingPane（DOM）J-5: 「don\'t ask again」は rule のある行だ
   const panel = container.querySelector('[data-remember-confirm]');
   assert.ok(panel);
   assert.equal(panel.querySelector('code')?.textContent, 'Run: npm install …');
-  assert.ok(byText(panel, '.bt-meta', "You can remove it in Settings › Skills & tools › Don't ask again."));
+  assert.ok(byText(panel, '.bt-meta', "You can remove it in Settings › Permissions › Don't ask again."));
   assert.equal(document.activeElement?.textContent, 'Cancel', 'focus on Cancel, not on the confirm button');
   await update(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
   assert.equal(container.querySelector('[data-remember-confirm]'), null, 'Escape closes the panel');
