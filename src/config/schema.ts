@@ -122,8 +122,6 @@ export const BROWSER_SITE_PATTERN = '^=?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\
 export function ToolsConfig() {
   return Type.Object({
     roots: Type.Array(RootConfig, { default: [{ path: 'workspace', mode: 'write' }] }),
-
-
     // 許可の決まり（Claude Code と同じ「道具(指定)」の書き方。src/tools/permission-rules.ts）。deny → ask → allow の順に効く。
     // 今までの tools.deny・tools.outsideRoots・tools.shell.allow/ask/deny・tools.browser.sites は、読むときにここへ移す（config/legacy.ts。config/permissions.ts が同じ効き目の値を作る）
     permissions: Type.Object({
@@ -137,9 +135,6 @@ export function ToolsConfig() {
       timeoutSec: Type.Integer({ minimum: 1, maximum: 3600, default: 120 }),
       maxTimeoutSec: Type.Integer({ minimum: 1, maximum: 3600, default: 600 }),
       outputCapBytes: Type.Integer({ minimum: 1024, maximum: 4 * 1024 * 1024, default: 65536 }),
-
-
-
       envAllow: Type.Array(Type.String(), { default: [] }),
     }, { additionalProperties: false, default: {} }),
     hooks: Type.Object({
@@ -176,7 +171,6 @@ export function ToolsConfig() {
       executablePath: Type.String({ default: '', maxLength: 1024 }),
       headless: Type.Boolean({ default: true }),
       // 操作（クリック・入力）を許すサイトは、tools.permissions.allow の browser_act(domain:…)（config/permissions.ts の browserSitesOf）
-
       limits: Type.Object({
         maxTabs: Type.Integer({ minimum: 1, maximum: 8, default: 3 }),
         navigationTimeoutSec: Type.Integer({ minimum: 5, maximum: 120, default: 30 }),

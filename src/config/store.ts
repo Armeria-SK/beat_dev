@@ -289,8 +289,6 @@ function fileStamp(path: string): string {
   return `${s.mtimeMs}:${s.size}`;
 }
 
-
-
 export class ConfigStore {
   #cache: AppConfig | undefined;
   #stamp = '';
@@ -300,8 +298,6 @@ export class ConfigStore {
   #judgeOffRefused = false;
   #startedOff = false;
   #defaultOff = false;
-
-
   readonly path: string;
   constructor(path: string) { this.path = path; }
 
@@ -364,7 +360,6 @@ export class ConfigStore {
     // 判定役の既定は切（judgeMode が 'on' のときだけオン）。切は「コードで決め、決められなければ持ち主へ」なので、beat 自身のフォルダの中のデータでも切にできる
     const off = (c: AppConfig): boolean => c.routing.judgeMode !== 'on';
     if (!this.#cache && off(config)) {
-
       // 起動のときに切なら、ログに 1 行知らせる（app.ts）。書かれていない（既定の切）かどうかも分ける
       if (config.routing.judgeMode === undefined) this.#defaultOff = true;
       else this.#startedOff = true;
@@ -372,7 +367,6 @@ export class ConfigStore {
     // 動いている間に、beat の外から設定ファイルでオンを切にした変更は使わない（画面から切るか、起動し直す）
     if (this.#cache && !off(this.#cache) && off(config)) {
       config.routing.judgeMode = 'on';
-
       this.#judgeOffRefused = true;
     }
     ({ dropped: this.#dropped, rewritten: this.#rewritten } = dropLegacy(raw, legacy));
@@ -402,7 +396,6 @@ export class ConfigStore {
 
   save(config: AppConfig): AppConfig {
     const parsed = parseConfig(config);
-
     if (existsSync(this.path)) {
       try { copyFileSync(this.path, `${this.path}.bak`); } catch { }
     }

@@ -105,7 +105,6 @@ import { notifyText } from './shared/messages/notify.ts';
 import { BLOCKING_QUESTION_KEY } from './shared/notification-list.ts';
 import { isCore, ToolRegistry } from './tools/registry.ts';
 import { askReadAsBlock, ignoredPolicyNames } from './tools/tool-policy.ts';
-import { dataHoldsInstall } from './tools/policy.ts';
 import type { ToolDef } from './tools/types.ts';
 import type { JudgeLimitSet } from './tools/pipeline.ts';
 import { redactSecrets } from './shared/redaction.ts';
