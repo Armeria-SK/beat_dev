@@ -83,8 +83,9 @@ function permissionFacts(tool: ToolDef, args: unknown, first: PreCheck | undefin
   const a = (typeof args === 'object' && args !== null ? args : {}) as Record<string, unknown>;
   if (SHELL_TOOLS.has(tool.name)) {
     if (typeof a.command !== 'string') return { tool: tool.name, statements: null };
-    const lexed = lexShell(a.command, resolveShell(ctx.config.tools.shell.shell).name as ShellKind);
-    return { tool: tool.name, statements: lexed.ok ? lexed.statements : null };
+    const shell = resolveShell(ctx.config.tools.shell.shell).name as ShellKind;
+    const lexed = lexShell(a.command, shell);
+    return { tool: tool.name, shell, statements: lexed.ok ? lexed.statements : null };
   }
   if (READ_TOOLS.has(tool.name) || WRITE_TOOLS.has(tool.name)) {
     const found = first?.paths ?? [];

@@ -4,7 +4,7 @@ import { DEFAULT_LANGUAGE, type Language } from '../../config/schema.ts';
 import { guardText, type GuardMessageKey } from '../../shared/messages/guard.ts';
 import type { AskKind } from '../types.ts';
 import { askKindOf } from './ask-kinds.ts';
-import { entryMatches, parseAllowEntry } from './allow-entry.ts';
+import { entryMatches, parseAllowEntry, restrictiveArgs, restrictiveProgram } from './allow-entry.ts';
 import { classifyStatements, matchStatement, noRepo, type CdUse, type CopyUse, type MatchCtx, type PathRef, type Reason, type RepoInfo } from './allowlist.ts';
 import { codeFindings, unshownCodeOf } from './code-guard.ts';
 import { gitGlobalOf, inlineCode, innerSource, joinWords, programOdd, type DeleteTarget, type StatementFacts } from './shell-facts.ts';
@@ -282,10 +282,19 @@ function isCriticalTarget(abs: string, policy: ScopePolicy): boolean {
 }
 
 // 持ち主が書いた tools.shell.deny / ask は、語の並びの頭が一致するかで見る（大文字小文字は問わない）
-function matchesPrefix(words: readonly string[], prefixes: readonly string[] | undefined): string | undefined {
-  if (!prefixes?.length) return undefined;
-  const normalized = words.join(' ').toLowerCase();
-  return prefixes.find(p => normalized === p.toLowerCase() || normalized.startsWith(`${p.toLowerCase()} `));
+function matchesPrefix(words: readonly Word[], prefixes: readonly string[] | undefined, shell: ShellKind): string | undefined {
+  const head = words[0];
+  if (!prefixes?.length || !head) return undefined;
+  const original = words.map(w => w.text).join(' ').toLowerCase();
+  const program = restrictiveProgram(head.text, shell, true);
+  const args = restrictiveArgs(words.slice(1), program, shell).map(w => w.text.toLowerCase());
+  return prefixes.find(prefix => {
+    const lower = prefix.toLowerCase();
+    if (original === lower || original.startsWith(`${lower} `)) return true;
+    const [name, ...tail] = prefix.trim().split(/\s+/u);
+    if (!name || program !== restrictiveProgram(name, shell, true)) return false;
+    return restrictiveArgs(tail.map(text => ({ text })), program, shell).every((arg, i) => arg.text.toLowerCase() === args[i]);
+  });
 }
 
 // expandPath が展開できない変数の形（$1 $0 $@ $* $! $? $$ $^ $: ${1} と非 ASCII の名前）。空になりうるので、含むパスは決まらない
@@ -807,7 +816,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
     if (hardReason) add('deny', hardReason);
     if (ELEVATE_NAMES.has(name)) add('deny', say('guard.elevate'));
     if (name === 'dd' && words.some(a => /^of=\/dev\//u.test(a) || (/^of=/u.test(a) && posix.normalize(a.slice(3)).startsWith('/dev/')))) add('deny', say('guard.device_write'));
-    const denied = matchesPrefix(words, opts.deny);
+    const denied = matchesPrefix(st.words, opts.deny, shell);
     if (denied) add('deny', say('guard.config_denied', { prefix: denied }));
     if (result.fetch) fetched = true;
     else if (fetched && name && SHELL_SINKS.has(name)) add('deny', say('guard.download_exec'));
@@ -845,7 +854,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
       }
       if (wrapped) { fetched ||= wrapped.downloaded; pulled ||= wrapped.fetched; }
     }
-    const asked = matchesPrefix(words, opts.ask);
+    const asked = matchesPrefix(st.words, opts.ask, shell);
     if (asked && !allowedByConfig) add('ask', say('guard.needs_approval', { reason: asked }), 'owner');
 
     for (const ref of result.paths) checkPath(ref, result.deletes);

@@ -6,8 +6,8 @@
 // Claude Code の名前も受ける（Bash・PowerShell → shell_run、Read・Glob・Grep → 読む道具、Edit・Write・MultiEdit → 書く道具、WebFetch → web_fetch、WebSearch → web_search）。
 // 比べるのは beat の字句の読み（shell-lex.ts）で読んだ語の並びで、文字の頭では比べない。
 
-import { parseAllowEntry } from './hooks/allow-entry.ts';
-import type { Statement, Word } from './hooks/shell-lex.ts';
+import { parseAllowEntry, restrictiveArgs, restrictiveProgram } from './hooks/allow-entry.ts';
+import type { ShellKind, Statement, Word } from './hooks/shell-lex.ts';
 
 export type RuleList = 'allow' | 'ask' | 'deny';
 export const RULE_LISTS: readonly RuleList[] = ['deny', 'ask', 'allow'];
@@ -122,6 +122,7 @@ export interface CallFacts {
   tool: string;
   // シェル: 読めた文の並び。null は読めなかった
   statements?: readonly Statement[] | null;
+  shell?: ShellKind;
   // ファイルの道具: 触るパス（絶対パス）
   paths?: readonly string[];
   // web_fetch・browser_act: 相手のホスト
@@ -166,28 +167,28 @@ function hostMatches(rule: PermissionRule, host: string): boolean {
   return rule.exact ? h === rule.domain : h === rule.domain || h.endsWith(`.${rule.domain}`);
 }
 
-const PROGRAM_EXT = /\.(?:exe|cmd|bat|com|ps1)$/iu;
-const programName = (text: string): string => (text.replaceAll('\\', '/').split('/').pop() ?? text).replace(PROGRAM_EXT, '');
-
 // 語の並びの頭と比べる。
 // strict（allow）: どの語も、ふつうの語（変数・ワイルドカード・~ なし）で、コマンドの名前は引用符も無いこと。名前は Windows では大文字小文字を問わない。語の位置で比べる（旗が挟まれば当てない）
 // 緩い（deny・ask）: 引用符を外した値で比べ、コマンドの名前はパスと拡張子を外して比べる。変数の語は「当たるかもしれない」ので当たりにする（聞く・断る側に倒す）。
 //   決まりの語のあいだに、旗（- で始まる語）と、旗のすぐあとの 1 語（旗の値）が挟まっていても飛ばして比べる（git -C . push・git --no-pager push・git -c k=v push が git push の deny を抜けない）
-function looseWords(rule: PermissionRule, got: readonly Word[], windows: boolean): boolean {
-  const want = rule.words ?? [];
-  if (!got.length || !want.length) return false;
-  const head = got[0]!;
+function looseWords(rule: PermissionRule, words: readonly Word[], shell: ShellKind, windows: boolean): boolean {
+  const head = words[0];
+  const [program, ...args] = rule.words ?? [];
+  if (!head || !program) return false;
+  const name = restrictiveProgram(program, shell, windows);
   if (!head.dynamic && !head.glob) {
-    const name = programName(head.text);
-    if (!(windows ? name.toLowerCase() === want[0]!.toLowerCase() : name === want[0])) return false;
+    if (restrictiveProgram(head.text, shell, windows) !== name) return false;
   }
-  let at = 1;
-  for (let k = 1; k < want.length; k++) {
+  const want = restrictiveArgs(args.map(text => ({ text })), name, shell);
+  const got = restrictiveArgs(words.slice(1), name, shell);
+  let at = 0;
+  for (const arg of want) {
     let valueNext = false;
     for (;;) {
       const w = got[at];
       if (!w) return false;
-      if (w.dynamic || w.glob || w.text === want[k]) { at++; break; }
+      if (w.dynamic || w.glob || w.text === arg.text) { at++; break; }
+      if (name === 'rm' && w.text === '--') return false;
       if (w.text.startsWith('-')) { valueNext = true; at++; continue; }
       if (valueNext) { valueNext = false; at++; continue; }
       return false;
@@ -196,10 +197,8 @@ function looseWords(rule: PermissionRule, got: readonly Word[], windows: boolean
   return rule.rest === true || at === got.length;
 }
 
-function wordsMatch(rule: PermissionRule, words: readonly string[] | readonly Word[], strict: boolean, windows: boolean): boolean {
+function wordsMatch(rule: PermissionRule, got: readonly Word[], windows: boolean): boolean {
   const want = rule.words ?? [];
-  const got = words as readonly Word[];
-  if (!strict) return looseWords(rule, got, windows);
   if (got.length < want.length) return false;
   if (!rule.rest && got.length !== want.length) return false;
   for (let i = 0; i < want.length; i++) {
@@ -219,12 +218,12 @@ function wordsMatch(rule: PermissionRule, words: readonly string[] | readonly Wo
 const allowable = (st: Statement): boolean =>
   st.kind === 'command' && st.words.length > 0 && st.redirects.length === 0 && st.assigns.length === 0 && st.shapes.length === 0 && !st.background;
 
-function shellLoose(rule: PermissionRule, statements: readonly Statement[], windows: boolean): boolean {
+function shellLoose(rule: PermissionRule, statements: readonly Statement[], shell: ShellKind, windows: boolean): boolean {
   for (const st of statements) {
-    if (st.words.length && wordsMatch(rule, st.words, false, windows)) return true;
+    if (looseWords(rule, st.words, shell, windows)) return true;
     for (const head of st.heads ?? []) {
       const words: Word[] = head.map(text => ({ text, dynamic: false, glob: false, quoted: false, home: false, kind: 'plain' }));
-      if (words.length && wordsMatch(rule, words, false, windows)) return true;
+      if (looseWords(rule, words, shell, windows)) return true;
     }
   }
   return false;
@@ -243,7 +242,7 @@ export function decideByRules(set: RuleSet, facts: CallFacts, env: MatchEnv): Ru
       if (rule.kind === 'any') return { list, rule: rule.text };
       if (rule.kind === 'shell') {
         if (facts.statements === null) unreadable ??= rule.text;
-        else if (facts.statements && shellLoose(rule, facts.statements, env.windows)) return { list, rule: rule.text };
+        else if (facts.statements && shellLoose(rule, facts.statements, facts.shell ?? (env.windows ? 'powershell' : 'bash'), env.windows)) return { list, rule: rule.text };
       } else if (rule.kind === 'path') {
         if ((facts.paths ?? []).some(path => pathMatches(rule, path, env))) return { list, rule: rule.text };
       } else if ((facts.hosts ?? []).some(host => hostMatches(rule, host))) return { list, rule: rule.text };
@@ -260,7 +259,7 @@ export function decideByRules(set: RuleSet, facts: CallFacts, env: MatchEnv): Ru
     if (!statements?.length) return undefined;
     const used: string[] = [];
     for (const st of statements) {
-      const hit = allowable(st) ? allows.find(rule => rule.kind === 'shell' && wordsMatch(rule, st.words, true, env.windows)) : undefined;
+      const hit = allowable(st) ? allows.find(rule => rule.kind === 'shell' && wordsMatch(rule, st.words, env.windows)) : undefined;
       if (!hit) return undefined;
       if (!used.includes(hit.text)) used.push(hit.text);
     }

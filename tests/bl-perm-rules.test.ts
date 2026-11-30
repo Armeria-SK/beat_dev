@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { lexShell, type ShellKind } from '../src/tools/hooks/shell-lex.ts';
+import { checkShellCommand } from '../src/tools/hooks/shell-guard.ts';
 import { compileRules, decideByRules, denyPathsOf, parsePermissionRule, ruleErrors, RuleError, type CallFacts, type MatchEnv } from '../src/tools/permission-rules.ts';
 
 // 許可の刷新 第 1 弾 手順 2（A-14）: 「道具(指定)」の書き方と Claude Code の別名を読み、道具の呼び出しと比べる
@@ -142,4 +143,38 @@ test('A-14 順: 読めないコマンドの ask は、あとにある deny（den
   assert.equal(decideByRules(compileRules({ deny: ['Bash(rm *)'] }), unreadable, ENV)?.list, 'ask', '当たる決まりが読めない側にしか無いなら、今までどおり聞く');
   assert.equal(decideByRules(compileRules({ deny: ['Bash(rm *)'] }), unreadable, ENV)?.rule, 'Bash(rm *)');
   assert.equal(decideByRules(compileRules({ allow: ['Bash'], deny: ['file_read(~/.ssh)'] }), unreadable, ENV)?.list, 'allow', 'シェルの語の決まりが無ければ、読めなくても allow の *（道具ごと）は効く');
+});
+
+test('PowerShell command aliases share restrictive rules and shell guard prefixes', () => {
+  const groups = [
+    ['Remove-Item', 'rm', 'del', 'ri', 'erase', 'rd', 'rmdir'],
+    ['Set-Content', 'sc'], ['Get-Content', 'gc', 'cat', 'type'],
+    ['Invoke-WebRequest', 'iwr', 'curl', 'wget'],
+  ];
+  for (const [canonical, ...aliases] of groups) {
+    for (const alias of aliases) {
+      for (const [rule, command] of [[canonical, alias], [alias, canonical]]) {
+        const prefix = `${rule} fixture.txt`;
+        const input = `${command} fixture.txt`;
+        const facts = { ...shell(input, 'powershell'), shell: 'powershell' as const };
+        const rules = compileRules({ deny: [`PowerShell(${prefix} *)`], allow: ['Bash(*)'] });
+        assert.equal(decideByRules(rules, facts, WIN)?.list, 'deny', `${rule} → ${command}`);
+        const opts = { policy: { roots: [], deny: [] }, outsideRoots: 'ask' as const, shell: 'powershell' as const, deny: [prefix] };
+        assert.ok(checkShellCommand(input, process.cwd(), opts).reasonKeys.includes('guard.config_denied'), input);
+      }
+    }
+  }
+});
+
+test('Equivalent rm options share restrictive rules without broadening allow', () => {
+  const rules = compileRules({ deny: ['Bash(rm -rf *)'], allow: ['Bash(rm *)'] });
+  const allow = compileRules({ allow: ['Bash(rm -rf *)'] });
+  for (const options of ['-fr', '-r -f', '-f -R', '--recursive --force']) {
+    const input = `rm ${options} fixture.txt`;
+    assert.equal(decideByRules(rules, shell(input), ENV)?.list, 'deny', options);
+    assert.equal(decideByRules(allow, shell(input), ENV), undefined, options);
+    const opts = { policy: { roots: [], deny: [] }, outsideRoots: 'ask' as const, shell: 'bash' as const, deny: ['rm -rf'] };
+    assert.ok(checkShellCommand(input, process.cwd(), opts).reasonKeys.includes('guard.config_denied'), options);
+  }
+  assert.equal(decideByRules(rules, shell('rm -- -rf'), ENV)?.list, 'allow');
 });
