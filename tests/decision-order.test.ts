@@ -893,6 +893,19 @@ test('p4-build-judge P1-2: node --test でも、ほかのオプション・製�
   assert.deepEqual(leaked, [], '判定役を飛ばした形');
 });
 
+test('Product test preloads require an explicitly located, existing product file', async t => {
+  const r = rig(t);
+  mkdirSync(join(r.root, 'pkg'));
+  writeFileSync(join(r.root, 'pkg', 'x.mjs'), '');
+  mkdirSync(join(r.root, 'dir.mjs'));
+  for (const value of ['pkg/x.mjs', './absent.mjs', './dir.mjs']) {
+    assert.notEqual((await r.shell(`node --import ${value} --test`)).decidedBy, 'product-code', value);
+  }
+  for (const value of ['./pkg/x.mjs', './pkg/../pkg/x.mjs', join(r.root, 'pkg', 'x.mjs').replaceAll('\\', '/')]) {
+    assert.equal((await r.shell(`node -r "${value}" --test`)).decidedBy, 'product-code', value);
+  }
+});
+
 test('p4-build-judge P1-2（bash）: 環境変数を前に置いた node --test は判定役を飛ばさない', { skip: !bashAvailable && 'bash が無い' }, async t => {
   const r = rig(t, { mutate: c => { c.tools.shell.shell = 'bash'; } });
   writeFileSync(join(r.root, 'x.mjs'), '');

@@ -4,7 +4,7 @@ import { GIT_IDENTITY } from './allowlist-git.ts';
 import { DEV_RUNNERS, GIT_IDENTITY_KEY, NODE_PRELOAD_FILE, nodeFileIndex, nodeTestParts, PRODUCT_CODE_KEYS, SERVICE_PROGRAMS } from './decision-order.ts';
 import { sanitizeModelInputText } from '../../shared/redaction.ts';
 import { definesCommand } from './outbound.ts';
-import { isInside, isSecretPath, realish } from './scope.ts';
+import { isInside, isRemotePath, isSecretPath, realish } from './scope.ts';
 import type { FactWord, StatementFacts } from './shell-facts.ts';
 import type { ShellVerdict } from './shell-guard.ts';
 
@@ -291,8 +291,14 @@ export function productRunOf(input: ProductRunInput): ProductRunResult {
     if (own.has('list.node_test')) {
       // 先に読み込むファイル（--import など）も試験のファイルも、製品の中のふつうのパスだけ（自分で書いた試験の実行）
       const parts = nodeTestParts(st.words.slice(1));
-      if (!parts || parts.preloads.some(w => !NODE_PRELOAD_FILE.test(w.text))) return undefined;
-      if ([...parts.preloads, ...parts.files].some(w => w.dynamic || w.glob || !plainPathInside(w.text, st.cwd!, root))) return undefined;
+      if (!parts || parts.files.some(w => w.dynamic || w.glob || !plainPathInside(w.text, st.cwd!, root))) return undefined;
+      for (const word of parts.preloads) {
+        if (word.dynamic || word.glob || !NODE_PRELOAD_FILE.test(word.text) || isRemotePath(word.text)) return undefined;
+        if (!word.text.startsWith('.') && !isAbsolute(word.text)) return undefined;
+        const file = resolve(st.cwd!, word.text);
+        if (!inside(root, file)) return undefined;
+        try { if (!statSync(file).isFile()) return undefined; } catch { return undefined; }
+      }
     }
     if (st.program !== 'git') {
       if (!runnerStaysInside(st, root)) return undefined;

@@ -84,7 +84,7 @@ export function nodeFileIndex(program: string, args: ReadonlyArray<{ text: strin
 }
 
 // 先に読み込むコードのファイル（--import・--require・-r の値）として認める形: 製品のコードのファイルの名前だけ（data: や https: の URL・パッケージの名前は外す）
-export const NODE_PRELOAD_FILE = /^(?![A-Za-z][A-Za-z0-9+.-]*:)[A-Za-z0-9_./\\-]+\.(?:js|mjs|cjs|ts|mts|cts)$/u;
+export const NODE_PRELOAD_FILE = /^(?:\.\.?\/|\/|[A-Za-z]:[\\/])[A-Za-z0-9_ ./\\-]+\.(?:js|mjs|cjs|ts|mts|cts)$/u;
 
 // node の試験の形: node [決まった旗 | --import <ファイル> | --require <ファイル> | -r <ファイル>]... --test [ファイル]...
 // 形に合えば、先に読み込むファイルと試験のファイルを返す。ほかの旗があれば undefined
