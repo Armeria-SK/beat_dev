@@ -170,7 +170,7 @@ export function pathMatches(rule: PermissionRule, path: string, env: MatchEnv): 
   return patternRegex(rule.pattern, env).test(norm(path, env.windows));
 }
 
-function hostMatches(rule: PermissionRule, host: string): boolean {
+export function hostMatches(rule: PermissionRule, host: string): boolean {
   const h = host.toLowerCase().replace(/\.$/u, '');
   return rule.exact ? h === rule.domain : h === rule.domain || h.endsWith(`.${rule.domain}`);
 }
@@ -254,6 +254,7 @@ export function decideByRules(set: RuleSet, facts: CallFacts, env: MatchEnv): Ru
       } else if (rule.kind === 'path') {
         if ((facts.paths ?? []).some(path => pathMatches(rule, path, env))) return { list, rule: rule.text };
       } else if ((facts.hosts ?? []).some(host => hostMatches(rule, host))) return { list, rule: rule.text };
+      else if (facts.tool === 'browser_act' && !facts.hosts?.length) unreadable ??= rule.text;
     }
   }
   if (unreadable !== undefined) return { list: 'ask', rule: unreadable };

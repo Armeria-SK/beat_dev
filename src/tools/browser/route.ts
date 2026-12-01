@@ -60,6 +60,7 @@ function sameSite(sites: readonly string[], a: string, b: string): boolean {
   let hostA: string; let hostB: string;
   try { hostA = new URL(a).hostname.toLowerCase(); hostB = new URL(b).hostname.toLowerCase(); } catch { return false; }
   if (hostA !== '' && hostA === hostB) return true;
+  if (!siteAllows(sites, a) || !siteAllows(sites, b)) return false;
   return sites.some(entry => siteAllows([entry], a) && siteAllows([entry], b));
 }
 

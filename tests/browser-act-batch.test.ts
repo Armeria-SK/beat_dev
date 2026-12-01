@@ -3,6 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import type { AppConfig } from '../src/config/schema.ts';
 import { parseConfig } from '../src/config/store.ts';
+import { browserSitesOf } from '../src/config/permissions.ts';
+import { siteAllows } from '../src/tools/browser/sites.ts';
 import { openDatabase } from '../src/db/database.ts';
 import { MIGRATIONS } from '../src/db/migrations.ts';
 import { resolvePaths } from '../src/paths.ts';
@@ -138,6 +140,22 @@ function rig(t: TestContext, options: RigOptions = {}) {
 }
 
 const QUIET = { judge: 0, pending: [] as string[], questions: 0 };
+
+test('The selected tab and the trusted sites list honor a more specific domain restriction', async t => {
+  const page = 'https://pay.example.com/form';
+  for (const list of ['deny', 'ask'] as const) {
+    const r = rig(t, { ownerText: [page], mutate: c => c.tools.permissions[list].push('browser_act(domain:pay.example.com)') });
+    r.driver.site(page, site(page));
+    await r.open(page);
+    const result = await r.act([{ wait: { ms: 1 } }], { then: 'none' });
+    assert.equal(result.decision, list);
+    assert.deepEqual(r.acts(), []);
+    assert.equal(siteAllows(browserSitesOf(r.parsed), page), false);
+    assert.equal(siteAllows(browserSitesOf(r.parsed), LISTED), true);
+    const direct = await actSteps({ steps: [{ wait: { ms: 1 } }], then: 'none' }, r.ctx);
+    assert.equal(direct.isError, true);
+  }
+});
 const preCheck = (input: unknown, ctx: ToolContext) => (browserAct.preCheck as (i: unknown, c: ToolContext) => Promise<PreCheck>)(input, ctx);
 const dev = { product: true, printed: [5173] };
 const NAMED = /role and name works only on the dev server/u;

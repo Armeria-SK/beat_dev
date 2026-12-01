@@ -4,7 +4,7 @@
 
 import type { AppConfig } from './schema.ts';
 import { resolveConfigPath } from '../tools/hooks/scope.ts';
-import { parsePermissionRule, READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS, type PermissionRule, type RuleList } from '../tools/permission-rules.ts';
+import { hostMatches, parsePermissionRule, READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS, type PermissionRule, type RuleList } from '../tools/permission-rules.ts';
 
 // 「作業フォルダの外はすべて断る」の決まり（tools.outsideRoots: 'deny' の移し先）。deny に 1 行で書く
 export const OUTSIDE_ROOTS_RULE = 'outside_roots';
@@ -45,12 +45,24 @@ export function outsideRootsOf(config: Pick<AppConfig, 'tools'>): 'ask' | 'deny'
 // ブラウザで聞かずにクリック・入力してよいサイト（今までの tools.browser.sites と同じ書き方。=example.com はそのホストだけ）
 export function browserSitesOf(config: Pick<AppConfig, 'tools'>): string[] {
   const out: string[] = [];
+  for (const list of ['deny', 'ask'] as const) {
+    for (const rule of rulesIn(config.tools.permissions, list)) {
+      if (!rule.tools.has('browser_act')) continue;
+      if (rule.kind === 'any') return [];
+      if (rule.domain) out.push(`!${rule.exact ? '=' : ''}${rule.domain}`);
+    }
+  }
   for (const rule of rulesIn(config.tools.permissions, 'allow')) {
     if (rule.kind !== 'domain' || !rule.tools.has('browser_act') || rule.domain === undefined) continue;
     const site = `${rule.exact ? '=' : ''}${rule.domain}`;
     if (!out.includes(site)) out.push(site);
   }
   return out;
+}
+
+export function restrictedHost(config: Pick<AppConfig, 'tools'>, tool: 'browser_act' | 'web_fetch'): (host: string) => boolean {
+  const rules = [...rulesIn(config.tools.permissions, 'deny'), ...rulesIn(config.tools.permissions, 'ask')].filter(rule => rule.tools.has(tool));
+  return host => rules.some(rule => rule.kind === 'any' || (rule.kind === 'domain' && (!host || hostMatches(rule, host))));
 }
 
 // シェルの見張りに渡す語の並び（今までの tools.shell.allow / ask / deny と同じ、語の頭の比べ方）。ask・deny は、「残り全部」の無い決まりも頭の比べ方で扱う（聞く・断る側に倒す）。

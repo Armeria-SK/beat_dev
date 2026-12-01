@@ -95,6 +95,12 @@ function permissionFacts(tool: ToolDef, args: unknown, first: PreCheck | undefin
   if (tool.name === 'web_fetch') {
     try { return { tool: tool.name, hosts: [new URL(String(a.url)).hostname] }; } catch { return { tool: tool.name, hosts: ['\0'] }; }
   }
+  if (tool.name === 'browser_act') {
+    try {
+      const url = ctx.services?.browser?.tabUrl(ctx.conversationId, typeof a.tab === 'string' ? a.tab : undefined);
+      return { tool: tool.name, hosts: url ? [new URL(url).hostname] : [] };
+    } catch { return { tool: tool.name, hosts: [] }; }
+  }
   return { tool: tool.name };
 }
 
@@ -476,7 +482,9 @@ export async function runToolCall(call: ToolCall, ctx: ToolContext, deps: Pipeli
     const keys = first?.reasonKeys ?? [];
     if (decision === 'ask' && refusedKeysOf(keys).length) return refuse('deny', decidedBy, toolText(language, 'pipeline.denied', { reasons: reasons.join('\n- ') }));
     // 許可の決まり（tools.permissions）: 断る段（段 1）のあとに deny → ask。allow は必ず聞くもの（OWNER の段）のあと（下の ruleAllows）
-    const permission = decideByRules(permissionRulesOf(ctx.config), permissionFacts(tool, args, first, ctx), ruleEnv(ctx));
+    const rules = permissionRulesOf(ctx.config);
+    const applicable = tool.name === 'browser_act' ? { ...rules, allow: rules.allow.filter(rule => rule.kind !== 'domain') } : rules;
+    const permission = decideByRules(applicable, permissionFacts(tool, args, first, ctx), ruleEnv(ctx));
     if (permission?.list === 'deny') return refuse('deny', RULE_DENY, toolText(language, 'pipeline.denied', { reasons: [guardText(language, 'pipeline.rule_deny', { rule: permission.rule }), ...reasons].join('\n- ') }));
     if (permission?.list === 'ask') {
       if (ctx.kind === 'review') return refuse('deny', RULE_ASK, toolText(language, 'pipeline.denied', { reasons: guardText(language, 'pipeline.rule_review', { rule: permission.rule }) }));
