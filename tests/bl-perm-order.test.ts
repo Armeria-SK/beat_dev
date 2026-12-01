@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AppConfig } from '../src/config/schema.ts';
+import { ConfigError, parseConfig } from '../src/config/store.ts';
+import { testConfig } from './helpers.ts';
+import { compileRules, decideByRules } from '../src/tools/permission-rules.ts';
 import { selfRunRig } from './helpers/self-run-rig.ts';
 
 // 許可の刷新 第 1 弾 手順 3（A-14）: 断る段 → deny → ask → 必ず聞くもの → allow → モード の順
@@ -101,5 +104,36 @@ test('A-14 順: 個別の deny のあとに deny-all があっても、どのコ
   const out = await r.call('shell_run', { command: 'echo hi' });
   assert.equal(out.decision, 'deny', out.output.content);
   assert.equal(out.decidedBy, 'rule-deny');
+  assert.deepEqual(r.ran, []);
+});
+
+test('Path restrictions that cannot reach every reader and writer are rejected at load', () => {
+  for (const rule of ['Read(private/**)', 'file_read(**/plan.txt)', 'Edit(private/**)', 'web_download(private/plan?.txt)']) {
+    for (const list of ['deny', 'ask']) {
+      const config = testConfig();
+      config.tools.permissions = { allow: ['Bash(*)'], deny: [], ask: [], [list]: [rule] };
+      assert.throws(() => parseConfig(config), error =>
+        error instanceof ConfigError && /wildcard/u.test(error.message), `${list}: ${rule}`);
+    }
+  }
+});
+
+test('Document and image readers and the download destination use the file rule families', () => {
+  const env = { windows: false, home: '/fixture', base: '/fixture' };
+  const rules = compileRules({ ask: ['Read(private)', 'Edit(downloads)'] });
+  for (const tool of ['file_search', 'file_list', 'doc_read', 'image_view']) {
+    assert.equal(decideByRules(rules, { tool, paths: ['/fixture/private/plan.txt'] }, env)?.list, 'ask', tool);
+  }
+  assert.equal(decideByRules(rules, { tool: 'web_download', paths: ['/fixture/downloads'] }, env)?.list, 'ask');
+});
+
+test('Literal path deny still reaches shell reads and redirects', async t => {
+  const r = rig(t, { allow: ['Bash(*)'], deny: ['Read(private)', 'Edit(restricted)'] });
+  r.config.tools.shell.shell = 'powershell';
+  for (const command of ['Get-Content private/plan.txt', 'Select-String -Path private/plan.txt sample', 'Write-Output sample > restricted/plan.txt']) {
+    const out = await r.call('shell_run', { command });
+    assert.equal(out.decision, 'deny', command);
+    assert.match(out.output.content, /private|restricted/u);
+  }
   assert.deepEqual(r.ran, []);
 });

@@ -78,13 +78,13 @@ test('A-14 順: deny は allow に勝ち、ask は allow に勝つ', () => {
   assert.equal(decideByRules(set, shell('git log'), ENV)?.list, 'allow');
   assert.equal(decideByRules(set, shell('npm publish'), ENV)?.list, 'ask');
   assert.equal(decideByRules(set, shell('npm test'), ENV)?.list, 'allow');
-  const both = compileRules({ allow: ['file_read'], deny: ['Read(~/.ssh/**)'] });
+  const both = compileRules({ allow: ['file_read'], deny: ['Read(~/.ssh)'] });
   assert.equal(decideByRules(both, { tool: 'file_read', paths: ['/home/me/.ssh/id_ed25519'] }, ENV)?.list, 'deny');
   assert.equal(decideByRules(both, { tool: 'file_read', paths: ['/work/rooms/README.md'] }, ENV)?.list, 'allow');
 });
 
 test('A-14 パス: ~・相対・** と *、フォルダを書けば中も当たる、Windows は大文字小文字を問わない', () => {
-  const set = compileRules({ deny: ['file_read(~/.ssh)', 'Edit(secrets/*.json)'], allow: ['file_write(src/**/*.ts)'] });
+  const set = compileRules({ deny: ['file_read(~/.ssh)', 'Edit(secrets/a.json)'], allow: ['file_write(src/**/*.ts)'] });
   assert.equal(decideByRules(set, { tool: 'file_read', paths: ['/home/me/.ssh/config'] }, ENV)?.list, 'deny');
   assert.equal(decideByRules(set, { tool: 'file_list', paths: ['/home/me/.ssh'] }, ENV)?.list, 'deny');
   assert.equal(decideByRules(set, { tool: 'file_read', paths: ['/home/me/.sshx'] }, ENV), undefined);
@@ -93,7 +93,7 @@ test('A-14 パス: ~・相対・** と *、フォルダを書けば中も当た�
   assert.equal(decideByRules(set, { tool: 'file_write', paths: ['/work/rooms/src/c.ts'] }, ENV)?.list, 'allow', '**/ は 0 個のフォルダにも当たる');
   assert.equal(decideByRules(set, { tool: 'file_write', paths: ['/work/rooms/src/c.js'] }, ENV), undefined);
   assert.equal(decideByRules(set, { tool: 'file_write', paths: ['/work/rooms/src/a.ts', '/work/other/b.ts'] }, ENV), undefined, 'allow は全部のパスを覆うときだけ');
-  const win = compileRules({ deny: ['file_read(~/.SSH/**)'] });
+  const win = compileRules({ deny: ['file_read(~/.SSH)'] });
   assert.equal(decideByRules(win, { tool: 'file_read', paths: ['C:\\Users\\me\\.ssh\\id_rsa'] }, WIN)?.list, 'deny');
   assert.deepEqual(denyPathsOf(compileRules({ deny: ['file_read(~/.ssh)', 'file_write(~/.ssh)', 'shell_run(rm *)'] })), ['~/.ssh']);
 });

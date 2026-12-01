@@ -34,8 +34,8 @@ export interface RuleSet { allow: readonly PermissionRule[]; ask: readonly Permi
 export interface RuleTexts { allow?: readonly string[]; ask?: readonly string[]; deny?: readonly string[] }
 
 export const SHELL_TOOLS: ReadonlySet<string> = new Set(['shell_run']);
-export const READ_TOOLS: ReadonlySet<string> = new Set(['file_read', 'file_list', 'file_search']);
-export const WRITE_TOOLS: ReadonlySet<string> = new Set(['file_write', 'file_edit']);
+export const READ_TOOLS: ReadonlySet<string> = new Set(['file_read', 'file_list', 'file_search', 'doc_read', 'image_view']);
+export const WRITE_TOOLS: ReadonlySet<string> = new Set(['file_write', 'file_edit', 'web_download']);
 const DOMAIN_TOOLS: ReadonlySet<string> = new Set(['web_fetch', 'browser_act']);
 
 // 書かれた道具の名前 → 当たる道具の名前の組
@@ -100,9 +100,17 @@ function domainSpec(spec: string, text: string): { domain: string; exact: boolea
   return { domain: host, exact: m[1] === '=' };
 }
 
+function listedRule(text: string, list: RuleList): PermissionRule {
+  const rule = parsePermissionRule(text);
+  if (list !== 'allow' && rule.kind === 'path' && /[*?]/u.test(rule.pattern!)) {
+    throw new RuleError(`permission rule "${text}": wildcard paths cannot be enforced for ${list}. Use a literal file or folder`);
+  }
+  return rule;
+}
+
 export function compileRules(texts: RuleTexts | undefined): RuleSet {
-  const list = (items: readonly string[] | undefined) => (items ?? []).map(parsePermissionRule);
-  return { allow: list(texts?.allow), ask: list(texts?.ask), deny: list(texts?.deny) };
+  const read = (list: RuleList) => (texts?.[list] ?? []).map(text => listedRule(text, list));
+  return { allow: read('allow'), ask: read('ask'), deny: read('deny') };
 }
 
 // 書けない行を見つける（設定の確かめ用）。どれも読めれば空
@@ -110,7 +118,7 @@ export function ruleErrors(texts: RuleTexts | undefined): string[] {
   const errors: string[] = [];
   for (const list of RULE_LISTS) {
     for (const text of texts?.[list] ?? []) {
-      try { parsePermissionRule(text); } catch (error) { errors.push(`tools.permissions.${list}: ${(error as Error).message}`); }
+      try { listedRule(text, list); } catch (error) { errors.push(`tools.permissions.${list}: ${(error as Error).message}`); }
     }
   }
   return errors;

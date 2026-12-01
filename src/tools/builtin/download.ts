@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, constants, linkSync, lstatSync, mkdirSync, openSync, readdirSync, statfsSync, unlinkSync, write, writeFileSync } from 'node:fs';
 import { copyFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Type } from '@sinclair/typebox';
 import type { Language } from '../../config/schema.ts';
@@ -9,6 +10,7 @@ import { guardText } from '../../shared/messages/guard.ts';
 import type { MessageParams } from '../../shared/messages/define.ts';
 import { toolText, type ToolMessageKey } from '../../shared/messages/tools.ts';
 import { worst } from '../hooks/shell-guard.ts';
+import { compileRules, pathMatches } from '../permission-rules.ts';
 import type { PreCheck, ToolDef, ToolOutput } from '../types.ts';
 import { clip, DOWNLOAD_LIMITS, downloadPublic, mediaTypeOf, pageUrl, RetrievalFailure, type DownloadSink } from '../web/public-page.ts';
 import { contentDispositionName, downloadsDir, numberedName, safeDownloadName, urlFileName, zoneIdentifier } from './downloads-core.ts';
@@ -65,12 +67,13 @@ function partSink(fd: number, dir: string): DownloadSink {
   };
 }
 
-async function place(part: string, dir: string, name: string, size: number): Promise<string | undefined> {
+async function place(part: string, dir: string, name: string, size: number, checkTarget: (target: string) => void): Promise<string | undefined> {
   let linkable = true;
   let spaceChecked = false;
   for (let n = 0; n <= MAX_NUMBER; n++) {
     const candidate = n === 0 ? name : numberedName(name, n);
     const target = join(dir, candidate);
+    checkTarget(target);
     try {
       if (linkable) {
         try { linkSync(part, target); return candidate; } catch (error) {
@@ -134,7 +137,12 @@ export const webDownload: ToolDef<{ url: string; name?: string }> = {
     let url: URL;
     try { url = pageUrl(input.url); } catch (error) { return { decision: 'deny', reasons: [error instanceof RetrievalFailure ? error.text(language) : (error as Error).message] }; }
     const web = exfiltrationCheck(input.url, language, url.search.length > 300);
-    return mergeChecks(web, checkFilePath(downloadsDir(ctx.home ?? ctx.workspace), 'write', ctx).check);
+    const dir = downloadsDir(ctx.home ?? ctx.workspace);
+    const check = mergeChecks(web, checkFilePath(dir, 'write', ctx).check);
+    const name = input.name && safeDownloadName(input.name)?.name;
+    if (!name || check.decision === 'deny') return check;
+    const named = checkFilePath(join(dir, name), 'write', ctx).check;
+    return { ...mergeChecks(check, named), paths: [...(check.paths ?? []), ...(named.paths ?? [])] };
   },
   summarize: (input, language) => ({ title: toolText(language, 'summary.web_download'), body: input.name === undefined ? input.url : `${input.url}\n${input.name}` }),
   async execute(input, ctx) {
@@ -165,7 +173,16 @@ export const webDownload: ToolDef<{ url: string; name?: string }> = {
       }
       picked ??= { name: 'download', renamed: false };
 
-      const placed = await place(part, dir, picked.name, downloaded.bytes);
+      const requested = input.name && safeDownloadName(input.name)?.name;
+      const env = { windows: process.platform === 'win32', home: ctx.home ?? homedir(), base: ctx.project?.root ?? ctx.workspace };
+      const asks = compileRules(ctx.config.tools.permissions).ask.filter(rule => rule.tools.has('web_download') && rule.kind === 'path' && !pathMatches(rule, dir, env));
+      const placed = await place(part, dir, picked.name, downloaded.bytes, target => {
+        const check = checkFilePath(target, 'write', ctx).check;
+        if (check.decision !== 'allow') throw new RetrievalFailure('policy_blocked', check.reasons.join(' / '));
+        if (target !== (requested && join(dir, requested)) && asks.some(rule => pathMatches(rule, target, env))) {
+          throw new RetrievalFailure('policy_blocked', toolText(language, 'file.recheck_failed', { detail: target }));
+        }
+      });
       if (placed === undefined) return { content: toolText(language, 'download.name_taken', { name: picked.name }), isError: true };
 
       let zoneFailed: string | undefined;
