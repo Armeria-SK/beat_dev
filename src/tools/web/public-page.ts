@@ -159,7 +159,7 @@ const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
 async function followPublic<R extends { status: number; location?: string | undefined }>(
   input: string, signal: AbortSignal, resolveHost: PageNetwork['resolve'],
   send: (url: URL, address: string) => Promise<R>, discard: (response: R) => void,
-  hosts?: ReadonlySet<string>,
+  hosts?: Pick<ReadonlySet<string>, 'has'>,
 ): Promise<{ url: URL; response: R }> {
   let url = pageUrl(input);
   for (let redirects = 0; ; redirects++) {
@@ -184,7 +184,7 @@ function transferFailure(error: unknown, cancellation: AbortSignal, signal: Abor
   return failure('http_failure', 'fetch.connect', { detail: clip((error as Error).message, 200) });
 }
 
-export async function fetchPublic(input: string, signal: AbortSignal | undefined, transport: PageNetwork = defaultNetwork, timeoutMs = 20_000, types: RegExp = PAGE_TYPES, hosts?: ReadonlySet<string>): Promise<FetchedPage> {
+export async function fetchPublic(input: string, signal: AbortSignal | undefined, transport: PageNetwork = defaultNetwork, timeoutMs = 20_000, types: RegExp = PAGE_TYPES, hosts?: Pick<ReadonlySet<string>, 'has'>): Promise<FetchedPage> {
   const cancellation = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]);
   try {
     const { url, response } = await followPublic(input, cancellation, transport.resolve, (next, address) => transport.get(next, address, cancellation), () => undefined, hosts);

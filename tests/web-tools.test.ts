@@ -68,6 +68,25 @@ test('名前を引いた先がローカルなら読まない。リダイレク�
   assert.ok(net.gets.every(g => g.endsWith('@93.184.216.34')), '確かめたアドレスにだけつなぐ');
 });
 
+test('web_fetch checks domain permissions before resolving each redirect target', async () => {
+  const start = 'https://docs.example.com/start';
+  const middle = 'https://docs.example.com/next';
+  const end = 'https://pay.example.com/end';
+  for (const list of ['deny', 'ask'] as const) {
+    const cfg = testConfig();
+    cfg.tools.permissions.allow.push('WebFetch(domain:example.com)');
+    cfg.tools.permissions[list].push('WebFetch(domain:pay.example.com)');
+    const net = fakeNetwork({}, { [start]: { status: 302, location: middle }, [middle]: { status: 302, location: end }, [end]: { body: html('fixture') } });
+    const resolved: string[] = [];
+    net.resolve = async host => { resolved.push(host); return ['93.184.216.34']; };
+    const ctx = { config: cfg, signal: new AbortController().signal, services: { web: { network: net } } } as unknown as ToolContext;
+    const out = await webFetch.execute({ url: start }, ctx);
+    assert.equal(out.isError, true, list);
+    assert.deepEqual(resolved, ['docs.example.com', 'docs.example.com']);
+    assert.equal(net.gets.length, 2);
+  }
+});
+
 test('HTML から本文とリンクを取り出す（スクリプト・隠し要素・ナビは除く）', () => {
   const page = htmlText(html(`
     <nav><a href="/menu">メニュー</a></nav>

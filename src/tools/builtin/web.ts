@@ -4,6 +4,7 @@ import { guardText } from '../../shared/messages/guard.ts';
 import { toolText, type ToolMessageKey } from '../../shared/messages/tools.ts';
 import { sanitizeModelInputText } from '../../shared/redaction.ts';
 import type { AppConfig, Language } from '../../config/schema.ts';
+import { restrictedHost } from '../../config/permissions.ts';
 import type { PreCheck, ToolContext, ToolDef, ToolOutput } from '../types.ts';
 import { htmlText } from '../web/html-text.ts';
 import { clip, decodeText, fetchPublic, pageUrl, RetrievalFailure, type PageNetwork } from '../web/public-page.ts';
@@ -77,7 +78,8 @@ export const webFetch: ToolDef<{ url: string; offset?: number }> = {
     if (ctx.scoutFetches) ctx.scoutFetches.n += 1;
     if (ctx.research) ctx.research.budget.fetches += 1;
     try {
-      const page = await fetchPublic(target, ctx.signal, web(ctx).network);
+      const restricted = restrictedHost(ctx.config, 'web_fetch');
+      const page = await fetchPublic(target, ctx.signal, web(ctx).network, undefined, undefined, { has: host => !restricted(host) });
       const raw = decodeText(page.body, page.contentType).replace(page.truncated ? /�$/u : /(?!)/u, '');
       const html = /^(text\/html|application\/xhtml\+xml)(;|$)/iu.test(page.contentType);
       const extracted = html ? htmlText(raw, page.url) : undefined;
