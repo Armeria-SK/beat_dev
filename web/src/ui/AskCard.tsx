@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { useT } from '../i18n/index.ts';
 import { ANSWER_GUARD_MS, answerText, askStep, choose, emptyPick, type AskPick, type OpenAsk } from './ask.ts';
 import { Button } from './parts.tsx';
@@ -8,6 +8,7 @@ const now = () => performance.now();
 export function AskCard({ ask, busy, onAnswer, clock = now }: { ask: OpenAsk; busy: boolean; onAnswer: (text: string) => void; clock?: () => number }) {
   const t = useT();
   const name = useId();
+  const card = useRef<HTMLElement>(null);
   const group = useRef<HTMLFieldSetElement>(null);
   const [picks, setPicks] = useState<AskPick[]>(() => ask.questions.map(emptyPick));
   const [step, setStep] = useState(0);
@@ -26,6 +27,14 @@ export function AskCard({ ask, busy, onAnswer, clock = now }: { ask: OpenAsk; bu
     group.current?.focus();
   }, [qi]);
 
+  const other = picks[qi]?.other ?? false;
+  const grown = useRef({ qi, other });
+  useLayoutEffect(() => {
+    if (grown.current.qi === qi && grown.current.other === other) return;
+    grown.current = { qi, other };
+    card.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [qi, other]);
+
   const q = ask.questions[qi];
   if (!q) return null;
   const pick = picks[qi] ?? emptyPick();
@@ -40,7 +49,7 @@ export function AskCard({ ask, busy, onAnswer, clock = now }: { ask: OpenAsk; bu
     onAnswer(answerText(ask.questions, picks, t('ui.ask.lead')));
   };
   return (
-    <section className="bt-card ui-pinned ui-ask bt-rise" aria-label={t('ui.ask.head')} data-ask={ask.key}>
+    <section ref={card} className="bt-card ui-ask bt-rise" aria-label={t('ui.ask.head')} data-ask={ask.key}>
       <div className="bt-card__head">
         <span className="bt-card__kind"><span className="bt-dot" aria-hidden="true" /><span className="bt-label">{t('ui.ask.head')}</span></span>
         {s.total > 1 && <span className="bt-meta ui-ask__step" aria-live="polite">{t('ui.ask.step', qi + 1, s.total)}</span>}
