@@ -6,7 +6,7 @@ import { Type } from '@sinclair/typebox';
 import { builtinTools } from '../src/app.ts';
 import type { ToolDef } from '../src/tools/types.ts';
 import type { StopReason, ToolCall } from '../src/engine/types.ts';
-import { SEND_MARK_EVENT } from '../src/tasks/store.ts';
+import { SEND_MARK_EVENT, SPAWN_DEPTH } from '../src/tasks/store.ts';
 import { fakeModel, startApp } from './app-setup.ts';
 import { JudgeAdapter, reply, type Script, withLoad } from './helpers.ts';
 
@@ -129,14 +129,37 @@ test('Q2（再審査 2）: 生んだタスクの鎖が深さの上限より深�
   const s = await setup(t);
   const root = s.app.tasks.create({ title: 'root', origin: 'user', actor: 'user' });
   s.app.tasks.event(root.id, SEND_MARK_EVENT, 'beat');
-  let prev = root;
-  const chain = [];
-  for (let depth = 1; depth <= 12; depth++) {
-    prev = s.app.tasks.create({ title: `level ${depth}`, origin: 'user', actor: 'user', spawnedBy: prev.id });
-    chain.push(prev);
-  }
-  assert.deepEqual(chain.map(task => s.app.tasks.sendMarked(task.id)), chain.map(() => true));
-  const lone = s.app.tasks.create({ title: 'unmarked root', origin: 'user', actor: 'user' });
-  const loneChild = s.app.tasks.create({ title: 'unmarked child', origin: 'user', actor: 'user', spawnedBy: lone.id });
-  assert.equal(s.app.tasks.sendMarked(loneChild.id), false);
+  const chain = chainBelow(s, root.id, SPAWN_DEPTH + 2);
+  assert.deepEqual([chain[0], chain[8], chain[SPAWN_DEPTH - 1], chain[SPAWN_DEPTH + 1]].map(id => s.app.tasks.sendMarked(id!)), [true, true, true, true]);
+
+  const unmarked = s.app.tasks.create({ title: 'unmarked root', origin: 'user', actor: 'user' });
+  const beyond = chainBelow(s, unmarked.id, SPAWN_DEPTH + 2).at(-1)!;
+  assert.equal(s.app.tasks.sendMarked(beyond), true, '上限より深い鎖は、元をたどりきれないので印ありとする');
 });
+
+test('Q2（再審査 3）: 印の無い 9 段の鎖のいちばん下のタスクは印なしで、書く場所の中の file_write は今までどおり書く', async t => {
+  const s = await setup(t);
+  const root = s.app.tasks.create({ title: 'hourly check', origin: 'user', actor: 'user' });
+  s.app.tasks.finish(root.id, 'done', 'checked', 'beat');
+  const chain = chainBelow(s, root.id, 9);
+  for (const id of chain.slice(0, -1)) s.app.tasks.finish(id, 'done', 'checked again', 'beat');
+  const deepest = chain.at(-1)!;
+  assert.equal(s.app.tasks.sendMarked(deepest), false);
+  s.adapter().scripts.push(call('file_write', { path: 'deep.txt', content: 'ok' }), checkpoint());
+  assert.equal(await s.app.worker.tick(), 'ran');
+  assert.deepEqual(s.pendingRows(deepest), []);
+  assert.equal(existsSync(join(s.paths.workspace, 'deep.txt')), true, '印の無い深い鎖のタスクが Pending に回った');
+});
+
+// rootId の下に levels 段の spawned_by の鎖を作り、上から順の ID を返す（作る道の上限に当たらないよう、つなぎは行で書く）
+function chainBelow(s: Awaited<ReturnType<typeof setup>>, rootId: string, levels: number): string[] {
+  const ids: string[] = [];
+  let parent = rootId;
+  for (let depth = 1; depth <= levels; depth++) {
+    const task = s.app.tasks.create({ title: `level ${depth}`, origin: 'user', actor: 'user' });
+    s.app.db.prepare('UPDATE tasks SET spawned_by = ? WHERE id = ?').run(parent, task.id);
+    ids.push(task.id);
+    parent = task.id;
+  }
+  return ids;
+}

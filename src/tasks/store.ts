@@ -140,7 +140,8 @@ export const UNTRUSTED_RUN = 'untrusted-input';
 export const MESSAGE_EVENT = 'message';
 // send_mark: 外を読んだ会話（外の実行役の会話も）から task_send を受けた印。このタスクと、これが生んだタスクの書き込み・コマンド・外へ送るものは Pending で持ち主を待つ（Q-TP2 Q2）
 export const SEND_MARK_EVENT = 'send_mark';
-const SPAWN_DEPTH = 8;
+// spawned_by の鎖として認める長さ（#spawnChain・子孫の walk と同じ 100）
+export const SPAWN_DEPTH = 100;
 const TEXT_EVENT_KINDS: readonly string[] = ['context', 'note', 'edited', MESSAGE_EVENT];
 const TEXT_EVENTS = TEXT_EVENT_KINDS.map(kind => `'${kind}'`).join(', ');
 export interface RemovedTask { id: string; title: string; events: number; keptRuns: number }

@@ -6,7 +6,7 @@ import { transaction } from '../../db/database.ts';
 import { KV } from '../../db/kv.ts';
 import { languageOf } from '../../shared/language.ts';
 import { toolText } from '../../shared/messages/tools.ts';
-import { MESSAGE_EVENT, NOTICE_KV, SEND_MARK_EVENT, type Task, type TaskStore } from '../../tasks/store.ts';
+import { MESSAGE_EVENT, NOTICE_KV, SEND_MARK_EVENT, SPAWN_DEPTH, type Task, type TaskStore } from '../../tasks/store.ts';
 import type { ToolContext, ToolDef, ToolOutput } from '../types.ts';
 import { conversationTask, NotHere, notHere, stateText, taskFail, taskStore } from './task-status.ts';
 
@@ -15,12 +15,11 @@ const STATUSES = ['inbox', 'ready', 'running', 'waiting', 'scheduled', 'done', '
 const isTemplate = (task: Task): boolean => task.cron !== null && task.parent_id === null;
 const isBuild = (task: Task): boolean => task.acceptance_items !== null && task.spawned_by === null;
 const short = (task: Task): string => task.id.slice(0, 8);
-const BUILD_DEPTH = 8;
 
 // 終わった Build の中のタスクか（Build そのものか、spawned_by をたどった元が終わった Build）。Q3 の「終わった Build」は子も含む。元までたどりきれなければ、終わった Build として断る
 function finishedBuild(s: TaskStore, task: Task): boolean {
   let root = task;
-  for (let depth = 0; root.spawned_by !== null && depth < BUILD_DEPTH; depth++) {
+  for (let depth = 0; root.spawned_by !== null && depth < SPAWN_DEPTH; depth++) {
     const up = s.get(root.spawned_by);
     if (!up) break;
     root = up;

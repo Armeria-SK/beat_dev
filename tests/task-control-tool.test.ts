@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ModelRequest } from '../src/providers/types.ts';
-import { OWNER_RUN_KV } from '../src/tasks/store.ts';
+import { OWNER_RUN_KV, SPAWN_DEPTH } from '../src/tasks/store.ts';
 import { taskPrompt } from '../src/tasks/worker.ts';
 import { taskSend } from '../src/tools/builtin/task-control.ts';
 import type { ToolContext } from '../src/tools/types.ts';
@@ -324,7 +324,7 @@ test('R-2 10b（再審査 2）: 生んだタスクの鎖が深さの上限より
   const s = await taskApp(t);
   const build = s.userTask('deep build', { createdInConversation: 'c2', projectId: 'p1', acceptanceItems: ['A-1'] });
   let prev = build;
-  for (let depth = 1; depth <= 9; depth++) prev = s.userTask(`level ${depth}`, { spawnedBy: prev.id });
+  for (let depth = 1; depth <= SPAWN_DEPTH; depth++) { const next = s.userTask(`level ${depth}`); s.app.db.prepare('UPDATE tasks SET spawned_by = ? WHERE id = ?').run(prev.id, next.id); prev = next; }
   const deepest = s.userTask('made here, deep below a Build', { createdInConversation: 'c1', spawnedBy: prev.id });
   s.app.tasks.finish(deepest.id, 'done', 'part', 'beat');
   s.app.tasks.finish(build.id, 'done', 'built', 'beat');
