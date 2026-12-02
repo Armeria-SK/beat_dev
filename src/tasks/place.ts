@@ -83,10 +83,14 @@ export class TaskPlaces {
     return place.ok ? place.root : undefined;
   }
 
-  // 本体に置いたタスクが、ほかに動いているか
+  // 本体に置いたタスクのうち、ほかに動いているもの
+  mainHolder(task: Task): Task | undefined {
+    if (!task.project_id) return undefined;
+    return this.#d.tasks.list({ statuses: ['running'], project: task.project_id }).find(other => other.id !== task.id && !isScoutRun(other) && this.#onMain(other));
+  }
+
   mainBusy(task: Task): boolean {
-    if (!task.project_id) return false;
-    return this.#d.tasks.list({ statuses: ['running'], project: task.project_id }).some(other => other.id !== task.id && !isScoutRun(other) && this.#onMain(other));
+    return this.mainHolder(task) !== undefined;
   }
 
   #ranBefore(task: Task): boolean {
@@ -113,13 +117,19 @@ export class TaskPlaces {
     return open.n < OPEN_WORKTREES_MAX;
   }
 
-  // 選べないか（置き場が埋まっている）
-  busy(task: Task): boolean {
+  // 選べないときの、置き場を使っているタスク
+  holder(task: Task): Task | undefined {
     const row = this.rowOf(task.id);
     if (row && row.state !== 'branch') {
-      return this.#d.tasks.list({ statuses: ['running'], project: task.project_id }).some(other => other.id !== task.id && this.rowOf(other.id)?.id === row.id);
+      return this.#d.tasks.list({ statuses: ['running'], project: task.project_id }).find(other => other.id !== task.id && this.rowOf(other.id)?.id === row.id);
     }
-    return this.mainBusy(task) && !this.branchable(task);
+    const main = this.mainHolder(task);
+    return main && !this.branchable(task) ? main : undefined;
+  }
+
+  // 選べないか（置き場が埋まっている）
+  busy(task: Task): boolean {
+    return this.holder(task) !== undefined;
   }
 
   // 動かす直前（claim のあと）に置き場を決める。作業コピーが要れば作る

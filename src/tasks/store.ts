@@ -823,8 +823,17 @@ export class TaskStore {
     return (this.#db.prepare(`SELECT COUNT(*) AS n FROM tasks WHERE spawned_by = ? AND status IN ${OPEN_CHILD}`).get(id) as { n: number }).n;
   }
 
+  openChildList(id: string): Task[] {
+    return this.#db.prepare(`SELECT * FROM tasks WHERE spawned_by = ? AND status IN ${OPEN_CHILD} ORDER BY created_at, id`).all(id) as unknown as Task[];
+  }
+
+  productHolder(task: Task): Task | undefined {
+    if (task.project_id === null) return undefined;
+    return this.#db.prepare(`SELECT * FROM tasks WHERE project_id = ? AND status = 'running' AND ${NOT_SCOUT} AND id != ? LIMIT 1`).get(task.project_id, task.id) as Task | undefined;
+  }
+
   productBusy(task: Task): boolean {
-    return task.project_id !== null && this.#db.prepare(`SELECT 1 FROM tasks WHERE project_id = ? AND status = 'running' AND ${NOT_SCOUT} AND id != ? LIMIT 1`).get(task.project_id, task.id) !== undefined;
+    return this.productHolder(task) !== undefined;
   }
 
   setCheckState(id: string, state: 'awaiting' | 'checked'): Task {

@@ -665,3 +665,30 @@ test('5-3a: 確かめのコマンドがあるのに製品のフォルダが無�
   assert.match(refused.text, /has a check command/u);
   assert.equal(s.app.tasks.get(viaChat.id)!.status, 'ready');
 });
+
+test('build-wait P1: 子を待つ Build の待ちの理由は children（子の id・題・いちばん早い時刻）。今すぐ動ける子があれば時刻は null', async t => {
+  const s = await setup(t);
+  const { row } = s.product('shop', null);
+  const parent = s.app.tasks.create({ title: 'Build: shop', origin: 'user', projectId: row.id, actor: 'user', acceptanceItems: ['A-1'] });
+  assert.equal(s.app.worker.status().waiting[parent.id], undefined);
+  const late = s.app.tasks.create({ title: 'Resume later', origin: 'user', actor: 'beat', spawnedBy: parent.id, projectId: row.id, runAt: s.clock.now + 90 * 60_000 });
+  s.clock.now += 1;
+  const soon = s.app.tasks.create({ title: 'Check at 23:30', origin: 'user', actor: 'beat', spawnedBy: parent.id, projectId: row.id, runAt: s.clock.now + 30 * 60_000 });
+  assert.deepEqual(s.app.worker.status().waiting[parent.id], { kind: 'children', ids: [late.id, soon.id], title: 'Check at 23:30', at: soon.run_at });
+  s.clock.now += 1;
+  const now = s.app.tasks.create({ title: 'Run now', origin: 'user', actor: 'beat', spawnedBy: parent.id, projectId: row.id });
+  assert.deepEqual(s.app.worker.status().waiting[parent.id], { kind: 'children', ids: [late.id, soon.id, now.id], title: 'Resume later', at: null });
+});
+
+test('build-wait P1: 本体を別のタスクが使っている Build の待ちの理由は product で、そのタスク（by・題）とそのタスクの開いた Pending の番号が入る', async t => {
+  const s = await setup(t, c => { c.worker.maxParallel = 2; });
+  const { row } = s.product('shop', null);
+  const holder = s.app.tasks.create({ title: 'Fix the cache', origin: 'user', projectId: row.id, actor: 'user' });
+  const build = s.app.tasks.create({ title: 'Build: shop', origin: 'user', projectId: row.id, actor: 'user', acceptanceItems: ['A-1'] });
+  assert.ok(s.app.tasks.claim(holder.id, 60_000, 'conv-h'));
+  assert.deepEqual(s.app.worker.status().waiting[build.id], { kind: 'product', by: holder.id, title: 'Fix the cache', pending: [] });
+  const park = (status: string) => Number(s.app.db.prepare("INSERT INTO pending_actions (tool, input, shown, kind, reason, run_id, run_kind, conversation_id, task_id, status, created_at) VALUES ('shell_run', '{}', 'x', 'policy', 'r', 'r1', 'task', 'conv-h', ?, ?, 1)").run(holder.id, status).lastInsertRowid);
+  const open = park('waiting');
+  park('rejected');
+  assert.deepEqual(s.app.worker.status().waiting[build.id], { kind: 'product', by: holder.id, title: 'Fix the cache', pending: [open] });
+});

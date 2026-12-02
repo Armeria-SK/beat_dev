@@ -89,7 +89,16 @@ export interface WorkerDeps {
   fixes?: FixCopies | undefined;
 }
 
-export type WaitReason = { kind: 'owner' } | { kind: 'off' } | { kind: 'paused' } | { kind: 'chat' } | { kind: 'budget'; at: number } | { kind: 'product' } | { kind: 'slots' } | { kind: 'no_provider' };
+export type WaitReason = { kind: 'owner' } | { kind: 'off' } | { kind: 'paused' } | { kind: 'chat' } | { kind: 'budget'; at: number }
+  | { kind: 'children'; ids: string[]; title: string; at: number | null }
+  | { kind: 'product'; by: string; title: string; pending: number[] } | { kind: 'slots' } | { kind: 'no_provider' };
+
+// 自分が作ったタスクの終わり待ち。どれも後の時刻に置かれているときだけ、いちばん早い時刻を at に入れる
+function childWait(children: readonly Task[], now: number): WaitReason {
+  const later = children.filter(child => child.status === 'ready' && child.run_at !== null && child.run_at > now).sort((a, b) => a.run_at! - b.run_at!);
+  const next = later.length === children.length ? later[0] : undefined;
+  return { kind: 'children', ids: children.map(child => child.id), title: (next ?? children[0]!).title, at: next?.run_at ?? null };
+}
 
 // fix: 考える番に動かした直す実行（beat 8-6b）
 export interface WorkerRunning { kind: 'task' | 'review' | 'scout'; reviewKind?: ReviewKind; taskId: string | null; runId: string; title: string; projectId?: string; fix?: boolean }
@@ -366,21 +375,27 @@ export class Worker {
   #waitReason(task: Task, c: AppConfig, now: number, hold: 'paused' | 'chat' | undefined, budgetAt: number | undefined, room: boolean): WaitReason | null {
     if (task.status !== 'ready' || (task.run_at !== null && task.run_at > now) || task.attempts >= task.max_attempts) return null;
     if (!this.#ownerWork(task)) return task.origin === 'self' || task.origin === 'curiosity' ? { kind: 'owner' } : c.worker.enabled ? null : { kind: 'off' };
-    if (this.#d.tasks.openChildren(task.id) > 0) return null;
+    const children = this.#d.tasks.openChildList(task.id);
+    if (children.length) return childWait(children, now);
     // AR-10: 提供元のモデルが 1 つも無い間は、裏の実行は始まらない。黙って待たず「提供元が要る」と出す
     if (!providerModels(c).length) return { kind: 'no_provider' };
     if (hold) return { kind: hold };
     const familyAt = this.#forced.has(task.id) ? undefined : this.#familyFreeAt(task, now);
     if (familyAt !== undefined) return { kind: 'budget', at: familyAt };
     if (budgetAt !== undefined && !this.#forced.has(task.id) && !this.#buildFamily(task)) return { kind: 'budget', at: budgetAt };
-    if (this.#busy(task)) return { kind: 'product' };
+    const holder = this.#holder(task);
+    if (holder) return { kind: 'product', by: holder.id, title: holder.title, pending: openPendingIds(this.#d.db, holder.id) };
     if (this.#running.size >= c.worker.maxParallel || !room) return { kind: 'slots' };
     return null;
   }
 
-  // そのタスクの置き場（本体か作業コピー）が埋まっているか（beat 8-2。置き場を見ないときは今までどおり本体だけ）
+  // そのタスクの置き場（本体か作業コピー）を使っているタスク（beat 8-2。置き場を見ないときは今までどおり本体だけ）
+  #holder(task: Task): Task | undefined {
+    return this.#d.places ? this.#d.places.holder(task) : this.#d.tasks.productHolder(task);
+  }
+
   #busy(task: Task): boolean {
-    return this.#d.places ? this.#d.places.busy(task) : this.#d.tasks.productBusy(task);
+    return this.#holder(task) !== undefined;
   }
 
   status() {

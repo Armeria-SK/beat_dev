@@ -56,7 +56,10 @@ const REASONS: Array<[WaitReason, string]> = [
   [{ kind: 'paused' }, 'paused'],
   [{ kind: 'chat' }, 'waiting for the chat reply to finish'],
   [{ kind: 'budget', at: AT }, `hourly limit reached · can start at ${formatDateTimeSmart(AT)}`],
-  [{ kind: 'product' }, 'another task of this product is running'],
+  [{ kind: 'children', ids: ['c1'], title: 'Resume beat', at: null }, 'waiting for the task it made to finish: Resume beat'],
+  [{ kind: 'children', ids: ['c1', 'c2'], title: 'Resume beat', at: AT }, `waiting for the 2 tasks it made · the next starts at ${formatDateTimeSmart(AT)}: Resume beat`],
+  [{ kind: 'product', by: 't9', title: 'Fix the cache', pending: [] }, 'another task of this product is running: Fix the cache'],
+  [{ kind: 'product', by: 't9', title: 'Fix the cache', pending: [24, 25] }, 'another task of this product is running: Fix the cache · its Pending #24, #25 is waiting for you'],
   [{ kind: 'slots' }, 'waiting for running work to finish'],
 ];
 
@@ -150,7 +153,7 @@ test('ui/Kanban（DOM）: an Approved card says why it is waiting ("another task
   const card = () => [...container.querySelectorAll('.bt-card')].find(c => c.textContent?.includes('Tidy the parser'));
   assert.ok(card(), 'the card is drawn');
   assert.ok(!card()!.textContent!.includes('another task of this product is running'));
-  await update(() => root.render(createElement(Kanban, { ...props, waits: { b1: { kind: 'product' } } })));
+  await update(() => root.render(createElement(Kanban, { ...props, waits: { b1: { kind: 'product', by: 't9', title: 'Fix the cache', pending: [] } } })));
   assert.ok(card()!.textContent!.includes('another task of this product is running'), card()!.textContent!);
 });
 
