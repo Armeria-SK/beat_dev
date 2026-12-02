@@ -381,7 +381,12 @@ test('6-0 控え: 候補を見分けるあいだも時間の上限を守る', as
   const dir = realpathSync.native(tempDir(t));
   assert.equal(await stagingPlan(dir, ['a.txt'], Date.now() - 1), 'timeout');
   writeFileSync(join(dir, 'a.txt'), 'a');
-  assert.deepEqual(await stagingPlan(dir, ['a.txt', 'gone.txt'], Date.now() + 10_000), { add: ['a.txt'], drop: ['gone.txt'] });
+  assert.deepEqual(await stagingPlan(dir, ['a.txt', 'gone.txt'], Date.now() + 10_000), { add: ['a.txt'], drop: ['gone.txt'], large: [] });
+  writeFileSync(join(dir, 'credentials.json'), '{}');
+  writeFileSync(join(dir, 'big.bin'), Buffer.alloc(9));
+  const listed = ['a.txt', 'credentials.json', 'big.bin'];
+  assert.deepEqual(await stagingPlan(dir, listed, Date.now() + 10_000), { add: listed, drop: [], large: [] }, '引数を渡さなければ今までどおり');
+  assert.deepEqual(await stagingPlan(dir, listed, Date.now() + 10_000, [], { hold: name => name === 'credentials.json', maxBytes: 8 }), { add: ['a.txt'], drop: [], large: ['big.bin'] }, '名前で止めるものは足しも外しもしない');
 });
 
 for (const name of ['commondir', 'gitdir']) {
@@ -555,4 +560,15 @@ for (const form of ['absolute', 'product-relative'] as const) test(`6-0 ワー�
   const hash = s.refs(p.dir).split(' ')[0]!;
   assert.match(hash, /^[0-9a-f]{40,64}$/u);
   assert.deepEqual(spawnSync('git', ['ls-tree', '-r', '--name-only', hash], { cwd: p.dir, encoding: 'utf8' }).stdout.trim().split('\n'), ['app.txt']);
+});
+
+test('6-0 控え: 取り出して共有にしたあとも、控えは isSecretPath の名前だけを外し、credentials.json・大きなファイルは今までどおり入れる', { skip: !gitAvailable }, async t => {
+  const r = seeded(t);
+  writeFileSync(join(r.dir, 'credentials.json'), '{}\n');
+  writeFileSync(join(r.dir, 'service-account-x.json'), '{}\n');
+  writeFileSync(join(r.dir, '.env'), 'K=1\n');
+  const result = await snapshotBeforeBuild(r.dir, TASK, tempDir(t));
+  assert.equal(result.kind, 'taken', JSON.stringify(result));
+  if (result.kind !== 'taken') return;
+  assert.deepEqual(r.git('ls-tree', '-r', '--name-only', result.hash).split('\n').sort(), ['.gitignore', 'a.txt', 'credentials.json', 'new/b.txt', 'service-account-x.json', 'staged.txt']);
 });
