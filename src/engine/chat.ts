@@ -52,13 +52,14 @@ import type { RuntimeChecks } from '../runtimes/checks.ts';
 import type { RuntimeRegistry } from '../runtimes/registry.ts';
 import type { RuntimeApprovals } from './runtime-approvals.ts';
 import { runRuntimeTurn, runtimeFolder, runtimePreflight, type RuntimeRefusal, type RuntimeTurnDeps } from './runtime-bridge.ts';
+import { DEFERRED_COMPLETE, runtimeBuildTools, runtimeTaskRun, runtimeTaskText } from './runtime-task-tools.ts';
 import { runtimePlanTools } from './runtime-plan-tools.ts';
 import { COMPACT_FAILURE_LIMIT, CONTEXT_FILL_RATIO, CONTEXT_TARGET_RATIO, KEEP_TOOL_RESULTS, MEMORY_BUDGET_RATIO, PERSONA_BUDGET_RATIO, SPLIT_EXCHANGE_RATIO, clearFloor, compactOutputTokens, contextAvailable, ownerWordsTokens, raisedOutputFor, toolResultTokens } from './context-budget.ts';
 import { modelEfforts } from './efforts.ts';
 import { closeToolCalls, ContextOverflow, fitMessages, groupExchanges, irreducibleEstimate } from './fit.ts';
 import type { ModelStatus } from './status.ts';
 import { extractToolCalls, looksLikeTextToolCall } from './toolcall-parse.ts';
-import type { AttachmentMeta, ChatMessage, ContextDetail, EngineErrorKind, EngineResult, ImageRef, StopReason, ThinkingBlock, ThinkingRecord, ToolCall, ToolSpec, Usage } from './types.ts';
+import type { AttachmentMeta, ChatMessage, ContextDetail, EngineErrorKind, EngineResult, ImageRef, RunEvent, StopReason, ThinkingBlock, ThinkingRecord, ToolCall, ToolSpec, Usage } from './types.ts';
 import { estimateMessageTokens, estimateRequest, estimateTextTokens, prefixLength } from './tokens.ts';
 import { languageOf } from '../shared/language.ts';
 import { providerText } from '../shared/messages/providers.ts';
@@ -767,6 +768,9 @@ export class ChatEngine {
   // options.place: ワーカーが決めた置き場（作業コピーの行の id、本体なら null）。渡されたら、始める時点でもそのままかを確かめ、違えば動かさない
   runTask(task: Task, conversationId: string, prompt: string, options: { place?: string | null } = {}): { ok: true; runId: string; control: { value: TaskControl }; done: Promise<EngineResult> } | { ok: false; errorMessage: string } {
     if (this.#byConversation.has(conversationId)) return { ok: false, errorMessage: engineText(languageOf(this.#d.config()), 'send.task_running') };
+    const runtime = this.#taskRuntimeRoute(task, conversationId, options);
+    if (runtime && 'refused' in runtime) return { ok: false, errorMessage: runtime.refused };
+    if (runtime) return this.#beginRuntimeTask(task, conversationId, prompt, runtime);
     const chain = this.#chain('background');
     if (!chain.usable.length) {
       const outcome = this.#noUsableModel(chain.problems);
@@ -776,13 +780,7 @@ export class ChatEngine {
     const runId = randomUUID();
     this.#d.bus.publish({ type: 'message.saved', runId, conversationId, messageId: saved.id, role: 'user' });
     const control = { value: { outcome: 'none' } as TaskControl };
-    const language = languageOf(this.#d.config());
-    const sources = [
-      ...(this.#d.runs.anyTaintedTask(conversationId) || this.#d.tasks?.textTainted(task.id) ? [engineText(language, 'taint.carried')] : []),
-      ...(this.#checklistCarriesTaint(conversationId) ? [engineText(language, 'taint.checklist')] : []),
-      ...(this.#backgroundCarriesTaint(conversationId) ? [engineText(language, 'taint.background')] : []),
-      ...(this.#noteSinceReply(conversationId) ? [pendingText(language, 'taint_note')] : []),
-    ];
+    const sources = this.#taskTaint(task, conversationId);
     if (sources.length) this.#initialTaint.set(runId, sources);
     this.#start(runId, conversationId, chain.usable, 'task', { task, control, ...(options.place !== undefined ? { place: options.place } : {}) });
     return { ok: true, runId, control, done: this.#active.get(runId)!.done };
@@ -1174,7 +1172,7 @@ export class ChatEngine {
     const planTools: RuntimeTurnDeps['planTools'] = tools && d.memory
       ? input => runtimePlanTools({ tools, config: d.config, paths: d.paths, conversations: d.conversations, projects: d.projects, acceptance: d.acceptance, bus: d.bus, log: d.log, services: () => this.toolServices(), modeOf: id => d.conversations.modeOf(id) }, input)
       : undefined;
-    return { config: d.config, conversations: d.conversations, runs: d.runs, bus: d.bus, runtimes: d.runtimes!, paths: d.paths, projects: d.projects, log: d.log, stopGraceMs: d.runtimeStopGraceMs, pending: d.tools?.pending, approvals: d.runtimeApprovals, kv: d.kv, planTools };
+    return { config: d.config, conversations: d.conversations, runs: d.runs, bus: d.bus, runtimes: d.runtimes!, paths: d.paths, projects: d.projects, log: d.log, stopGraceMs: d.runtimeStopGraceMs, pending: d.tools?.pending, approvals: d.runtimeApprovals, kv: d.kv, planTools, ...(d.runtimeStopGraceMs !== undefined ? { taskEndGraceMs: d.runtimeStopGraceMs } : {}) };
   }
 
   // 実行役の道で、発言を保存して返事を始める。何かを書く前に、製品・作業フォルダ・実行役の確かめを見て、断れるものは断る（何も保存しない）
@@ -1206,6 +1204,112 @@ export class ChatEngine {
       signal => runRuntimeTurn(bridge, { runId, conversationId, projectId: product, runtimeId: route.runtimeId, modelId: route.model.id, model: route.model.model, signal }),
     );
     return { ok: true, runId, ...(firstId !== undefined ? { messageId: firstId } : {}) };
+  }
+
+  #taskTaint(task: Task, conversationId: string): string[] {
+    const language = languageOf(this.#d.config());
+    return [
+      ...(this.#d.runs.anyTaintedTask(conversationId) || this.#d.tasks?.textTainted(task.id) ? [engineText(language, 'taint.carried')] : []),
+      ...(this.#checklistCarriesTaint(conversationId) ? [engineText(language, 'taint.checklist')] : []),
+      ...(this.#backgroundCarriesTaint(conversationId) ? [engineText(language, 'taint.background')] : []),
+      ...(this.#noteSinceReply(conversationId) ? [pendingText(language, 'taint_note')] : []),
+    ];
+  }
+
+  // Build を外の実行役で動かすか（AR-11b）。実行役の道へ行くのは、Claude Code の実行役で、製品の本体のフォルダで動くタスクだけ。
+  // 結んでいない会話: Background の先頭が使える実行役のモデルで、提供元の返事がまだ無いときだけ（切った実行役・製品の無いタスク・作業コピーのタスク・Codex は今の提供元の道）。
+  // 実行役に結んだ会話は、その実行役でしか動かさない。実行役が準備できていなければ、黙って提供元へ移さず、理由つきで断る（タスクは待つ。A8）
+  #taskRuntimeRoute(task: Task, conversationId: string, options: { place?: string | null }): { runtimeId: string; model: RuntimeModelConfig } | { refused: string } | undefined {
+    const d = this.#d;
+    if (!d.runtimes || !d.tools) return undefined;
+    const config = d.config();
+    const language = languageOf(config);
+    const refused = (key: EngineMessageKey, params?: MessageParams) => ({ refused: engineText(language, key, params) });
+    const bound = d.conversations.runtimeOf(conversationId).runtimeId;
+    const background = candidateModelIds(config, 'background');
+    let model: RuntimeModelConfig | undefined;
+    if (bound !== null) {
+      const own = config.models.filter((m): m is RuntimeModelConfig => isRuntimeModel(m) && m.runtime === bound);
+      model = own.find(m => background.includes(m.id)) ?? own[0];
+      if (!model) return refused('runtime.no_model', { id: bound });
+    } else {
+      const head = config.models.find(m => m.id === background[0]);
+      if (!head || !isRuntimeModel(head) || !enabledRuntimeModels(config).some(m => m.id === head.id)) return undefined;
+      if (d.conversations.messages(conversationId, 500).some(row => row.message.role === 'assistant')) return undefined;
+      model = head;
+    }
+    const productId = d.conversations.projectOf(conversationId);
+    if (productId === null) return bound !== null ? refused('runtime.no_project') : undefined;
+    if (typeof options.place === 'string' || d.places?.runPlace(task.id)) return bound !== null ? refused('runtime.build_worktree', { id: model.runtime }) : undefined;
+    const found = d.runtimes.registry.find(config, model.runtime);
+    if (found.ok && found.runtime.kind !== 'claude-code') return bound !== null ? refused('runtime.build_unsupported', { id: model.runtime }) : undefined;
+    const bridge = this.#bridge();
+    const folder = runtimeFolder(bridge, productId);
+    if (!folder.ok) return refused(folder.refusal.key, folder.refusal.params);
+    const refusal = runtimePreflight(bridge, config, model.runtime);
+    if (refusal) return refused(refusal.key, refusal.params);
+    return { runtimeId: model.runtime, model };
+  }
+
+  #beginRuntimeTask(task: Task, conversationId: string, prompt: string, route: { runtimeId: string; model: RuntimeModelConfig }): { ok: true; runId: string; control: { value: TaskControl }; done: Promise<EngineResult> } | { ok: false; errorMessage: string } {
+    const d = this.#d;
+    const language = languageOf(d.config());
+    if (!d.conversations.bindRuntime(conversationId, route.runtimeId)) return { ok: false, errorMessage: engineText(language, 'runtime.fixed', { id: d.conversations.runtimeOf(conversationId).runtimeId ?? route.runtimeId }) };
+    const saved = d.conversations.append(conversationId, { role: 'user', content: prompt });
+    const runId = randomUUID();
+    d.bus.publish({ type: 'message.saved', runId, conversationId, messageId: saved.id, role: 'user' });
+    const control = { value: { outcome: 'none' } as TaskControl };
+    // beat には実行役が何を読んだか見えないので、beat の道具の呼び出しはいつも「外を読んだ」扱い
+    this.#initialTaint.set(runId, [engineText(language, 'taint.runtime'), ...this.#taskTaint(task, conversationId)]);
+    this.#track(
+      { runId, conversationId, kind: 'task', taskId: task.id, providers: new Set(), primary: `runtime:${route.runtimeId}` },
+      signal => this.#executeRuntimeTask(runId, conversationId, task, control, route, signal),
+    );
+    return { ok: true, runId, control, done: this.#active.get(runId)!.done };
+  }
+
+  // 外の実行役の Build の 1 回。道具の文脈と呼び出しの道は API のモデルの Build と同じもの（#contextFor・#toolCaller。A3）。判定役は routing.judge の提供元のモデルだけ（A4）
+  async #executeRuntimeTask(runId: string, conversationId: string, task: Task, control: { value: TaskControl }, route: { runtimeId: string; model: RuntimeModelConfig }, signal: AbortSignal): Promise<EngineResult> {
+    const d = this.#d;
+    const config = d.config();
+    const productId = d.conversations.projectOf(conversationId);
+    const project = runProject(d.projects, productId);
+    const { ctx, allRoots } = this.#contextFor({ runId, conversationId, kind: 'task', signal, config, project, resolved: project, place: undefined, task: { task, control }, scout: false, fix: false });
+    if (project?.root) await this.created.begin(runId, { kind: 'task', id: task.id }, project.root);
+    const counters = { toolCalls: 0, workCalls: 0, workDone: 0, changeDone: 0 };
+    let taintRecorded = false;
+    const recordTaint = () => { if (taintRecorded || !ctx.taint.tainted) return; taintRecorded = true; d.runs.markTainted(runId); };
+    const judges = (config.routing.judge ?? []).some(id => { const model = config.models.find(m => m.id === id); return model !== undefined && !isRuntimeModel(model) && providerOf(config, model) !== undefined; });
+    const { callTool, countDone } = this.#toolCaller({
+      ctx, config, conversationId, task: { task }, allRoots, counters, recordTaint,
+      judge: judges ? (prompt, classifierSignal, judgeCall) => this.#autoAsk(undefined, prompt, classifierSignal, judgeCall) : undefined,
+      // 道具の行は橋が出す（tool.call・tool.result）。同じ出来事で画面に行が二重に出ないよう、その 2 つだけ流さない
+      emit: event => { if (event.type !== 'tool.call' && event.type !== 'tool.result') d.bus.publish(event); },
+    });
+    let completion: { text: string; isError: boolean } | undefined;
+    const call = async (name: string, args: unknown): Promise<{ text: string; isError: boolean }> => {
+      counters.toolCalls++;
+      if (!name.startsWith('task_')) counters.workCalls++;
+      const outcome = await callTool({ id: `rt_${randomUUID()}`, name, arguments: args });
+      countDone(name, outcome);
+      recordTaint();
+      const result = { text: outcome.output.content, isError: outcome.output.isError === true || outcome.decision !== 'allow' };
+      if (name === DEFERRED_COMPLETE) completion = result;
+      return result;
+    };
+    const defs = runtimeBuildTools(this.#toolsFor('task', undefined, config, 'auto', project !== undefined, this.#frozen(project?.id)));
+    const run = runtimeTaskRun({ defs, describe: def => (def.describe ? def.describe(config) : def.description), control, call });
+    const result = await runRuntimeTurn(this.#bridge(), { runId, conversationId, projectId: productId, runtimeId: route.runtimeId, modelId: route.model.id, model: route.model.model, signal, task: { id: task.id, run, instructions: runtimeTaskText(d.paths) } });
+    // 関門が task_complete を断ったら、その文を次の回の頼みの文へ入れる（実行役の回はもう閉じているので、同じ回の中では返せない。A7）
+    if (control.value.outcome === 'none' && completion?.isError) {
+      const saved = d.conversations.append(conversationId, { role: 'user', content: `beat ran your task_complete after your reply ended, and it was not accepted:\n\n${completion.text}\n\nFix what it names, then call task_complete again.`, generated: true }, runId);
+      d.bus.publish({ type: 'message.saved', runId, conversationId, messageId: saved.id, role: 'user' });
+    }
+    if (control.value.outcome === 'none' && !signal.aborted) {
+      const left = openPendingIds(d.conversations.db, task.id);
+      if (left.length) control.value = { outcome: 'await_pending', ids: left };
+    }
+    return result.ok ? { ...result, workDone: counters.workDone, changeDone: counters.changeDone } : result;
   }
 
   #frozen(projectId: string | undefined): boolean {
@@ -1289,13 +1393,13 @@ export class ChatEngine {
   }
 
   // 道具を 1 つ動かす道（runToolCall と、書いたあとの古い Pending の片付け）と、仕事の数え方。タスクなら関門の runTool もここで付ける。判定役の呼び方（judge）だけは呼ぶ側が決める（AR-11b A4）
-  #toolCaller(p: { ctx: ToolContext; config: AppConfig; conversationId: string; task?: { task: Task } | undefined; agent?: AgentLink | undefined; allRoots: () => string[]; counters: { toolCalls: number; workCalls: number; workDone: number; changeDone: number }; recordTaint: () => void; judge: ((prompt: ClassifierPrompt, signal: AbortSignal, call?: JudgeCall) => Promise<string | JudgeReply>) | undefined }) {
+  #toolCaller(p: { ctx: ToolContext; config: AppConfig; conversationId: string; task?: { task: Task } | undefined; agent?: AgentLink | undefined; allRoots: () => string[]; counters: { toolCalls: number; workCalls: number; workDone: number; changeDone: number }; recordTaint: () => void; judge: ((prompt: ClassifierPrompt, signal: AbortSignal, call?: JudgeCall) => Promise<string | JudgeReply>) | undefined; emit?: ((event: RunEvent) => void) | undefined }) {
     const d = this.#d;
     const { ctx, config, conversationId, task, agent, allRoots, counters, recordTaint, judge } = p;
     const tools = d.tools;
     const sweepTask = task?.task.id ?? agent?.parent.task?.id;
     const callTool = async (toolCall: ToolCall, truncated?: { message: string; raw: string }) => this.#sweepAfter(sweepTask, toolCall.name, config, await runToolCall(toolCall, ctx, {
-      registry: tools!.registry, approvals: tools!.approvals, pending: tools!.pending, productRoots: allRoots, db: d.conversations.db, emit: e => d.bus.publish(e), config: d.config,
+      registry: tools!.registry, approvals: tools!.approvals, pending: tools!.pending, productRoots: allRoots, db: d.conversations.db, emit: p.emit ?? (e => d.bus.publish(e)), config: d.config,
       permissionMode: () => this.#modeOf(conversationId),
       autoClassify: judge,
       lastUserRequest: () => (task ? d.tasks?.judgeRequest(task.task.id) ?? ''
@@ -1633,7 +1737,7 @@ export class ChatEngine {
   // 自動承認の判定役（モデル）を 1 回呼び、返事の文字を返す。呼べなければ投げる（呼ぶ側は確かめる側に倒す）。
   // 使うのは、この実行がいま使っているモデル（route）だけで、ほかのモデルは探さない。道具は渡さない。
   // 判定役の呼び出しは engine_runs に入れず、会話も作らない
-  async #autoAsk(route: Route, prompt: ClassifierPrompt, signal: AbortSignal, call?: JudgeCall): Promise<string | JudgeReply> {
+  async #autoAsk(route: Route | undefined, prompt: ClassifierPrompt, signal: AbortSignal, call?: JudgeCall): Promise<string | JudgeReply> {
     const config = this.#d.config();
     const named = config.routing.judge ?? [];
     const routes: Route[] = named.length
@@ -1642,7 +1746,7 @@ export class ChatEngine {
         const provider = model && providerOf(config, model);
         return model && !isRuntimeModel(model) && provider ? [{ model, provider }] : [];
       })
-      : [route];
+      : route ? [route] : [];
     if (!routes.length) throw new NoJudge('no judge model is set up');
     let failure: unknown = new NoJudge('no judge model could be called');
     for (const [index, candidate] of routes.entries()) {

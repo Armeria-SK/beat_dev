@@ -1,0 +1,317 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { Type } from '@sinclair/typebox';
+import type { AppConfig } from '../src/config/schema.ts';
+import { runtimeBuildTools, runtimeTaskRun } from '../src/engine/runtime-task-tools.ts';
+import type { EngineResult } from '../src/engine/types.ts';
+import type { BeatTaskTools } from '../src/runtimes/types.ts';
+import { builtinTools } from '../src/app.ts';
+import type { TaskControl, ToolDef } from '../src/tools/types.ts';
+import { fakeModel, startApp } from './app-setup.ts';
+import { tempDir } from './helpers.ts';
+import { scriptedFactory, type ScriptedRuntime } from './helpers/scripted-runtime.ts';
+import { toolCall } from './helpers/task-app.ts';
+
+// AR-11b-1: Build のタスクを外の実行役（Claude Code）で動かす。書く・コマンドは beat の道具（runToolCall）だけ。実行役の本体は起こさず、台本どおりのにせものを使う。
+// 設定の口（store.ts:115 が Background の先頭に実行役を置くのを断る）は 11b-2 なので、ここでは App の config() を上書きして先頭に置く
+
+const ASK = '{"decision":"ask","reason":"check"}';
+const judgeStub: ToolDef<Record<string, never>> = {
+  name: 'judge_stub', description: 'needs the classifier (test)', input: Type.Object({}), effect: 'read', allowedIn: ['chat', 'task'],
+  preCheck: () => ({ decision: 'ask', reasons: ['check'], askKinds: ['risky_command'], sends: false, removes: false }),
+  execute: async () => ({ content: 'read' }),
+};
+let slowOpen = 0;
+let slowMax = 0;
+const slow: ToolDef<{ n: number }> = {
+  name: 'slow_step', description: 'a slow local step (test)', input: Type.Object({ n: Type.Number() }), effect: 'read', allowedIn: ['chat', 'task'],
+  execute: async input => {
+    slowOpen += 1; slowMax = Math.max(slowMax, slowOpen);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    slowOpen -= 1;
+    return { content: `step ${input.n}` };
+  },
+};
+
+interface Options { runtime?: boolean; judges?: string[]; judgeMode?: 'on' | 'off'; checkCommand?: string; background?: (config: AppConfig) => string[] }
+
+async function setup(t: Parameters<typeof startApp>[0], o: Options = {}) {
+  const products = realpathSync.native(tempDir(t as never));
+  const holder: { current?: ScriptedRuntime } = {};
+  const s = await startApp(t, {
+    models: [{ id: 'cc', runtime: 'claude-code', model: 'sonnet', vision: false }, fakeModel('m1')],
+    tools: [judgeStub, slow, ...builtinTools()],
+    judge: ASK,
+    configure: config => {
+      config.runtimes = [{ id: 'claude-code', kind: 'claude-code', enabled: true }];
+      config.routing.chat = ['cc', 'm1'];
+      config.routing.background = ['m1'];
+      if (o.judgeMode) config.routing.judgeMode = o.judgeMode;
+    },
+    runtimeFactories: { 'claude-code': scriptedFactory(holder) },
+    projectFolderExempt: [products],
+    runtimeStopGraceMs: 150,
+    env: { FAKE_KEY: 'k' },
+  });
+  assert.ok(s.app.runtimes.find(s.app.config(), 'claude-code').ok);
+  const read = s.app.config.bind(s.app);
+  s.app.config = () => {
+    const config = read();
+    const background = o.background ? o.background(config) : o.runtime ? ['cc', 'm1'] : ['m1'];
+    return { ...config, routing: { ...config.routing, background, ...(o.judges ? { judge: o.judges } : {}) } };
+  };
+  const root = join(products, 'prod');
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, 'check.js'), 'process.exit(1)\n');
+  const made = await s.json('/api/projects', 'POST', { root, ...(o.checkCommand ? { checkCommand: o.checkCommand } : {}) });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const projectId = made.body.project.id as string;
+  const task = s.app.tasks.create({ title: 'Build it', origin: 'user', actor: 'user', projectId });
+  const conversation = s.app.conversations.create({ kind: 'task', projectId });
+  const runtime = (): ScriptedRuntime => holder.current!;
+  const build = (): BeatTaskTools => runtime().starts.at(-1)!.build!;
+  const run = async (prompt = 'Task: build it') => {
+    const started = s.app.engine.runTask(task, conversation.id, prompt);
+    assert.ok(started.ok, JSON.stringify(started));
+    const result = await started.done;
+    return { result, control: started.control.value, runId: started.runId };
+  };
+  return { s, root, projectId, task, conversation, runtime, build, run };
+}
+
+// 実行役の台本: beat の道具を順に呼び（窓口の MCP サーバーが build.call を呼ぶのと同じ）、結果を集めて返事を終える
+const callAll = (r: Awaited<ReturnType<typeof setup>>, calls: Array<[string, unknown]>, results: Array<{ text: string; isError: boolean }>) => {
+  r.runtime().script = async feed => {
+    for (const [name, input] of calls) results.push(await r.build().call(name, input));
+    feed.done();
+  };
+};
+
+const toolRows = (r: Awaited<ReturnType<typeof setup>>) => r.s.app.db.prepare("SELECT tool, input, decision, decided_by, evidence_no, ok FROM tool_calls WHERE conversation_id = ? AND tool NOT LIKE '%:%' ORDER BY created_at, rowid").all(r.conversation.id) as Array<Record<string, unknown>>;
+const pendingRows = (r: Awaited<ReturnType<typeof setup>>) => r.s.app.db.prepare('SELECT tool, kind, status, tainted, run_kind, task_id IS NOT NULL AS has_task FROM pending_actions WHERE conversation_id = ? ORDER BY id').all(r.conversation.id) as Array<Record<string, unknown>>;
+const changeRows = (r: Awaited<ReturnType<typeof setup>>) => r.s.app.db.prepare('SELECT path, action, kept, task_id IS NOT NULL AS has_task FROM file_changes WHERE conversation_id = ? ORDER BY id').all(r.conversation.id) as Array<Record<string, unknown>>;
+const taintTaskText = (r: Awaited<ReturnType<typeof setup>>) => r.s.app.db.prepare("INSERT INTO task_events (task_id, kind, actor, content, run_id, created_at) VALUES (?, 'note', 'user', 'from outside', 'gone-run', 0)").run(r.task.id);
+
+test('A3: the same beat tool calls through the API Build and the runtime Build give the same decisions, decidedBy, Pending rows, file_changes and E-N tags', async t => {
+  const calls: Array<[string, unknown]> = [
+    ['file_write', { path: 'a.txt', content: 'hello\n' }],
+    ['judge_stub', {}],
+    ['file_read', { path: 'a.txt' }],
+    ['file_write', { path: '.env', content: 'X=1\n' }],
+    ['task_complete', { summary: 'done' }],
+  ];
+  const api = await setup(t, { judges: ['m1'] });
+  taintTaskText(api);
+  api.s.adapter().scripts = calls.map(([name, input]) => toolCall(name, input));
+  const viaApi = await api.run();
+  assert.ok(viaApi.result.ok, JSON.stringify(viaApi.result));
+
+  const rt = await setup(t, { runtime: true, judges: ['m1'] });
+  taintTaskText(rt);
+  const results: Array<{ text: string; isError: boolean }> = [];
+  callAll(rt, calls, results);
+  const viaRuntime = await rt.run();
+  assert.ok(viaRuntime.result.ok, JSON.stringify(viaRuntime.result));
+  assert.equal(rt.runtime().starts.length, 1, 'the runtime ran the turn');
+  assert.equal(rt.s.adapter().scripts.length, 0, 'no provider model was asked to work');
+
+  // the API model loads judge_stub with tool_search first (deferred tools); the runtime Build gets the whole set at once
+  const apiRows = toolRows(api).filter(row => row.tool !== 'tool_search');
+  assert.equal(apiRows.length, calls.length);
+  assert.deepEqual(toolRows(rt), apiRows);
+  assert.deepEqual(apiRows.map(row => [row.tool, row.decision, row.decided_by]).slice(0, 4), [['file_write', 'allow', apiRows[0]!.decided_by], ['judge_stub', 'ask', apiRows[1]!.decided_by], ['file_read', 'allow', apiRows[2]!.decided_by], ['file_write', 'deny', apiRows[3]!.decided_by]]);
+  assert.ok(apiRows.some(row => row.evidence_no !== null), 'the task rows carry E-N tags');
+  assert.deepEqual(pendingRows(rt), pendingRows(api));
+  assert.deepEqual(pendingRows(api).map(row => [row.tool, row.status, row.tainted, row.has_task]), [['judge_stub', 'waiting', 1, 1]]);
+  assert.deepEqual(rt.s.app.db.prepare('SELECT reason FROM pending_actions').all(), api.s.app.db.prepare('SELECT reason FROM pending_actions').all());
+  assert.deepEqual(changeRows(rt), changeRows(api));
+  assert.deepEqual(changeRows(api).map(row => [row.path, row.action]), [['a.txt', 'create']]);
+  assert.equal(readFileSync(join(rt.root, 'a.txt'), 'utf8'), 'hello\n');
+  assert.equal(existsSync(join(rt.root, '.env')), false);
+  assert.deepEqual(viaRuntime.control, viaApi.control, 'the same ending (await_pending for the judge Pending)');
+  assert.equal(viaRuntime.control.outcome, 'await_pending');
+  assert.match(results[0]!.text, /\[E-1\]$/u, 'the runtime gets the E-N tag in the tool result');
+  assert.equal(results[3]!.isError, true);
+  assert.match(results[4]!.text, /beat received task_complete/u, 'task_complete is only received during the turn');
+  const run = rt.s.app.db.prepare('SELECT kind, tainted FROM engine_runs WHERE id = ?').get(viaRuntime.runId) as { kind: string; tainted: number };
+  assert.deepEqual({ ...run }, { kind: 'task', tainted: 1 });
+  assert.ok((viaRuntime.result as Extract<EngineResult, { ok: true }>).workDone >= 2, 'the beat tool calls count as work');
+  const start = rt.runtime().starts[0]!;
+  assert.equal(start.permission, 'default', 'the strictest permission of the runtime');
+  assert.match(start.instructions ?? '', /# Build \(you run inside beat\)/u);
+  assert.deepEqual(start.build!.specs.map(spec => spec.name).filter(name => ['agent_run', 'tool_search'].includes(name) || name.startsWith('browser_')), []);
+  assert.ok(start.build!.specs.some(spec => spec.name === 'shell_run') && start.build!.specs.some(spec => spec.name === 'task_complete'));
+});
+
+test('A4: the judge of a runtime Build is a provider model from routing.judge only; with none (or only runtime models), the call goes to the owner without asking any model', async t => {
+  let noJudgeReasons: unknown;
+  for (const judges of [[], ['cc']]) {
+    const r = await setup(t, { runtime: true, judges });
+    const results: Array<{ text: string; isError: boolean }> = [];
+    callAll(r, [['judge_stub', {}]], results);
+    const { result } = await r.run();
+    assert.ok(result.ok, JSON.stringify(result));
+    assert.deepEqual(pendingRows(r).map(row => [row.tool, row.kind]), [['judge_stub', 'judge_failed']], JSON.stringify(judges));
+    assert.equal((r.s.adapter() as unknown as { judged: unknown[] }).judged.length, 0, 'no model was asked to judge');
+    noJudgeReasons = r.s.app.db.prepare('SELECT reason FROM pending_actions').all();
+  }
+  const named = await setup(t, { runtime: true, judges: ['m1'] });
+  callAll(named, [['judge_stub', {}]], []);
+  await named.run();
+  assert.ok((named.s.adapter() as unknown as { judged: unknown[] }).judged.length >= 1, 'the provider judge named in routing.judge is asked');
+  assert.notDeepEqual(named.s.app.db.prepare('SELECT reason FROM pending_actions').all(), noJudgeReasons);
+});
+
+test('A6: in a Build every native approval request of the runtime is declined by beat without a Pending row; beat tool requests pass; five declines stop the turn', async t => {
+  const r = await setup(t, { runtime: true });
+  r.runtime().script = async feed => {
+    feed.push({ type: 'approval', requestId: 'b1', tool: 'mcp__beat__file_write', input: { path: 'x' }, beatTool: 'file_write' });
+    feed.push({ type: 'approval', requestId: 'n1', tool: 'Bash', input: { command: 'ls' } });
+    feed.push({ type: 'approval', requestId: 'n2', tool: 'Write', input: { file_path: 'x' } });
+    feed.push({ type: 'approval', requestId: 'p1', tool: 'mcp__beat__plan_write', input: {}, beatTool: 'plan_write' });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    feed.done();
+  };
+  const { result } = await r.run();
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.deepEqual(r.runtime().approvals.map(a => [a.requestId, a.decision]), [['b1', 'accept'], ['n1', 'decline_by_beat'], ['n2', 'decline_by_beat'], ['p1', 'decline_by_beat']]);
+  assert.match(r.runtime().notes.get('n1') ?? '', /\[beat guard: build_only\]/u);
+  assert.equal(r.s.app.db.prepare('SELECT COUNT(*) AS n FROM pending_actions').get()!.n, 0, 'no runtime Pending in a Build');
+
+  const many = await setup(t, { runtime: true });
+  many.runtime().script = async feed => {
+    for (let i = 0; i < 6; i++) feed.push({ type: 'approval', requestId: `n${i}`, tool: 'Bash', input: { command: `ls ${i}` } });
+    await Promise.race([feed.stopped, new Promise(resolve => setTimeout(resolve, 2000))]);
+    feed.done();
+  };
+  const stopped = await many.run();
+  assert.equal(stopped.result.ok, false);
+  assert.equal((stopped.result as { errorCode?: string }).errorCode, 'engine.runtime.build_declined');
+  assert.ok(many.runtime().interrupts >= 1);
+});
+
+test('A7: task_complete is only received in the turn; later calls are refused; beat runs the gate after the turn and carries its refusal into the next turn', async t => {
+  const r = await setup(t, { runtime: true, checkCommand: 'node check.js' });
+  const results: Array<{ text: string; isError: boolean }> = [];
+  callAll(r, [['task_complete', { summary: 'done' }], ['file_write', { path: 'late.txt', content: 'x' }], ['task_complete', { summary: 'again' }]], results);
+  const first = await r.run();
+  assert.ok(first.result.ok, JSON.stringify(first.result));
+  assert.match(results[0]!.text, /beat received task_complete/u);
+  assert.equal(results[1]!.isError, true);
+  assert.match(results[1]!.text, /already has its ending/u);
+  assert.equal(results[2]!.isError, true);
+  assert.equal(existsSync(join(r.root, 'late.txt')), false, 'nothing is written after the ending');
+  assert.deepEqual(toolRows(r).map(row => [row.tool, row.ok]), [['task_complete', 0]], 'beat ran task_complete once, after the turn, and the check failed');
+  assert.equal(first.control.outcome, 'none', 'a refused gate does not end the task');
+  const note = r.s.app.conversations.messages(r.conversation.id).map(row => row.message).filter(m => m.role === 'user').at(-1) as { content: string; generated?: true };
+  assert.match(note.content, /beat ran your task_complete after your reply ended, and it was not accepted/u);
+  assert.equal(note.generated, true);
+
+  r.runtime().script = async feed => feed.done();
+  await r.run('Task: next turn');
+  assert.match(r.runtime().sent.at(-1)!, /it was not accepted[\s\S]*Task: next turn/u, 'the refusal reaches the runtime in the next turn');
+
+  const quick = await setup(t, { runtime: true });
+  quick.runtime().script = async feed => { await quick.build().call('task_checkpoint', { tried: 'a', result: 'b', next_action: 'c' }); await feed.stopped; feed.done(); };
+  const checkpoint = await quick.run();
+  assert.ok(checkpoint.result.ok, JSON.stringify(checkpoint.result));
+  assert.equal(checkpoint.control.outcome, 'checkpoint');
+  assert.ok(quick.runtime().interrupts >= 1, 'a runtime that keeps going after its ending is stopped');
+});
+
+test('A8: beat tool calls of one Build turn run one at a time, and Pending notes from a run reach the next turn', async t => {
+  const r = await setup(t, { runtime: true });
+  slowOpen = 0; slowMax = 0;
+  r.runtime().script = async feed => {
+    await Promise.all([1, 2, 3].map(n => r.build().call('slow_step', { n })));
+    r.s.app.engine.addNote(r.conversation.id, 'Pending #9 was approved and ran.', false);
+    feed.done();
+  };
+  await r.run();
+  assert.equal(slowMax, 1, 'never two beat tool calls at once');
+  r.runtime().script = async feed => feed.done();
+  await r.run('Task: next');
+  assert.match(r.runtime().sent.at(-1)!, /Pending #9 was approved and ran\.[\s\S]*Task: next|Task: next[\s\S]*Pending #9/u);
+});
+
+test('routing: a runtime Build goes only where the plan says; otherwise the provider path or a wait with the reason', async t => {
+  const provider = await setup(t, { runtime: false });
+  provider.s.adapter().scripts = [toolCall('task_complete', { summary: 'ok' })];
+  await provider.run();
+  assert.equal(provider.runtime().starts.length, 0, 'a provider head stays on the provider');
+
+  const bound = await setup(t, { runtime: true });
+  bound.s.app.conversations.append(bound.conversation.id, { role: 'user', content: 'before' });
+  bound.s.app.conversations.append(bound.conversation.id, { role: 'assistant', content: 'provider reply' });
+  bound.s.adapter().scripts = [toolCall('task_complete', { summary: 'ok' })];
+  await bound.run();
+  assert.equal(bound.runtime().starts.length, 0, 'a conversation with a provider reply stays on the provider');
+
+  const off = await setup(t, { runtime: true, background: () => ['cc', 'm1'] });
+  const config = off.s.app.config();
+  off.s.app.config = () => ({ ...config, runtimes: (config.runtimes ?? []).map(rt => ({ ...rt, enabled: false })) });
+  off.s.adapter().scripts = [toolCall('task_complete', { summary: 'ok' })];
+  await off.run();
+  assert.equal(off.runtime().starts.length, 0, 'a switched-off runtime is skipped');
+
+  const loose = await setup(t, { runtime: true });
+  const noProduct = loose.s.app.conversations.create({ kind: 'task' });
+  loose.s.adapter().scripts = [toolCall('task_complete', { summary: 'ok' })];
+  const started = loose.s.app.engine.runTask(loose.task, noProduct.id, 'Task');
+  assert.ok(started.ok);
+  await started.done;
+  assert.equal(loose.runtime().starts.length, 0, 'a task without a product stays on the provider');
+
+  const notReady = await setup(t, { runtime: true });
+  notReady.runtime().status = { installed: true, verified: true, auth: 'missing', login: 'none', reason: 'Not signed in' } as never;
+  assert.equal((await notReady.s.json('/api/runtimes/claude-code/check', 'POST')).status, 200);
+  const waiting = notReady.s.app.engine.runTask(notReady.task, notReady.conversation.id, 'Task');
+  assert.equal(waiting.ok, false, 'a runtime that is not ready makes the task wait, not move to the provider');
+  assert.match((waiting as { errorMessage: string }).errorMessage, /Not signed in/u);
+  assert.equal(notReady.s.app.conversations.messages(notReady.conversation.id).length, 0, 'nothing is saved');
+  assert.equal(notReady.runtime().starts.length, 0);
+
+  const once = await setup(t, { runtime: true });
+  once.runtime().script = async feed => feed.done();
+  await once.run();
+  assert.equal(once.s.app.conversations.runtimeOf(once.conversation.id).runtimeId, 'claude-code', 'the conversation is bound to the runtime');
+});
+
+test('engine.stop stops a runtime Build run', async t => {
+  const r = await setup(t, { runtime: true });
+  r.runtime().script = async feed => { await feed.stopped; feed.done(); };
+  const started = r.s.app.engine.runTask(r.task, r.conversation.id, 'Task');
+  assert.ok(started.ok);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(r.s.app.engine.stop(started.runId), true);
+  const result = await started.done;
+  assert.equal(result.ok, false);
+  assert.equal((result as { errorCode?: string }).errorCode, 'provider.cancelled');
+  assert.ok(r.runtime().interrupts >= 1);
+});
+
+test('runtime task tools: the Build set leaves out agent_run, tool_search and browser tools (and network tools when asked); calls run one at a time; task_complete input is checked at once', async () => {
+  const def = (name: string, effect: ToolDef['effect'] = 'read'): ToolDef => ({ name, description: name, input: Type.Object({ n: Type.Number() }), effect, allowedIn: ['task'], execute: async () => ({ content: '' }) });
+  const defs = ['file_read', 'agent_run', 'tool_search', 'browser_open'].map(name => def(name)).concat(def('web_fetch', 'network'));
+  assert.deepEqual(runtimeBuildTools(defs).map(d => d.name), ['file_read', 'web_fetch']);
+  assert.deepEqual(runtimeBuildTools(defs, { network: false }).map(d => d.name), ['file_read']);
+  const complete = builtinTools().find(d => d.name === 'task_complete')!;
+  const control: { value: TaskControl } = { value: { outcome: 'none' } };
+  const seen: string[] = [];
+  const run = runtimeTaskRun({ defs: [def('file_read'), complete], describe: d => d.description, control, call: async name => { seen.push(name); return { text: name, isError: false }; } });
+  assert.deepEqual(run.tools.specs.map(spec => spec.name), ['file_read', 'task_complete']);
+  assert.equal(run.tools.specs[0]!.inputSchema.type, 'object');
+  assert.equal((await run.tools.call('task_complete', { nope: 1 })).isError, true, 'a wrong shape is answered at once');
+  assert.equal(run.ended(), false);
+  let ended = 0;
+  run.onEnded(() => { ended++; });
+  assert.equal((await run.tools.call('task_complete', { summary: 'x' })).isError, false);
+  assert.equal(ended, 1);
+  assert.equal((await run.tools.call('file_read', { n: 1 })).isError, true);
+  assert.deepEqual(seen, [], 'nothing ran during the turn');
+  assert.deepEqual(await run.finish(), { name: 'task_complete', input: { summary: 'x' }, text: 'task_complete', isError: false });
+  assert.deepEqual(seen, ['task_complete']);
+});
+
