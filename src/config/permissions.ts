@@ -67,6 +67,11 @@ export function browserSitesOf(config: Pick<AppConfig, 'tools'>): string[] {
   return out;
 }
 
+// browser_click・browser_type だけに書いた、場所の指定なしの deny・ask があるか。あれば browser_act は使わせない（承認しても、どのページの step も止まる）
+export function clickRuleCoversAct(config: Pick<AppConfig, 'tools'>): boolean {
+  return (['deny', 'ask'] as const).some(list => rulesIn(config.tools.permissions, list).some(rule => rule.kind === 'any' && coversAct(rule) && !rule.tools.has('browser_act')));
+}
+
 export function restrictedHost(config: Pick<AppConfig, 'tools'>, tool: 'browser_act' | 'web_fetch', lists: readonly ('deny' | 'ask')[] = ['deny', 'ask']): (host: string) => boolean {
   const rules = lists.flatMap(list => rulesIn(config.tools.permissions, list)).filter(rule => rule.tools.has(tool) || (tool === 'browser_act' && coversAct(rule)));
   return host => rules.some(rule => rule.kind === 'any' || (rule.kind === 'domain' && (!host || hostMatches(rule, host))));

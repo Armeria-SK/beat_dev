@@ -254,6 +254,7 @@ const en = {
   'browser.act.preview_no_submit': 'Enter is not pressed',
   'browser.act.too_long': 'The text to type is limited to {max} characters',
   'browser.act.batch_hook': 'browser_act cannot be used while one of the owner\'s hooks applies to browser_click or browser_type (a batch would skip that hook). Do the steps one at a time with browser_click / browser_type',
+  'browser.act.batch_rule': 'browser_act cannot be used while a permission rule asks for or denies browser_click or browser_type on every page. Do the steps one at a time with browser_click / browser_type',
   'browser.act.batch_forbidden': 'browser_act cannot be used in this run, because clicking or typing in the browser is not allowed in it',
   'browser.act.named_label': 'the element named in step {n}',
   'browser.act.named_page': 'A target given by role and name works only on the dev server of this run (http://localhost:<port>, started or named in this run). On this page, use a number (such as e12) from the element list',

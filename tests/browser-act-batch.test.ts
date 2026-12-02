@@ -157,13 +157,15 @@ test('The selected tab and the trusted sites list honor a more specific domain r
     assert.equal(direct.isError, true);
   }
 });
-test('裸の browser_click / browser_type（と (*)）の deny / ask も browser_act に当たる: パイプラインが同じく断る・聞き、実行の中の step も止まる。allow は browser_act を広げない', async t => {
+test('裸の browser_click / browser_type（と (*)）の deny / ask があれば browser_act は使わせず（ask でも聞かずに断る。承認しても step は止まるため）、1 つずつの道具を案内する。実行の中の step も止まる。allow は browser_act を広げない', async t => {
   for (const list of ['deny', 'ask'] as const) {
     for (const rule of ['browser_click', 'browser_type', 'browser_click(*)']) {
       const r = rig(t, { ...dev, mutate: c => c.tools.permissions[list].push(rule) });
       await r.open(DEV);
       const result = await r.act([{ click: 'e9' }], { then: 'none' });
-      assert.equal(result.decision, list, `${list} ${rule}`);
+      assert.equal(result.decision, 'deny', `${list} ${rule}: ${result.output.content}`);
+      assert.match(result.output.content, /one at a time with browser_click \/ browser_type/u, `${list} ${rule}`);
+      assert.deepEqual(r.counts(), QUIET, `${list} ${rule}`);
       assert.deepEqual(r.acts(), [], `${list} ${rule}`);
       const direct = await actSteps({ steps: [{ click: 'e9' }], then: 'none' }, r.ctx);
       assert.equal(direct.isError, true, `${list} ${rule}`);
