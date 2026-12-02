@@ -57,6 +57,9 @@ export const KEPT_TOOLS = [
 // 書く・コマンド（Monitor・Agent・LSP を含む）・Web・Skill も渡さない。どれも beat の道具（mcp__beat__*）で、beat の道具の道（判定役・Pending・守り）を通る
 export const BUILD_TOOLS = ['Glob', 'TodoWrite'] as const;
 
+// Build の子に足す環境。@ファイル名の展開を切る: 展開は Claude Code が中身を生のまま会話に入れ、beat の伏せ・札・持ち主の読む禁止を通らない
+export const BUILD_ENV: Readonly<Record<string, string>> = { CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1' };
+
 // Build の回の起動の知らせが、許す一覧と beat のサーバーの外のものを言ってきたときの理由（無ければ undefined）。tools・mcp_servers が読めないときも確かめられないので理由にする。
 // beat のサーバーがつながっていない・task_complete が並んでいない回は終えられないので、それも理由にする
 export function buildInitProblem(tools: unknown, servers: unknown): string | undefined {

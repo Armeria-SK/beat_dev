@@ -678,6 +678,22 @@ test('the child sees none of the API-key or other-runtime names from the parent,
   assert.equal(launch?.claudeCodeVersion, '2.1.331');
 });
 
+test('a Build child gets CLAUDE_CODE_DISABLE_FILE_MENTIONS=1 (an @file mention would put raw contents past beat), even though CLAUDE* names from the parent are dropped; a chat child does not', async t => {
+  const envOf = async (build: boolean): Promise<Record<string, string> | undefined> => {
+    const seen: { env?: Record<string, string> } = {};
+    const s = setup(t, {
+      env: { CLAUDE_CODE_DISABLE_FILE_MENTIONS: '0' },
+      script: async function* (ctx) { yield initMessage(build ? BUILD_INIT : undefined); await ctx.nextUser(); seen.env = (await ctx.ask({ type: 'env' })).env; yield resultMessage(); },
+    });
+    const session = await s.start(build ? { build: buildTools() } : {});
+    await s.runtime.send(session.id, { text: 'go' });
+    await collect(s.runtime, session.id);
+    return seen.env;
+  };
+  assert.equal((await envOf(true))?.CLAUDE_CODE_DISABLE_FILE_MENTIONS, '1');
+  assert.equal((await envOf(false))?.CLAUDE_CODE_DISABLE_FILE_MENTIONS, undefined, 'a chat child keeps @file mentions, and the parent value is still dropped');
+});
+
 test('every secret-path deny rule goes through the command line check of the process manager and into the record', async t => {
   const s = setup(t);
   const session = await s.start();

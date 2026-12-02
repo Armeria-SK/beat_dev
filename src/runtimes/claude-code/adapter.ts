@@ -19,7 +19,7 @@ import {
 } from '../types.ts';
 import { BEAT_SERVER, beatToolName, buildBeatServer, buildBeatTaskServer } from './beat-tools.ts';
 import { findClaudeExecutable } from './executable.ts';
-import { answerFor, BUILD_TOOLS, claudeMode, disallowedTools, isCodexPermission, KEPT_TOOLS, ownerReadDenyRules, sessionOnlyUpdates, STOPPED_ANSWER, toolHooks, type ClaudePermissionMode } from './permissions.ts';
+import { answerFor, BUILD_ENV, BUILD_TOOLS, claudeMode, disallowedTools, isCodexPermission, KEPT_TOOLS, ownerReadDenyRules, sessionOnlyUpdates, STOPPED_ANSWER, toolHooks, type ClaudePermissionMode } from './permissions.ts';
 import { apiKeyInUse, EventTranslator, MIN_CLAUDE_CODE_VERSION, safeText, VERIFIED_CLAUDE_CODE_VERSION, versionAtLeast, versionParts } from './protocol.ts';
 
 export interface ClaudeCodeSdk {
@@ -304,7 +304,7 @@ class ClaudeCodeRuntime implements AgentRuntime {
           canUseTool,
           includePartialMessages: true,
           spawnClaudeCodeProcess: options => {
-            const spawned = scope.spawnForSdk(options);
+            const spawned = scope.spawnForSdk(options, build ? BUILD_ENV : undefined);
             // 落とした名前は、ここで先に落とした分（親の環境）と process-manager が落とした分（SDK が足した名前）の両方を記録に残す
             launch.record = { ...spawned.record, droppedEnv: [...new Set([...childEnv.dropped, ...spawned.record.droppedEnv])].sort() };
             return spawned;

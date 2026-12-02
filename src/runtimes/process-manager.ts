@@ -137,6 +137,8 @@ export interface SpawnSpec {
   cwd: string;
   // 子の環境の元。無ければ process.env。どちらも runtimeEnv を通す
   env?: NodeJS.ProcessEnv;
+  // runtimeEnv で絞ったあとに足す、beat が決めた固定の値（親の環境からは来ない）
+  setEnv?: Readonly<Record<string, string>>;
   signal?: AbortSignal;
 }
 
@@ -319,7 +321,9 @@ export class ProcessScope {
     if (spec.signal?.aborted) throw new ProcessRefused('aborted', 'The process was stopped before it started');
     // 作業フォルダは必ず呼ぶ側が絶対パスで決める。既定（beat 自身のフォルダ）に倒れない
     if (typeof spec.cwd !== 'string' || !isAbsolute(spec.cwd)) throw new ProcessRefused('cwd', 'The working folder must be given as an absolute path');
-    const { env, dropped } = runtimeEnv(spec.env ?? this.#options.env ?? process.env);
+    const scrubbed = runtimeEnv(spec.env ?? this.#options.env ?? process.env);
+    const env = { ...scrubbed.env, ...spec.setEnv };
+    const dropped = scrubbed.dropped;
     const args = [...(spec.args ?? [])];
     checkArgs(args);
     const file = resolveExecutable(spec.file, env, spec.cwd);
@@ -348,10 +352,10 @@ export class ProcessScope {
     return managed;
   }
 
-  spawnForSdk(options: SdkSpawnOptions): SdkSpawnedProcess {
+  spawnForSdk(options: SdkSpawnOptions, setEnv?: Readonly<Record<string, string>>): SdkSpawnedProcess {
     // SDK は cwd を省けるが、省いた子が beat 自身のフォルダで動かないよう、省いた起動は断る
     if (options.cwd === undefined) throw new ProcessRefused('cwd', 'The SDK did not give a working folder, so the runtime was not started');
-    const managed = this.spawn({ file: options.command, args: options.args, cwd: options.cwd, env: options.env, signal: options.signal }) as ManagedProcess;
+    const managed = this.spawn({ file: options.command, args: options.args, cwd: options.cwd, env: options.env, ...(setEnv ? { setEnv } : {}), signal: options.signal }) as ManagedProcess;
     const child = managed.child;
     const listen = (method: 'on' | 'once' | 'off') => (event: 'exit' | 'error', listener: (...args: never[]) => void): void => {
       (child[method] as (name: string, handler: (...args: unknown[]) => void) => ChildProcess).call(child, event, listener as (...args: unknown[]) => void);
