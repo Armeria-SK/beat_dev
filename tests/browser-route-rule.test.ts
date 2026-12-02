@@ -146,6 +146,45 @@ test('driver: 持ち主が確かめた ask のホスト（approveHost）の中�
   assert.equal(await r.fire(tab, 'https://asked.example.net/b'), 'abort:blockedbyclient', 'goto の始めに印が消える');
 });
 
+// 本物の PlaywrightPage の押す・キー: 前の操作で横取りが入れた理由は、本当の操作の前に消える（ブラウザは起動せず、Page の偽物で試す）
+function actRig() {
+  const main = { name: 'main' };
+  const seen: Array<string | undefined> = [];
+  let wrapper: ReturnType<PlaywrightBrowser['wrap']> | undefined;
+  const handle = {
+    ownerFrame: async () => main,
+    click: async (o?: { trial?: boolean }) => { if (!o?.trial) seen.push(wrapper!.lastRefusal()); },
+    dispose: async () => {},
+    evaluate: async (fn: (a: unknown, b: unknown) => boolean) => fn('A', 'A'),
+  };
+  const page = {
+    on: () => {},
+    mainFrame: () => main,
+    url: () => 'https://public.example.org/a',
+    getByRef: () => ({ count: async () => 1, elementHandle: async () => handle }),
+    evaluateHandle: async () => ({ asElement: () => null, dispose: async () => {} }),
+    keyboard: { press: async () => { seen.push(wrapper!.lastRefusal()); } },
+    waitForLoadState: async () => {},
+  } as unknown as Page;
+  wrapper = new PlaywrightBrowser({} as BrowserContext).wrap(page);
+  return { wrapper, seen };
+}
+
+test('driver: 押す・キーの前に、前の操作で断った理由とホストを消す（今の操作の結果に前の理由を返さない）', async () => {
+  const click = actRig();
+  click.wrapper.refusal = 'rule';
+  click.wrapper.refusedHost = 'old.example.net';
+  await click.wrapper.click({ ref: 'f1e1', role: 'link', name: 'Go' }, 1000);
+  assert.deepEqual(click.seen, [undefined]);
+  assert.equal(click.wrapper.lastRefusalHost(), undefined);
+  const press = actRig();
+  press.wrapper.refusal = 'listed';
+  press.wrapper.refusedHost = 'old.example.net';
+  await press.wrapper.press('Tab', { where: 'none', tag: null, type: null, autocomplete: null, hint: '' }, 1000, { url: 'https://public.example.org/a', documentId: 0 });
+  assert.deepEqual(press.seen, [undefined]);
+  assert.equal(press.wrapper.lastRefusalHost(), undefined);
+});
+
 test('driver: 確かめた ask のホストの印があっても、別の ask のホストへの移動は断る', async () => {
   const r = rig(() => ({ denied: () => false, asked: host => host.endsWith('.example.net') }));
   await r.install();
@@ -309,6 +348,8 @@ test('browser_open: 入口のリダイレクトで deny・ask のホストに着
     assert.equal(out.isError, true, url);
     assert.ok(!out.content.includes(body), url);
     assert.ok(out.content.includes(toolText(languageOf(r.config), 'browser.blocked_rule', { host })), `${url}: 着いたホストを名指しする`);
+    // ホストは相手のページが決める文なので、外の内容に数える（実行に印を付ける）
+    assert.ok(out.noRemoteContent !== true && out.fetched === true, `${url}: fetched`);
     assert.equal(r.session.tabCount('c1'), 0, url);
   }
 });
@@ -358,6 +399,7 @@ test('browser_click: 押した遷移を横取りが断ってエラーのペー�
   const clicked = await browserClick.execute({ ref: away }, r.ctx());
   assert.equal(clicked.isError, true);
   assert.ok(clicked.content.includes(toolText(languageOf(r.config), 'browser.blocked_rule', { host: 'asked.example.net' })), clicked.content);
+  assert.ok(clicked.noRemoteContent !== true && clicked.fetched === true, 'fetched');
   // 開き直して、ふつうに押せる（前の理由で断らない）
   const again = await browserOpen.execute({ url: 'https://public.example.org/' }, r.ctx());
   assert.notEqual(again.isError, true);
@@ -378,6 +420,7 @@ test('browser_screenshot: 枠が deny のホスト・確かめていない ask �
   const denied = await browserScreenshot.execute({}, r.ctx());
   assert.equal(denied.isError, true);
   assert.ok(denied.content.includes('www.denied.example.com'));
+  assert.ok(denied.noRemoteContent !== true && denied.fetched === true, 'fetched');
   r.config.tools.permissions = { ...r.config.tools.permissions, ask: [...r.config.tools.permissions.ask, 'WebFetch(domain:other-asked.example.net)'] };
   page.frames = ['https://other-asked.example.net/embed'];
   assert.equal((await browserScreenshot.execute({}, r.ctx())).isError, true);

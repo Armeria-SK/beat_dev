@@ -31,8 +31,8 @@ export class BrowserFailure extends Error {
   }
 
   text(language: Language): string { return browserText(language, this.key, this.params); }
-  // 文が全部アプリの決まった文か（そうなら、外から読んだ内容を含まない）
-  get appTextOnly(): boolean { return this.code !== 'nav_failed'; }
+  // 文が全部アプリの決まった文か（そうなら、外から読んだ内容を含まない）。blocked_rule の {host} は相手のページが決める（リダイレクト先・リンク・枠の URL）ので外の内容に数える（web_fetch の fetch.redirect_restricted と同じ）
+  get appTextOnly(): boolean { return this.code !== 'nav_failed' && this.key !== 'browser.blocked_rule'; }
 }
 
 // 中止の信号と競わせる。中止されたら待たずに aborted で終える（ページの仕事は続いても、結果は誰も受け取らない）
