@@ -137,12 +137,14 @@ export interface SpawnSpec {
   cwd: string;
   // 子の環境の元。無ければ process.env。どちらも runtimeEnv を通す
   env?: NodeJS.ProcessEnv;
-  // その 1 回の起動だけの値（beat が回ごとに作った合言葉など）。runEnv の絞りのあとに足す。名前は BEAT_RUN_ で始まるものだけ。記録には名前だけ
+  // その 1 回の起動だけの値（beat が回ごとに作った合言葉など）。runEnv の絞りのあとに足す。名前は BEAT_RUN_ で始まるものと RUN_ENV_FIXED だけ。記録には名前だけ
   runEnv?: Readonly<Record<string, string>>;
   signal?: AbortSignal;
 }
 
 const RUN_ENV_NAME = /^BEAT_RUN_[A-Z0-9_]{1,40}$/u;
+// beat が決めた固定の切り替え（Claude Code の Build で @ファイル名 の展開を切る）。ここにある名前だけ
+const RUN_ENV_FIXED: ReadonlySet<string> = new Set(['CLAUDE_CODE_DISABLE_FILE_MENTIONS']);
 
 // 実行の記録に残す、起こしたものの控え。引数は伏せたもの、環境は名前だけ
 export interface LaunchRecord {
@@ -325,7 +327,7 @@ export class ProcessScope {
     if (typeof spec.cwd !== 'string' || !isAbsolute(spec.cwd)) throw new ProcessRefused('cwd', 'The working folder must be given as an absolute path');
     const { env, dropped } = runtimeEnv(spec.env ?? this.#options.env ?? process.env);
     const runNames = Object.keys(spec.runEnv ?? {});
-    if (runNames.some(name => !RUN_ENV_NAME.test(name))) throw new ProcessRefused('args', 'A per-run environment name must start with BEAT_RUN_');
+    if (runNames.some(name => !RUN_ENV_NAME.test(name) && !RUN_ENV_FIXED.has(name))) throw new ProcessRefused('args', 'A per-run environment name must start with BEAT_RUN_ or be a fixed beat switch');
     const args = [...(spec.args ?? [])];
     checkArgs(args);
     const file = resolveExecutable(spec.file, env, spec.cwd);
@@ -354,10 +356,10 @@ export class ProcessScope {
     return managed;
   }
 
-  spawnForSdk(options: SdkSpawnOptions): SdkSpawnedProcess {
+  spawnForSdk(options: SdkSpawnOptions, runEnv?: Readonly<Record<string, string>>): SdkSpawnedProcess {
     // SDK は cwd を省けるが、省いた子が beat 自身のフォルダで動かないよう、省いた起動は断る
     if (options.cwd === undefined) throw new ProcessRefused('cwd', 'The SDK did not give a working folder, so the runtime was not started');
-    const managed = this.spawn({ file: options.command, args: options.args, cwd: options.cwd, env: options.env, signal: options.signal }) as ManagedProcess;
+    const managed = this.spawn({ file: options.command, args: options.args, cwd: options.cwd, env: options.env, ...(runEnv ? { runEnv } : {}), signal: options.signal }) as ManagedProcess;
     const child = managed.child;
     const listen = (method: 'on' | 'once' | 'off') => (event: 'exit' | 'error', listener: (...args: never[]) => void): void => {
       (child[method] as (name: string, handler: (...args: unknown[]) => void) => ChildProcess).call(child, event, listener as (...args: unknown[]) => void);

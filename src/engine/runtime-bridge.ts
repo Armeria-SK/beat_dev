@@ -5,6 +5,7 @@ import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { GIT_ALERT_PARTS } from '../changes/git-print.ts';
 import { beginWatch, endWatch, saveRunChanges, type RunWatch, type RuntimeRunChanges } from '../changes/runtime.ts';
+import { readRulePaths } from '../config/permissions.ts';
 import type { AppConfig } from '../config/schema.ts';
 import type { Conversations } from '../db/conversations.ts';
 import { transaction } from '../db/database.ts';
@@ -32,6 +33,7 @@ import { TOOL_INPUT_PREVIEW_CHARS, TOOL_OUTPUT_LIMIT } from '../tools/pipeline.t
 import type { RunBus } from './bus.ts';
 import { planBlocksOf, unreadPlanBlocks, type PlanBlockTool } from './runtime-plan-blocks.ts';
 import type { RuntimeApprovals } from './runtime-approvals.ts';
+import type { RuntimeTaskRun } from './runtime-task-tools.ts';
 import type { ChatMessage, EngineErrorKind, EngineResult, ToolGate } from './types.ts';
 import { runtimeRequirementsText, type RuntimePlanChannel } from './workspace.ts';
 
@@ -53,6 +55,8 @@ export interface RuntimeTurnDeps {
   kv?: KV | undefined;
   // 計画モードの会話に渡す、beat 自身の計画の道具（AR-9b。中身は beat の道具の登録の側が動かす）。無ければ、計画モードの会話は今までどおり読むだけ
   planTools?: ((input: { runId: string; conversationId: string; projectId: string | null; signal: AbortSignal }) => BeatPlanTools | undefined) | undefined;
+  // Build の回で、終え方が決まってから実行役の返事の終わりを待つ時間（ミリ秒。過ぎたら止める）。試験で短くするためだけの上書き
+  taskEndGraceMs?: number | undefined;
 }
 
 export interface RuntimeTurnInput {
@@ -65,6 +69,8 @@ export interface RuntimeTurnInput {
   modelId: string;
   model: string;
   signal: AbortSignal;
+  // Build のタスクの回（AR-11b）: beat の道具の組と、頼みの文に足す進め方。実行役自身の承認の求めは全部断り、beat の道具の呼び出しだけ通す（A6）
+  task?: { id: string; run: RuntimeTaskRun; instructions: string } | undefined;
 }
 
 export interface RuntimeRefusal { key: EngineMessageKey; params?: MessageParams }
@@ -75,6 +81,9 @@ const OPEN_INPUT_LIMIT = 20_000;
 const FAILURE_TEXT_MAX = 500;
 const CLEAN_INPUT_MAX = 50_000;
 const UNKNOWN_LOG_LIMIT = 5;
+const TASK_END_GRACE_MS = 60_000;
+// Build の 1 回で、実行役自身の求めをこの数だけ断ったら、その回を止める（R18）
+const BUILD_DECLINE_LIMIT = 5;
 
 // 実行役が言ってきた文（失敗・断りの理由）を、ログ・画面に渡す前に整える: 見えない文字・向きを変える文字・制御文字を消し、鍵を伏せ、そのあとで長さを切る
 // （先に切ると、切り口にかかった鍵の頭だけが残る。整える前の長さの上限 CLEAN_INPUT_MAX は、鍵の長さより十分大きい）
@@ -149,15 +158,17 @@ function unansweredText(conversations: Conversations, conversationId: string): s
 interface OpenTool { callId: string; name: string; input: unknown; nested: boolean }
 
 // 求めの ID（Claude Code は tool_use の id、Codex は項目の id）ごとの、beat が決めた印。道具の行を書くときに読む
+// build_only: Build の回で、実行役自身の求め（beat の道具でないもの）を断った。build_ended: Build の回の終え方が決まったあとの求めを断った
+type GuardCode = RefusalCode | 'plan_mode' | 'build_only' | 'build_ended';
 type GateMark =
-  | { kind: 'guard'; code: RefusalCode | 'plan_mode'; detail: string; name: string; input: unknown; used: boolean }
+  | { kind: 'guard'; code: GuardCode; detail: string; name: string; input: unknown; used: boolean }
   | { kind: 'owner'; pendingId: number; used: boolean };
 
 // 読めなかった計画の塊を、持ち主に見える名前で呼ぶ（行の名前 codex:plan_write はそのまま）
 const PLAN_BLOCK_NAME: Record<PlanBlockTool, EngineMessageKey> = { plan_write: 'runtime.plan_block.plan', acceptance_write: 'runtime.plan_block.acceptance', acceptance_change: 'runtime.plan_block.acceptance_change' };
 
-const GUARD_TEXT: Record<RefusalCode | 'plan_mode', EngineMessageKey> = {
-  plan_mode: 'runtime.plan_declined', secret: 'runtime.guard.secret', outside_write: 'runtime.guard.outside_write', outside_read: 'runtime.guard.outside_read', readonly_root: 'runtime.guard.readonly_root',
+const GUARD_TEXT: Record<GuardCode, EngineMessageKey> = {
+  plan_mode: 'runtime.plan_declined', build_only: 'runtime.guard.build_only', build_ended: 'runtime.guard.build_ended', secret: 'runtime.guard.secret', outside_write: 'runtime.guard.outside_write', outside_read: 'runtime.guard.outside_read', readonly_root: 'runtime.guard.readonly_root',
   link_write: 'runtime.guard.link_write', protect_files: 'runtime.guard.protect_files', outside_cwd: 'runtime.guard.outside_cwd', self_target: 'runtime.guard.self_target',
   shell_deny: 'runtime.guard.shell_deny',
 };
@@ -175,8 +186,10 @@ const GUARD_NOTE: Record<RefusalCode, string> = {
   self_target: 'it talks to beat itself',
   shell_deny: "the same shell check that guards beat's own shell tool refuses this command",
 };
-const declineNote = (code: RefusalCode | 'plan_mode', detail: string): string =>
-  code === 'plan_mode' ? `${PLAN_MODE_NOTE} [beat guard: plan_mode]` : `beat declined this request without asking the owner: ${GUARD_NOTE[code]}${detail !== '' ? ` (${detail})` : ''}. The owner was not asked. Do not look for another way around this; if the work needs it, tell the owner what is needed and why. [beat guard: ${code}]`;
+const BUILD_ONLY_NOTE = "beat declined this request without asking the owner: in a Build, your own tools only read. Write files, run commands and read anything else only through beat's tools (mcp__beat__*): beat checks those calls and asks the owner when needed. Do not look for another way around this.";
+const BUILD_ENDED_NOTE = 'beat declined this request: this Build turn already has its ending (task_complete, task_checkpoint or question_add was received). End your reply now.';
+const declineNote = (code: GuardCode, detail: string): string =>
+  code === 'plan_mode' ? `${PLAN_MODE_NOTE} [beat guard: plan_mode]` : code === 'build_only' ? `${BUILD_ONLY_NOTE} [beat guard: build_only]` : code === 'build_ended' ? `${BUILD_ENDED_NOTE} [beat guard: build_ended]` :`beat declined this request without asking the owner: ${GUARD_NOTE[code]}${detail !== '' ? ` (${detail})` : ''}. The owner was not asked. Do not look for another way around this; if the work needs it, tell the owner what is needed and why. [beat guard: ${code}]`;
 
 type Outcome = { ok: true } | { ok: false; kind: EngineErrorKind; key: EngineMessageKey; params: MessageParams; cancelled?: true };
 
@@ -193,7 +206,8 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
   const clean = (text: string, max?: number): string => cleanRuntimeText(text, secrets, max);
   const flags = ['runtime'];
 
-  deps.runs.start(runId, 'chat', conversationId);
+  const building = input.task;
+  deps.runs.start(runId, building ? 'task' : 'chat', conversationId);
   // beat には、実行役が何を読んだか見えない。この実行も「外から読んだ」ものとして残す
   deps.runs.markTainted(runId);
   deps.bus.publish({ type: 'run.start', runId, conversationId, modelId: input.modelId });
@@ -242,6 +256,11 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
   let timedOut = false;
   let planText = '';
   let watch: RunWatch | undefined;
+  // Build の回: 渡した beat の道具の名前、実行役自身の求めを断った数（上限で止めた）、終え方が決まったあとに止めたか
+  const buildOffered = new Set(building?.run.tools.specs.map(spec => spec.name) ?? []);
+  let buildDeclines = 0;
+  let declinedOut = false;
+  let endStopped = false;
 
   const save = (message: ChatMessage): void => {
     const saved = deps.conversations.append(conversationId, message, runId);
@@ -325,11 +344,27 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
     if (!runtime || !session) return;
     const tool = clean(plainLine(event.tool, 80) || 'tool', 80);
     const key = gateKeyOf(event);
-    const refuseHere = async (code: RefusalCode | 'plan_mode', detail: string): Promise<void> => {
+    const refuseHere = async (code: GuardCode, detail: string): Promise<void> => {
       gates.set(key, { kind: 'guard', code, detail, name: toolName(event.tool), input: shownInput(event.input), used: false });
       log(`[INFO] Runtime ${runtimeId} asked for approval (${tool}); beat declined it without asking the owner (${code})`);
       await answerNow(event, 'decline_by_beat', declineNote(code, detail));
     };
+    if (building) {
+      // Build の回で通すのは、beat が渡した道具の呼び出しだけ（窓口が自分で確かめて印を付けたもの。中身は beat の道具の道で判定役・Pending・守りを通る）。実行役自身の求めは、持ち主にも聞かず全部断る（A6）
+      if (event.beatTool !== undefined && buildOffered.has(event.beatTool)) {
+        if (building.run.ended()) { await refuseHere('build_ended', ''); return; }
+        await answerNow(event, 'accept');
+        return;
+      }
+      buildDeclines += 1;
+      await refuseHere('build_only', '');
+      if (buildDeclines >= BUILD_DECLINE_LIMIT && !declinedOut) {
+        declinedOut = true;
+        log(`[WARN] Runtime ${runtimeId} asked for ${buildDeclines} of its own tools in one Build turn; beat stopped the turn`);
+        await bounded('stop the reply', () => runtime.interrupt(session.id));
+      }
+      return;
+    }
     if (planMode || deps.conversations.modeOf(conversationId) === 'plan') {
       // 計画モードで通すのは、beat が渡した計画の道具の呼び出しだけ（実行役の窓口が、それだと自分で確かめて印を付けたもの。呼ぶのは beat の道具の道）。ほかは持ち主にも聞かず断る
       if (event.beatTool !== undefined && planOffered.has(event.beatTool)) {
@@ -443,9 +478,11 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
     const found = deps.runtimes.registry.find(config, runtimeId);
     if (!found.ok) return fail('provider_error', 'runtime.unavailable', { id: runtimeId, reason: clean(found.detail) });
     held.runtime = found.runtime;
-    // 計画モードの会話は、設定の許可より厳しい側（実行役ごとの一覧の先頭）で起こす。Claude Code の plan は選べる許可の一覧に無いので、default を使う
-    const cautious = deps.conversations.modeOf(conversationId) === 'plan';
-    planMode = cautious;
+    // Build の回は、いまは Claude Code だけ（Codex に beat の道具を渡す道は AR-11p で決める）
+    if (building && found.runtime.kind !== 'claude-code') return fail('provider_error', 'runtime.build_unsupported', { id: runtimeId });
+    // 計画モードの会話と Build の回は、設定の許可より厳しい側（実行役ごとの一覧の先頭）で起こす。Claude Code の plan は選べる許可の一覧に無いので、default を使う
+    const cautious = building !== undefined || deps.conversations.modeOf(conversationId) === 'plan';
+    planMode = !building && cautious;
     permission = cautious ? permissionFor(found.runtime.kind, undefined) : found.permission;
     // 考える深さは、会話に覚えた値が、このモデルの一覧にあるときだけ渡す（無ければ実行役の既定）
     const stored = deps.conversations.get(conversationId)?.effort ?? null;
@@ -459,7 +496,7 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
     previousSession = previous;
     resumed = previous !== null;
     // 計画モードの会話は、beat の計画の道具と計画の指示を実行役に渡す（AR-9b）。Claude Code は MCP の道具、Codex は返事の中の決まった塊（beat が取り出して、同じ道具で書く）
-    if (cautious && deps.planTools) {
+    if (planMode && deps.planTools) {
       const channel: RuntimePlanChannel = found.runtime.kind === 'claude-code' ? 'tools' : 'text';
       const surface = deps.planTools({ runId, conversationId, projectId: input.projectId, signal });
       planText = surface ? runtimeRequirementsText(deps.paths, folder.root, channel, input.projectId ? deps.projects?.get(input.projectId)?.doc_language : null) : '';
@@ -470,7 +507,7 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
       }
     }
     const productText = found.runtime.kind === 'claude-code' ? productInstructions(folder.root, log) : undefined;
-    const instructions = [productText, planSurface ? planText : undefined].filter((part): part is string => part !== undefined && part !== '').join('\n\n---\n\n') || undefined;
+    const instructions = [productText, planSurface ? planText : undefined, building?.instructions].filter((part): part is string => part !== undefined && part !== '').join('\n\n---\n\n') || undefined;
     // 実行役が何かを書く前に、git の状態を取る（返事のあとの状態と比べて、変わったファイルを beat が自分で割り出す。実行役の自己申告は当てにしない）
     if (deps.kv && input.projectId) {
       const began = await Promise.race([beginWatch({ config, paths: deps.paths, root: folder.root, runId, conversationId }), stopped]);
@@ -481,7 +518,7 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
       held.session = await deps.runtimes.registry.start(config, runtimeId, {
         conversationId, cwd: folder.root, model: input.model, signal, beatPort: config.server.port,
         ...(effort !== undefined ? { effort } : {}), ...(cautious ? { cautious: true as const } : {}),
-        ...(instructions !== undefined ? { instructions } : {}), ...(planChannel === 'tools' && planSurface ? { planTools: planSurface } : {}), ...(previous !== null ? { resume: previous } : {}),
+        ...(instructions !== undefined ? { instructions } : {}), ...(planChannel === 'tools' && planSurface ? { planTools: planSurface } : {}), ...(building ? { build: building.run.tools, readDeny: readRulePaths(config, folder.root) } : {}), ...(previous !== null ? { resume: previous } : {}),
       });
     } catch (error) {
       if (signal.aborted) return cancelled();
@@ -513,24 +550,40 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
       };
       if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true });
     });
+    // Build の回: 終え方が決まったら、返事が自分で終わるのを短く待ち、終わらなければ止める（A7）。止めたあとも終わりの知らせが来なければ、待たずにこの回を終える（止めたのは beat の決めで、失敗ではない）
+    let endTimer: NodeJS.Timeout | undefined;
+    const endWait = new Promise<'end'>(resolve => {
+      building?.run.onEnded(() => {
+        endTimer = setTimeout(() => {
+          endStopped = true;
+          log(`[INFO] Runtime ${runtimeId} kept going after the Build turn had its ending; beat stopped the turn`);
+          void active.interrupt(started.id).catch(() => undefined);
+          endTimer = setTimeout(() => resolve('end'), deps.stopGraceMs ?? STOP_GRACE_MS);
+        }, deps.taskEndGraceMs ?? TASK_END_GRACE_MS);
+      });
+    });
     try {
       await active.send(started.id, { text: message });
       const iterator = active.events(started.id)[Symbol.asyncIterator]();
       for (;;) {
-        const next = await Promise.race([iterator.next(), grace]);
+        const next = await Promise.race([iterator.next(), grace, endWait]);
         if (next === 'grace') return cancelled();
+        if (next === 'end') return signal.aborted ? cancelled() : { ok: true };
         if (next.done) break;
         const ended = await handle(next.value);
+        if (ended && !ended.ok && endStopped && !signal.aborted) return { ok: true };
         if (ended) return signal.aborted && ended.ok ? cancelled() : ended;
       }
+      if (endStopped && !signal.aborted) return { ok: true };
       return signal.aborted ? cancelled() : fail('provider_error', 'runtime.process', { detail: 'The runtime ended without finishing the reply' });
     } catch (error) {
       if (signal.aborted) return cancelled();
+      if (endStopped) return { ok: true };
       const detail = clean((error as Error).message);
       log(`[WARN] Runtime ${runtimeId} stopped with an error: ${detail}`);
       if ((error as { reason?: unknown }).reason === 'build_unverified') return fail('provider_error', 'runtime.build_unverified', { detail });
       return fail('provider_error', 'runtime.process', { detail });
-    } finally { clearTimeout(graceTimer); }
+    } finally { clearTimeout(graceTimer); clearTimeout(endTimer); }
   };
 
   let outcome: Outcome;
@@ -540,6 +593,7 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
     outcome = fail('provider_error', 'runtime.process', { detail });
   }
   if (timedOut && !(!outcome.ok && outcome.cancelled === true)) outcome = fail('provider_error', 'runtime.approval_timeout', { minutes: waitMinutes() });
+  if (declinedOut && !(!outcome.ok && outcome.cancelled === true)) outcome = fail('provider_error', 'runtime.build_declined', { count: buildDeclines });
 
   // 返事の終わりの片付け: 書きかけの文と、終わりの知らせが来なかった道具を残し、実行役を閉じる
   try {
@@ -592,11 +646,25 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
       log(`[WARN] Could not record the files changed during run ${runId}: ${clean((error as Error).message)}`);
     }
   }
+  // Build の回: 実行役が閉じて、変わったファイルを取ったあとで、受け取っていた task_complete を beat が同じ文脈で本物の道具として動かす（関門のコマンドは beat が流す。A7）。止めた回では動かさない
+  if (building && !(!outcome.ok && outcome.cancelled === true)) {
+    try {
+      const finished = await building.run.finish();
+      if (finished) {
+        const entry: OpenTool = { callId: callIdFor(`beat_${finished.name}`), name: toolName(finished.name), input: shownInput(finished.input), nested: false };
+        toolCount += 1;
+        deps.bus.publish({ type: 'tool.call', runId, conversationId, callId: entry.callId, name: entry.name, input: previewJson(entry.input, TOOL_INPUT_PREVIEW_CHARS) });
+        writeTool(entry, shownOutput(finished.text), finished.isError);
+      }
+    } catch (error) { log(`[WARN] Could not run the task_complete of run ${runId} after the reply: ${clean((error as Error).message)}`); }
+    // 関門のあいだに止められた回は、止めた回として終える
+    if (signal.aborted && outcome.ok) outcome = cancelled();
+  }
   try {
     // 続きに使う会話の ID（beat が付けたもの・実行役が付けたもの）は、記録に残さない（起動の引数・thread の ID に入っていても伏せる）。一覧の API はこの記録をそのまま返す
     const sessionIds = [sessionStart, sessionEnd, previousSession].filter((id): id is string => typeof id === 'string' && id !== '');
     const seen = changes ? { state: changes.state, files: changes.files.length + changes.more, unchecked: changes.unchecked, git: changes.git, alert: changes.alert, unseen: changes.unseen } : null;
-    const record = redactJsonValue({ runtime: runtimeId, kind: held.runtime?.kind ?? null, model: input.model, effort: effort ?? null, permission, resumed, contained: held.session ? held.session.containReason === undefined : null, launch: launch ?? null, plan: planSurface ? planChannel : null, changes: seen });
+    const record = redactJsonValue({ runtime: runtimeId, kind: held.runtime?.kind ?? null, model: input.model, effort: effort ?? null, permission, resumed, contained: held.session ? held.session.containReason === undefined : null, launch: launch ?? null, plan: planSurface ? planChannel : null, build: building !== undefined, changes: seen });
     const hidden = sessionIds.reduce((json, id) => json.split(id).join('[session]'), redactExact(JSON.stringify(record), secrets));
     deps.runs.setRuntime(runId, JSON.parse(hidden) as unknown);
   } catch (error) { log(`[WARN] Could not record the runtime launch of run ${runId}: ${clean((error as Error).message)}`); }

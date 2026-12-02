@@ -678,6 +678,25 @@ test('the child sees none of the API-key or other-runtime names from the parent,
   assert.equal(launch?.claudeCodeVersion, '2.1.331');
 });
 
+test('a Build child gets CLAUDE_CODE_DISABLE_FILE_MENTIONS=1 (an @file mention would put raw contents past beat), even though CLAUDE* names from the parent are dropped; a chat child does not', async t => {
+  const kept: string[][] = [];
+  const envOf = async (build: boolean): Promise<Record<string, string> | undefined> => {
+    const seen: { env?: Record<string, string> } = {};
+    const s = setup(t, {
+      env: { CLAUDE_CODE_DISABLE_FILE_MENTIONS: '0' },
+      script: async function* (ctx) { yield initMessage(build ? BUILD_INIT : undefined); await ctx.nextUser(); seen.env = (await ctx.ask({ type: 'env' })).env; yield resultMessage(); },
+    });
+    const session = await s.start(build ? { build: buildTools() } : {});
+    await s.runtime.send(session.id, { text: 'go' });
+    await collect(s.runtime, session.id);
+    kept.push(s.runtime.launchOf(session.id)?.record?.keptEnv ?? []);
+    return seen.env;
+  };
+  assert.equal((await envOf(true))?.CLAUDE_CODE_DISABLE_FILE_MENTIONS, '1');
+  assert.equal((await envOf(false))?.CLAUDE_CODE_DISABLE_FILE_MENTIONS, undefined, 'a chat child keeps @file mentions, and the parent value is still dropped');
+  assert.deepEqual(kept.map(names => names.includes('CLAUDE_CODE_DISABLE_FILE_MENTIONS')), [true, false], 'the launch record names the switch for a Build only');
+});
+
 test('every secret-path deny rule goes through the command line check of the process manager and into the record', async t => {
   const s = setup(t);
   const session = await s.start();
@@ -1025,4 +1044,115 @@ test('Claude Code lists beat\'s plan tools in its init message without the reply
   const session = await s.start({ planTools: planTools() });
   await s.runtime.send(session.id, { text: 'go' });
   assert.deepEqual((await collect(s.runtime, session.id)).map(event => event.type), ['text', 'done']);
+});
+
+// ---------------------------------------------------------------- Build のタスクの回（AR-11b-1）
+
+const buildTools = (calls: Array<[string, unknown]> = []) => ({
+  specs: [
+    { name: 'file_write', description: 'Write a file.', inputSchema: { type: 'object', properties: { path: { type: 'string', minLength: 1 }, content: { type: 'string' } }, required: ['path', 'content'], additionalProperties: false } },
+    { name: 'task_complete', description: 'Finish the task.', inputSchema: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'] } },
+  ],
+  call: async (name: string, input: unknown) => { calls.push([name, input]); return name === 'file_write' ? { text: 'written\n[E-1]', isError: false } : { text: 'refused', isError: true }; },
+});
+const BUILD_INIT = { tools: ['Glob', 'TodoWrite', 'mcp__beat__file_write', 'mcp__beat__task_complete'], mcp_servers: [{ name: 'beat', status: 'connected', source: 'sdk' }] };
+
+test('a Build turn gets only Glob and TodoWrite as built-in tools (contents go through beat, which masks keys), the owner read rules as deny rules, beat\'s server only (strict MCP config), no user settings, and the default mode whatever the chat permission is', async t => {
+  const s = setup(t);
+  const session = await s.start({ build: buildTools(), permission: 'acceptEdits', planTools: planTools(), readDeny: { all: false, paths: ['C:\\Users\\o\\.ssh', '/home/o/private/*.key'] } });
+  const options = s.sdk.last.ctx.options;
+  assert.deepEqual(options.tools, ['Glob', 'TodoWrite']);
+  for (const rule of ['Read(//c/Users/o/.ssh)', 'Read(//c/Users/o/.ssh/**)', 'Read(//home/o/private/*.key)']) assert.ok(options.disallowedTools?.includes(rule), `the owner read rule ${rule} is a Claude Code deny rule (it also covers Glob)`);
+  assert.equal(options.strictMcpConfig, true);
+  assert.deepEqual(options.settingSources, [], 'no user hooks, allow rules, agents, skills or MCP servers');
+  assert.equal(options.permissionMode, 'default', 'the chat permission (acceptEdits) is not used for a Build');
+  assert.deepEqual(Object.keys(options.mcpServers ?? {}), ['beat']);
+  assert.deepEqual((options.mcpServers!.beat as { tools?: unknown }).tools, [{ name: 'file_write', permission_policy: 'always_ask' }, { name: 'task_complete', permission_policy: 'always_ask' }], 'every beat tool call asks beat first');
+  assert.ok(options.disallowedTools?.some(rule => rule.startsWith('Read(')), 'the secret-path deny rules stay');
+  assert.deepEqual(s.runtime.launchOf(session.id)?.settingSources, []);
+  const toolsArg = (s.runtime.launchOf(session.id)?.record?.args ?? []).filter(arg => arg.startsWith('--tools='));
+  assert.deepEqual(toolsArg, ['--tools=Glob,TodoWrite'], 'the child command line carries the Build list');
+  const all = setup(t);
+  await all.start({ build: buildTools(), readDeny: { all: true, paths: [] } });
+  assert.ok(all.sdk.last.ctx.options.disallowedTools?.includes('Read'), 'a read rule with no path denies the read tools outright');
+  const chat = setup(t);
+  await chat.start({ permission: 'acceptEdits', readDeny: { all: true, paths: ['C:\\x'] } });
+  assert.ok(!chat.sdk.last.ctx.options.disallowedTools?.includes('Read'), 'a chat turn does not take the Build read rules');
+  assert.equal('strictMcpConfig' in chat.sdk.last.ctx.options, false, 'a chat turn is unchanged');
+  assert.deepEqual(chat.sdk.last.ctx.options.settingSources, ['user']);
+});
+
+test('a Build turn stops before the model works when the init message lists a built-in outside the Build list, an MCP server other than beat, or no lists at all; the exact Build lists go on', async t => {
+  const cases: Array<[Record<string, unknown>, RegExp | null]> = [
+    [BUILD_INIT, null],
+    [{ ...BUILD_INIT, tools: [...BUILD_INIT.tools, 'Bash'] }, /tools beat does not allow in a Build \(Bash\)/u],
+    [{ ...BUILD_INIT, tools: [...BUILD_INIT.tools, 'Monitor'] }, /\(Monitor\)/u],
+    [{ ...BUILD_INIT, tools: [...BUILD_INIT.tools, 'Read'] }, /\(Read\)/u],
+    [{ ...BUILD_INIT, tools: [...BUILD_INIT.tools, 'Grep'] }, /\(Grep\)/u],
+    [{ ...BUILD_INIT, mcp_servers: [{ name: 'beat', status: 'pending', source: 'sdk' }] }, /beat's tool server is not connected in Claude Code \(pending\)/u],
+    [{ ...BUILD_INIT, mcp_servers: [] }, /not connected in Claude Code \(missing\)/u],
+    [{ ...BUILD_INIT, tools: BUILD_INIT.tools.filter(name => name !== 'mcp__beat__task_complete') }, /did not list beat's task_complete tool/u],
+    [{ ...BUILD_INIT, tools: [...BUILD_INIT.tools, 'WebFetch', 'Agent', 'Task', 'LSP'] }, /WebFetch, Agent, Task, LSP/u],
+    [{ ...BUILD_INIT, tools: [...BUILD_INIT.tools, 'mcp__github__create_issue'] }, /mcp__github__create_issue/u],
+    [{ ...BUILD_INIT, mcp_servers: [...BUILD_INIT.mcp_servers, { name: 'node_repl', status: 'pending' }] }, /MCP servers other than beat's \(node_repl\)/u],
+    [{ tools: BUILD_INIT.tools }, /did not report its list of MCP servers/u],
+    [{ mcp_servers: BUILD_INIT.mcp_servers, tools: undefined }, /did not report its list of tools/u],
+  ];
+  for (const [init, refusal] of cases) {
+    const s = setup(t, { script: async function* (ctx) { yield initMessage(init); await ctx.nextUser(); yield textMessage('m1', 'working'); yield resultMessage(); } });
+    const session = await s.start({ build: buildTools() });
+    await s.runtime.send(session.id, { text: 'go' });
+    const events = await collect(s.runtime, session.id);
+    if (refusal === null) { assert.deepEqual(events.map(event => event.type), ['text', 'done']); continue; }
+    assert.deepEqual(events.map(event => event.type), ['failed'], JSON.stringify(init));
+    assert.match((events[0] as { message: string }).message, refusal);
+    assert.match((events[0] as { message: string }).message, /the Build was not started/u);
+  }
+});
+
+test('the beat Build server lists the tools with the JSON Schema it was given and runs a call through build.call; an unknown name is an error, not a call', async t => {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const { buildBeatTaskServer } = await import('../src/runtimes/claude-code/beat-tools.ts');
+  const calls: Array<[string, unknown]> = [];
+  const tools = buildTools(calls);
+  const server = await buildBeatTaskServer(tools);
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'probe', version: '1' });
+  await Promise.all([server.instance.connect(serverSide), client.connect(clientSide)]);
+  t.after(async () => { await client.close(); });
+  const listed = await client.listTools();
+  assert.deepEqual(listed.tools.map(tool => [tool.name, tool.description, tool.inputSchema]), tools.specs.map(spec => [spec.name, spec.description, spec.inputSchema]));
+  assert.deepEqual(listed.tools.map(tool => tool._meta), [{ 'anthropic/alwaysLoad': true }, { 'anthropic/alwaysLoad': true }], 'never hidden behind the tool search');
+  const ok = await client.callTool({ name: 'file_write', arguments: { path: 'a.txt', content: 'x' } });
+  assert.deepEqual(ok.content, [{ type: 'text', text: 'written\n[E-1]' }]);
+  assert.equal(ok.isError, undefined);
+  const refusedCall = await client.callTool({ name: 'task_complete', arguments: { summary: 'done' } });
+  assert.equal(refusedCall.isError, true);
+  const unknown = await client.callTool({ name: 'shell_run', arguments: { command: 'ls' } });
+  assert.equal(unknown.isError, true);
+  assert.match(JSON.stringify(unknown.content), /beat has no tool named shell_run/u);
+  assert.deepEqual(calls, [['file_write', { path: 'a.txt', content: 'x' }], ['task_complete', { summary: 'done' }]]);
+});
+
+test('in a Build turn the beatTool mark is given to beat\'s Build tools from beat\'s own in-process server only', async t => {
+  const asked = [
+    { tool: 'mcp__beat__file_write', mcpServer: { name: 'beat', source: 'sdk' } },
+    { tool: 'mcp__beat__file_write', mcpServer: { name: 'beat', source: 'user' } },
+    { tool: 'mcp__beat__plan_write', mcpServer: { name: 'beat', source: 'sdk' } },
+    { tool: 'Read', mcpServer: undefined },
+  ];
+  const s = setup(t, {
+    script: async function* (ctx) {
+      yield initMessage(BUILD_INIT);
+      await ctx.nextUser();
+      for (const [i, item] of asked.entries()) await ctx.requestPermission(item.tool, { path: 'x' }, { toolUseID: `b${i}`, ...(item.mcpServer ? { mcpServer: item.mcpServer } : {}) });
+      yield resultMessage();
+    },
+  });
+  const session = await s.start({ build: buildTools(), planTools: planTools() });
+  await s.runtime.send(session.id, { text: 'go' });
+  const approvals: Array<Extract<RuntimeEvent, { type: 'approval' }>> = [];
+  await collect(s.runtime, session.id, event => { if (event.type === 'approval') { approvals.push(event); return s.runtime.approve(session.id, event.requestId, 'decline_by_beat'); } return undefined; });
+  assert.deepEqual(approvals.map(event => event.beatTool), ['file_write', undefined, undefined, undefined], 'a plan tool is not offered in a Build');
 });
