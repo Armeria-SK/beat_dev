@@ -293,3 +293,84 @@ test('R-4 5: 回の最後の往復のあいだに届いた知らせは、回が�
   assert.equal(chatRuns(s).length, afterStop, '持ち主が止めた回のあとに知らせで起きた');
   assert.ok(notices(s).some(n => n.message.content.includes('"during stop"')), '知らせは保存される');
 });
+
+test('R-4 5b: 最後の返事が届いたあとに止めた回（成功で終わる）でも、回の終わりの知らせで起こさない', async t => {
+  const s = await taskApp(t, c => { c.providers[0]!.maxParallel = 2; });
+  await chatOnce(s);
+  const late = madeIn(s, 'late after stop');
+  let runId = '';
+  s.adapter().scripts.push(async function* () {
+    yield { type: 'text', delta: 'final words' };
+    s.app.tasks.finish(late.id, 'done', 'x', 'beat');
+    s.app.engine.stop(runId);
+    yield { type: 'done', stop: 'end_turn' };
+  });
+  const runs = chatRuns(s).length + 1;
+  const outcome = s.app.engine.send('c1', 'last turn');
+  assert.ok(outcome.ok);
+  runId = outcome.runId;
+  const ended = await s.app.engine.wait(outcome.runId);
+  await idle(s);
+  assert.equal(ended?.ok, true, '前提: 止めても成功で終わった回');
+  assert.equal(chatRuns(s).length, runs, '止めた回のあとに知らせで起きた');
+  assert.ok(notices(s).some(n => n.message.content.includes('"late after stop"')), '知らせは保存される');
+});
+
+test('R-4 2b: 持ち主のやり直し（retry）でも数え直す', async t => {
+  const s = await taskApp(t);
+  await chatOnce(s);
+  for (let i = 0; i < 3; i++) {
+    const task = madeIn(s, `job ${i}`);
+    s.app.tasks.finish(task.id, 'done', 'x', 'beat');
+    await idle(s);
+  }
+  const capped = chatRuns(s).length;
+  const over = madeIn(s, 'over the cap');
+  s.app.tasks.finish(over.id, 'done', 'x', 'beat');
+  await idle(s);
+  assert.equal(chatRuns(s).length, capped, '前提: 3 回で止まる');
+  s.app.conversations.append('c1', { role: 'user', content: 'please redo' });
+  const retried = s.app.engine.retry('c1');
+  assert.ok(retried.ok, JSON.stringify(retried));
+  await s.app.engine.wait(retried.runId);
+  const after = chatRuns(s).length;
+  const next = madeIn(s, 'after retry');
+  s.app.tasks.finish(next.id, 'done', 'x', 'beat');
+  await idle(s);
+  assert.equal(chatRuns(s).length, after + 1, 'やり直しのあとの知らせで起きない（数え直していない）');
+});
+
+test('R-4 6: ask_owner の答え待ちの会話は知らせで起こさない。持ち主の答えの実行が知らせを読む', async t => {
+  const s = await taskApp(t);
+  const ask = { questions: [{ question: 'Which storage?', header: 'Storage', options: [{ label: 'SQLite' }, { label: 'JSON files' }] }] };
+  s.adapter().scripts.push(toolCall('ask_owner', ask));
+  await s.chat('plan the app');
+  const before = chatRuns(s).length;
+  const task = madeIn(s, 'while asking');
+  s.app.tasks.finish(task.id, 'done', 'Finished while the owner was asked', 'beat');
+  await idle(s);
+  assert.equal(chatRuns(s).length, before, '答え待ちの会話が知らせで起きた');
+  assert.equal(notices(s).length, 1, '知らせは保存される');
+  let seen = '';
+  s.adapter().scripts.push(async function* (req) {
+    seen = JSON.stringify(req.messages);
+    yield { type: 'text', delta: 'ok' };
+    yield { type: 'done', stop: 'end_turn' };
+  });
+  await s.chat('SQLite');
+  assert.match(seen, /Finished while the owner was asked/u, '持ち主の答えの実行に知らせが届いていない');
+});
+
+test('R-4 7: 知らせで起きた実行は持ち主の動きに数えない（lastUserActivity を進めない）', async t => {
+  const s = await taskApp(t);
+  await chatOnce(s);
+  const owner = s.app.engine.lastUserActivity;
+  assert.ok(owner > 0);
+  s.clock.now += 11 * 60_000;
+  const before = chatRuns(s).length;
+  const task = madeIn(s, 'while away');
+  s.app.tasks.finish(task.id, 'done', 'x', 'beat');
+  await idle(s);
+  assert.equal(chatRuns(s).length, before + 1, '前提: 知らせで起きた');
+  assert.equal(s.app.engine.lastUserActivity, owner, '起きた実行が持ち主の動きの時刻を進めた');
+});

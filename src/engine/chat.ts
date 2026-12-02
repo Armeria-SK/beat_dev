@@ -512,7 +512,8 @@ export class ChatEngine {
   }
 
   // 発言を保存して、チャットの実行を始める（1 つ以上の発言を順に保存し、1 つの実行で読ませる）。使えるモデルが無ければ、何も保存せずに断る
-  #beginChat(conversationId: string, items: ChatItem[], choice: SendChoice, projectId?: string): SendOutcome {
+  // woken: タスクの知らせで起こした実行（R-4）。持ち主の動きに数えない（lastUserActivity を進めない）
+  #beginChat(conversationId: string, items: ChatItem[], choice: SendChoice, projectId?: string, woken = false): SendOutcome {
     const existing = this.#d.conversations.get(conversationId);
     const pinned = choice.modelId !== undefined ? choice.modelId : existing?.model_id ?? null;
     const effort = choice.effort !== undefined ? choice.effort : existing?.effort ?? null;
@@ -524,7 +525,7 @@ export class ChatEngine {
     const chain = this.#chain('chat', pinned);
     if (!chain.usable.length) return this.#noUsableModel(chain.problems);
     const preempted = this.#preemptFor(chain.usable);
-    this.lastUserActivity = this.#d.now?.().getTime() ?? Date.now();
+    if (!woken) this.lastUserActivity = this.#d.now?.().getTime() ?? Date.now();
     // ユーザーが同じ id へ新しく送ったときは、消したばかりの会話の覚えを外す（動いていた実行の遅れた書き込みだけを見送るため）
     this.#d.conversations.reopen(conversationId);
     if (existing) {
@@ -621,18 +622,18 @@ export class ChatEngine {
 
   // task-pane R-4: タスクの知らせが入った止まっている会話で、新しい発言を足さずに返事を 1 回始める（Claude Code の task-notification で主が起きるのと同じ）。
   // 知らせを書いた処理（タスクの変化の取引の中のこともある）が終わってから始める。持ち主の発言なしに続けて起こすのは TASK_WAKE_MAX 回まで（超えたら知らせは保存だけ）。
-  // 会話のいまの権限モード・モデルのまま始め、外を読んだ知らせは #taintFromHistory が拾う。実行役の会話・保管した会話・ワーカーの一時停止中は起こさない
+  // 会話のいまの権限モード・モデルのまま始め、外を読んだ知らせは #taintFromHistory が拾う。実行役の会話・保管した会話・ワーカーの一時停止中・ask_owner の答え待ちは起こさない（知らせは保存済みで、持ち主の答えの実行が読む）
   #wakeForNotice(conversationId: string): void {
     queueMicrotask(() => {
       const d = this.#d;
       try {
-        if (this.#byConversation.has(conversationId) || this.wakeHeld?.() === true) return;
+        if (this.#byConversation.has(conversationId) || this.wakeHeld?.() === true || this.#askOpen(conversationId)) return;
         const row = d.conversations.get(conversationId);
         if (!row || row.kind !== 'chat' || row.archived === 1 || this.#runtimeRoute(conversationId, row, row.model_id) !== undefined) return;
         const key = `${TASK_WAKE_KV}${conversationId}`;
         const woken = Number(d.kv.get(key) ?? '0');
         if (woken >= TASK_WAKE_MAX) return;
-        const outcome = this.#beginChat(conversationId, [], {});
+        const outcome = this.#beginChat(conversationId, [], {}, undefined, true);
         if (outcome.ok) d.kv.set(key, String(woken + 1));
         else d.log?.(`[WARN] Could not start a reply to a task notice in conversation ${conversationId}: ${outcome.errorMessage}`);
       } catch (error) { d.log?.(`[ERROR] Failed to start a reply to a task notice in conversation ${conversationId}: ${(error as Error).message}`); }
@@ -2407,7 +2408,6 @@ export class ChatEngine {
     return kind === 'chat' || kind === 'agent' ? stricterMode(startedMode ?? current, current) : 'auto';
   }
 
-  // 会話で読み込んだ道具の名前（TE-2。kv の loaded-tools:<会話>。会話を消すと消える）
   // この会話から作った、まだ開いているタスク（task-pane R-5 の一覧。古い順）
   #openTasks(conversationId: string): Task[] {
     const store = this.#d.tasks;
@@ -2426,6 +2426,7 @@ export class ChatEngine {
     });
   }
 
+  // 会話で読み込んだ道具の名前（TE-2。kv の loaded-tools:<会話>。会話を消すと消える）
   #carriedTools(conversationId: string): string[] {
     const saved = this.#d.kv.getJson<unknown>(`loaded-tools:${conversationId}`);
     return Array.isArray(saved) ? saved.filter((name): name is string => typeof name === 'string') : [];
