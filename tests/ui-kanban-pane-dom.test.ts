@@ -257,8 +257,7 @@ test('ui/KanbanPane（CSS）: in the side pane only the picked column shows, the
 
 test.after(() => { g.matchMedia = realMatch; });
 
-test('ui/Task and ProductHome（DOM）: a thinking run ("scout") is not "another task is running": Run now on the task screen and Retry on the product home say "Task started"; a task run still makes them "Runs next"', async () => {
-  const { TaskScreen } = await loadTsx<{ TaskScreen: ComponentType<{ id: string; revision: string; worker: WorkerStatus | null; projects: readonly Project[]; pending: number }> }>('../web/src/ui/screens/Task.tsx', import.meta.url);
+test('ui/ProductHome（DOM）: a thinking run ("scout") is not "another task is running": Retry on the product home says "Task started"; a task run still makes it "Runs next"', async () => {
   const { subscribe } = await import('../web/src/feedback.ts');
   const toasts: string[] = [];
   const stop = subscribe(item => { toasts.push(item.title); });
@@ -266,19 +265,9 @@ test('ui/Task and ProductHome（DOM）: a thinking run ("scout") is not "another
     enabled: true, paused: false, running: null, nextWakeAt: null, runsLastHour: 0, maxRunsPerHour: 10,
     runningAll: [{ kind, taskId: 'other', runId: `r-${kind}`, title: 'other' }],
   });
-  const ready = task('t1', 'ready', { origin: 'user' });
   const failed = task('Broken build', 'failed', { origin: 'user', completed_at: Date.now() - 1000 });
   try {
     for (const [kind, title] of [['scout', en['ui.task.toast.started']], ['task', en['ui.task.toast.runNext']]] as const) {
-      toasts.length = 0;
-      serve({ active: [] }, null, (path, method) => (path === '/api/tasks/t1' && method === 'GET' ? { task: ready, events: [], runs: [] } : undefined));
-      const screen = await render(createElement(TaskScreen, { id: 't1', revision: '0', worker: worker(kind), projects: [project()], pending: 0 }));
-      await settle();
-      await click(byText(screen.container, 'button', en['ui.task.runNow']));
-      await settle();
-      assert.deepEqual(toasts, [title], `task screen, other run: ${kind}`);
-      await cleanup();
-
       toasts.length = 0;
       localStorage.clear();
       serve({ active: [], finished: [failed] }, null);

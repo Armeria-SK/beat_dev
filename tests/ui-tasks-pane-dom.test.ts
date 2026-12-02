@@ -4,15 +4,14 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { createElement, type ComponentType } from 'react';
 import { defaultConfig } from '../src/config/store.ts';
-import type { ChatBuild, ConversationTask, Project } from '../web/src/api.ts';
-import type { LiveDraft } from '../web/src/ui/live-state.ts';
+import type { ChatBuild, ConversationTask, Project, Task } from '../web/src/api.ts';
+import { subscribe, type FeedbackItem } from '../web/src/feedback.ts';
 
-interface TaskPaneLive { drafts: LiveDraft[]; notices: Map<string, unknown[]>; revisions: Map<string, number>; checklists: Map<string, unknown>; epoch: number; onClearNotices: () => void }
-interface TasksPaneProps { conversationId: string; revision: string; focus: { id: string; n: number } | null; live: TaskPaneLive; views: string[]; onOpenPane: (view: string) => void }
+interface TasksPaneProps { conversationId: string; revision: string; focus: { id: string; n: number } | null; views: string[]; onOpenPane: (view: string) => void }
 type ConversationProps = Record<string, unknown>;
 
-// task-pane P-2: Tasks の欄。行を開くと、そのタスクの会話そのものが欄の中に読むだけで出る（入力欄・上の帯なし）。
-// 動いている回の生の流れ（drafts）がその場で出る。Stop・Run now は今の口。会話の「Open in pane」で欄が開く。
+// task-pane P-2 → slim-ui 段 A: Tasks の欄。行を開くと TaskView（Details / Result のタブ、Retry・Run now・Delete）だけが出る。
+// タスクの実行の会話（beat の英語の指示を含む）は欄に描かない。Full page・Task page の繋ぎも無い。#/tasks/<id> は移すだけの口。
 
 const { TasksPane } = await loadTsx<{ TasksPane: ComponentType<TasksPaneProps> }>('../web/src/ui/panes/TasksPane.tsx', import.meta.url);
 const { Conversation } = await loadTsx<{ Conversation: ComponentType<ConversationProps> }>('../web/src/ui/Conversation.tsx', import.meta.url);
@@ -44,6 +43,20 @@ const TASKS: ConversationTask[] = [
   task('t-wait', 'waiting', { waiting_kind: 'approval' }),
   task('t-ready', 'ready', { wait: { kind: 'paused' } }),
 ];
+
+const full = (id: string, status: Task['status'], extra: Partial<Task> = {}): Task => ({
+  id, title: `Task ${id}`, body: '', next_action: null, done_criteria: null, status, origin: 'user', priority: 2, cron: null, cron_text: null, run_at: null, parent_id: null,
+  waiting_text: null, conversation_id: null, result_summary: null, attempts: 0, max_attempts: 3, created_at: 1, updated_at: 1, completed_at: null, project_id: PRODUCT, created_in_conversation: CHAT, ...extra,
+});
+const BUILD_BODY = 'Build the product as planned. Read the plan with mesh_read("plan.md")';
+const FULL: Record<string, Task> = {
+  't-done': full('t-done', 'done', { conversation_id: DONE_CONV, body: 'Export the orders as CSV', result_summary: 'Shipped the **export**.' }),
+  't-run': full('t-run', 'running', { conversation_id: TASK_CONV, body: BUILD_BODY, acceptance_items: '["A-1"]' }),
+  't-wait': full('t-wait', 'waiting', { waiting_kind: 'approval', waiting_text: '#7' }),
+  't-ready': full('t-ready', 'ready', { body: 'Tidy the **parser**' }),
+  't1': full('t1', 'running', { conversation_id: TASK_CONV, created_in_conversation: GONE }),
+  't-loose': full('t-loose', 'running', { conversation_id: TASK_CONV, created_in_conversation: null }),
+};
 
 const project: Project = {
   id: PRODUCT, name: 'Shop', root: 'C:/work/shop', check_command: null, scout_mode: 'off', remotes: [], archived_at: null, created_at: 1, updated_at: 1, is_git: true, folder_missing: false,
@@ -81,6 +94,10 @@ function serve(): void {
       out = { conversation: id === GONE ? convo(id, 'chat', 'p-archived') : id === LOOSE || id === EMPTY ? convo(id, 'chat', null) : convo(id, id === CHAT ? 'chat' : 'task'), messages: [reply(1, text), ...(gated.has(id) ? parked : [])], pending: [], builds: id === CHAT ? builds : [], activeRun: null };
     } else if (/^\/api\/conversations\/[^/]+\/checklist$/u.test(url)) out = { items: [], tainted: false, updatedAt: null };
     else if (/^\/api\/tasks\/[^/]+\/(cancel|run-now)$/u.test(url)) out = { task: {} };
+    else if (url === '/api/tasks') out = { active: [FULL['t-loose']], finished: [] };
+    else if (url.startsWith('/api/tasks/finished')) out = { tasks: [], next: null, total: 0 };
+    else if (url.startsWith('/api/runs')) out = { runs: [], total: 0, judged: {} };
+    else if (/^\/api\/tasks\/[^/]+$/u.test(url) && FULL[decodeURIComponent(url.slice('/api/tasks/'.length))]) out = { task: FULL[decodeURIComponent(url.slice('/api/tasks/'.length))], events: [], runs: [] };
     return out === undefined
       ? new Response(JSON.stringify({ error: 'not_found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
       : new Response(JSON.stringify(out), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -89,11 +106,16 @@ function serve(): void {
 
 const hasText = (root: ParentNode, selector: string, text: string) => [...root.querySelectorAll(selector)].some(el => el.textContent?.includes(text));
 const settle = async () => { for (let i = 0; i < 6; i += 1) await update(() => new Promise(resolve => setTimeout(resolve, 0))); };
-const live = (drafts: LiveDraft[] = []): TaskPaneLive => ({ drafts, notices: new Map(), revisions: new Map(), checklists: new Map(), epoch: 0, onClearNotices: () => undefined });
-const paneProps = (over: Partial<TasksPaneProps> = {}): TasksPaneProps => ({ conversationId: CHAT, revision: '0', focus: null, live: live(), views: ['plan', 'tasks', 'questions', 'pending'], onOpenPane: () => undefined, ...over });
+const paneProps = (over: Partial<TasksPaneProps> = {}): TasksPaneProps => ({ conversationId: CHAT, revision: '0', focus: null, views: ['plan', 'tasks', 'questions', 'pending'], onOpenPane: () => undefined, ...over });
+
+let stopListening = (): void => undefined;
+const tabOf = (root: ParentNode) => root.querySelector('[data-tasktab][aria-pressed="true"]')?.getAttribute('data-tasktab');
+const FORBIDDEN = ['Full page', 'Task page', 'About', 'Activity', 'Open the session', 'Read-only'];
 
 afterEach(async () => {
   await cleanup();
+  stopListening();
+  stopListening = () => undefined;
   globalThis.fetch = realFetch;
   calls = [];
   builds = [];
@@ -117,37 +139,50 @@ test('一覧: 待つ → 動く → 実行待ち → 終わった の順。状�
   assert.match(rows[2]!.textContent ?? '', /paused/iu, '実行待ちの行に待つ理由');
 });
 
-test('行を開くと、そのタスクの会話が欄の中に読むだけで出る（上の帯・入力欄なし）。別の画面へのリンクは残る', async () => {
+test('行を開くと TaskView: Details と Result のタブ。タスクの実行の会話は描かず読みもしない。Full page・Task page・About・Activity は無い', async () => {
   serve();
   const { container } = await render(createElement(TasksPane, paneProps()));
   await settle();
   await click(container.querySelector('[data-task="t-run"] button'));
   await settle();
-  const detail = container.querySelector('[data-open-task="t-run"]');
+  const detail = container.querySelector<HTMLElement>('[data-open-task="t-run"]');
   assert.ok(detail, '同じ欄の中で開く');
-  assert.ok(hasText(container, '.bt-msg', 'Working on the build'), 'タスクの会話の返事が出る');
-  assert.equal(container.querySelector('.bt-composer'), null, '入力欄が無い');
-  assert.equal(container.querySelector('.bt-app__bar'), null, '上の帯が無い');
-  assert.equal(byText(container, 'a', 'Full page')?.getAttribute('href'), `#/c/${TASK_CONV}`);
-  assert.ok(calls.some(c => c.url === `/api/conversations/${TASK_CONV}/messages`));
-  assert.ok(!calls.some(c => c.url === '/api/models'), '欄の会話はモデルの一覧を読まない');
+  assert.deepEqual([...detail.querySelectorAll('[data-tasktab]')].map(tab => tab.textContent), ['Details', 'Result']);
+  assert.equal(tabOf(detail), 'details', '終わっていないタスクは Details が先');
+  assert.ok(detail.querySelector('[data-taskpanel="details"]'));
+  assert.equal(detail.querySelector('[data-progress]')?.getAttribute('data-progress'), '1/2', '進み具合は一覧と同じ線');
+  assert.equal(container.querySelector('.bt-msg'), null, '会話の発言は 1 つも描かない');
+  assert.equal(container.querySelector('.bt-thread'), null);
+  assert.equal(container.querySelector('.bt-composer'), null);
+  assert.ok(!calls.some(c => c.url.includes('/messages')), 'タスクの実行の会話を読まない');
+  assert.ok(calls.some(c => c.url === '/api/tasks/t-run'));
+  assert.equal(detail.querySelector('.ui-taskview__text'), null, 'Build の本文（AI への英語の指示）は出さない');
+  assert.ok(!detail.textContent!.includes('Build the product as planned'));
+  for (const word of FORBIDDEN) assert.ok(!detail.textContent!.includes(word), word);
+  assert.equal(detail.querySelector('a'), null, '欄の TaskView に別の画面へのリンクは無い');
+  await click(detail.querySelector('[data-tasktab="result"]'));
+  assert.equal(tabOf(container), 'result');
+  assert.ok(hasText(container, '[data-taskpanel="result"]', 'No result yet'), '終わる前の Result');
+  assert.equal(container.querySelector('[data-taskpanel="details"]'), null, 'タブは切り替わる（両方は出ない）');
   await click(byText(container, 'button', 'All tasks'));
   assert.equal(container.querySelectorAll('[data-task]').length, 4, '戻ると一覧');
 });
 
-test('動いている回の生の流れ（drafts）が欄の会話にその場で出る', async () => {
+test('終わったタスクは Result が先（結果の文）。Retry だけで Delete は無い。Details には持ち主の本文の頭が出る', async () => {
   serve();
-  const draft: LiveDraft = { runId: 'run-live', conversationId: TASK_CONV, modelId: 'm', text: '', activeTool: 'file_read', activeInput: '{"path":"a.ts"}' };
-  const { container } = await render(createElement(TasksPane, paneProps({ focus: { id: 't-run', n: 1 }, live: live([draft]) })));
+  const { container } = await render(createElement(TasksPane, paneProps({ focus: { id: 't-done', n: 1 } })));
   await settle();
-  assert.ok(container.querySelector('[data-open-task="t-run"]'), 'focus で開いた状態から始まる');
-  assert.ok(container.querySelector('.bt-tool--running'), '動いている道具の行が出る');
-  const other: LiveDraft = { runId: 'run-other', conversationId: CHAT, modelId: 'm', text: 'main chat text', activeTool: undefined };
-  await cleanup();
-  serve();
-  const second = await render(createElement(TasksPane, paneProps({ focus: { id: 't-run', n: 1 }, live: live([other]) })));
+  const detail = container.querySelector<HTMLElement>('[data-open-task="t-done"]')!;
+  assert.equal(tabOf(detail), 'result');
+  assert.equal(detail.querySelector('[data-taskpanel="result"] strong')?.textContent, 'export', '結果は Markdown で描く');
+  assert.ok(byText(detail, 'button', 'Retry'));
+  assert.equal(byText(detail, 'button', 'Delete'), undefined, '終わったタスクに Delete は出さない');
+  assert.equal(byText(detail, 'button', 'Run now'), undefined);
+  await click(detail.querySelector('[data-tasktab="details"]'));
+  assert.equal(detail.querySelector('[data-taskpanel="details"] .ui-taskview__text')?.textContent, 'Export the orders as CSV');
+  await click(byText(detail, 'button', 'Retry'));
   await settle();
-  assert.equal(second.container.querySelector('.ui-live'), null, 'ほかの会話の流れは出さない');
+  assert.ok(calls.some(c => c.url === '/api/tasks/t-done/run-now' && c.method === 'POST'));
 });
 
 test('外を読んだタスクは開いても印が出る', async () => {
@@ -157,24 +192,38 @@ test('外を読んだタスクは開いても印が出る', async () => {
   assert.ok(container.querySelector('[data-open-task="t-done"] [data-mark="outside"]'));
 });
 
-test('Stop は今の取り消しの口、Run now は今の口を呼ぶ。承認待ちは Pending の欄を開く', async () => {
+test('Run now は今の口、Delete は今の取り消しの口を呼び、トーストに Undo が付く。動いているタスクは Delete だけ。承認待ちは「Waiting for you」と Open Pending', async () => {
   serve();
+  const toasts: FeedbackItem[] = [];
+  stopListening = subscribe(item => { toasts.push(item); });
   const opened: string[] = [];
   const { container } = await render(createElement(TasksPane, paneProps({ focus: { id: 't-ready', n: 1 }, onOpenPane: (view: string) => opened.push(view) })));
   await settle();
+  assert.equal(container.querySelector('.ui-taskview__text')?.textContent, 'Tidy the parser');
+  assert.equal(byText(container, 'button', 'Retry'), undefined);
   await click(byText(container, 'button', 'Run now'));
   await settle();
   assert.ok(calls.some(c => c.url === '/api/tasks/t-ready/run-now' && c.method === 'POST'));
-  await click(byText(container, 'button', 'Cancel task'));
+  await click(byText(container, 'button', 'Delete'));
   await settle();
   assert.ok(calls.some(c => c.url === '/api/tasks/t-ready/cancel' && c.method === 'POST'));
+  assert.ok(!calls.some(c => c.method === 'DELETE'), '本当の削除の口は呼ばない');
+  assert.equal(toasts.find(item => item.title === 'Task cancelled')?.action?.label, 'Undo');
+  await click(byText(container, 'button', 'All tasks'));
+  await click(container.querySelector('[data-task="t-run"] button'));
+  await settle();
+  assert.ok(byText(container, 'button', 'Delete'));
+  assert.equal(byText(container, 'button', 'Run now'), undefined);
+  assert.equal(byText(container, 'button', 'Retry'), undefined);
   await click(byText(container, 'button', 'All tasks'));
   await click(container.querySelector('[data-task="t-wait"] button'));
+  await settle();
+  assert.ok(hasText(container, '[data-waiting-you]', 'Waiting for you'));
   await click(byText(container, 'button', 'Open Pending'));
   assert.deepEqual(opened, ['pending']);
 });
 
-test('会話の Build の行: 「Open in pane」で欄が開く口を呼び、別の画面へのリンク（Full page）は残る', async () => {
+test('会話の Build の行: Open task は欄でそのタスクを開く口を呼ぶ。Full page・Open the session の繋ぎは無い', async () => {
   serve();
   builds = [{ id: 'build-1', status: 'running', waiting_kind: null, check_state: null, project_id: PRODUCT, created_at: 1, updated_at: 1, checklist: { items: [], tainted: false }, conversation_id: TASK_CONV, summary: null, summary_tainted: false }];
   const opened: string[] = [];
@@ -186,12 +235,15 @@ test('会話の Build の行: 「Open in pane」で欄が開く口を呼び、�
     buildLive: { toolOf: () => tool, checklistOf: () => undefined, questions: () => 0, pending: () => 0 },
   }));
   await settle();
-  await click(byText(container, 'button', 'Open in pane'));
+  await click(byText(container, 'button', 'Open task'));
   assert.deepEqual(opened, ['build-1']);
-  assert.equal(byText(container, 'a', 'Full page')?.getAttribute('href'), `#/c/${TASK_CONV}`);
+  assert.equal(location.hash, '', '画面は移らない');
+  assert.equal(byText(container, 'a', 'Full page'), undefined);
+  assert.equal(byText(container, 'a', 'Open the session'), undefined);
+  assert.equal(container.querySelector(`a[href="#/c/${TASK_CONV}"]`), null, 'タスクの実行の会話への繋ぎは無い');
 });
 
-test('会話の Build の行: 欄が無いときは今までどおり Open the session だけ', async () => {
+test('会話の Build の行: 欄を開く口が無いときの Open task は #/tasks/<id>（移すだけの口）。実行の会話への繋ぎは無い', async () => {
   serve();
   builds = [{ id: 'build-1', status: 'running', waiting_kind: null, check_state: null, project_id: PRODUCT, created_at: 1, updated_at: 1, checklist: { items: [], tainted: false }, conversation_id: TASK_CONV, summary: null, summary_tainted: false }];
   const tool = { key: 'k', name: 'file_read', input: '{}', result: null };
@@ -201,8 +253,10 @@ test('会話の Build の行: 欄が無いときは今までどおり Open the s
     buildLive: { toolOf: () => tool, checklistOf: () => undefined, questions: () => 0, pending: () => 0 },
   }));
   await settle();
-  assert.equal(byText(container, 'button', 'Open in pane'), undefined);
-  assert.equal(byText(container, 'a', 'Open the session')?.getAttribute('href'), `#/c/${TASK_CONV}`);
+  assert.equal(byText(container, 'a', 'Open the session'), undefined);
+  assert.equal(container.querySelector(`a[href="#/c/${TASK_CONV}"]`), null);
+  await click(byText(container, 'button', 'Open task'));
+  assert.equal(location.hash, '#/tasks/build-1');
 });
 
 test('App: 製品の会話に Tasks のタブ（Plan の次、数の印なし）。#/c/<会話>/t/<タスク> で欄が開き、そのタスクが開いた状態', async () => {
@@ -216,7 +270,9 @@ test('App: 製品の会話に Tasks のタブ（Plan の次、数の印なし）
   assert.equal(tasksTab?.getAttribute('aria-selected'), 'true');
   assert.equal(tasksTab?.querySelector('.bt-count'), null, '数の印は付けない');
   assert.ok(container.querySelector('.ui-panes [data-open-task="t-run"]'), 'タスクが開いた状態');
-  assert.ok(hasText(container, '.ui-panes .bt-msg', 'Working on the build'));
+  assert.equal(tabOf(container.querySelector('.ui-panes')!), 'details');
+  assert.equal(container.querySelector('.ui-panes .bt-msg'), null, '欄にタスクの実行の会話は出ない');
+  assert.ok(!calls.some(c => c.url === `/api/conversations/${TASK_CONV}/messages`));
   assert.equal(location.hash, `#/c/${CHAT}`, '開いたあとは会話の経路に戻す');
   assert.ok(hasText(container, '.bt-app__main .bt-msg', 'Main chat'), '主の会話はそのまま');
 });
@@ -318,15 +374,37 @@ test('#/c/<会話>/t/<タスク> で開いたタスクは、欄を閉じて開�
   assert.ok(container.querySelector('.ui-panes [data-task="t-run"]'), '一覧が出る');
 });
 
-test('欄の中のタスクの会話の「Open Pending」は、アプリ全体を移さず、横に Pending の欄を開く', async () => {
+test('#/tasks/<id>（知らせなどの古いリンク）: 生まれた会話があれば、その会話へ移って Tasks の欄でそのタスクを開く', async () => {
   serve();
-  gated.add(TASK_CONV);
-  const opened: string[] = [];
-  const { container } = await render(createElement(TasksPane, paneProps({ focus: { id: 't-run', n: 1 }, onOpenPane: (view: string) => opened.push(view) })));
+  window.history.replaceState(null, '', '/#/tasks/t-run');
+  const { container } = await render(createElement(App));
   await settle();
-  const link = container.querySelector<HTMLElement>('[data-open-task] a.ui-tool__open');
-  assert.ok(link);
-  await click(link);
-  assert.deepEqual(opened, ['pending']);
-  assert.notEqual(location.hash, '#/pending');
+  await settle();
+  assert.equal(location.hash, `#/c/${CHAT}`);
+  assert.ok(container.querySelector('.ui-panes [data-open-task="t-run"]'), '欄でそのタスクが開いている');
+  assert.ok(!calls.some(c => c.url === `/api/conversations/${TASK_CONV}/messages`), '実行の会話は読まない');
+});
+
+test('#/tasks/<id>: 生まれた会話の無いタスクは Kanban のそのカードへ移って光らせる（実行の会話へは行かない）。カードの題はリンクではない', async () => {
+  serve();
+  window.history.replaceState(null, '', '/#/tasks/t-loose');
+  const { container } = await render(createElement(App));
+  await settle();
+  await settle();
+  assert.equal(location.hash, '#/kanban/t/t-loose');
+  const card = container.querySelector<HTMLElement>('[data-kanban="screen"] [data-task="t-loose"]');
+  assert.ok(card, container.textContent ?? '');
+  assert.ok(card.hasAttribute('data-focus'), 'そのカードが光る');
+  assert.equal(card.querySelector('.bt-card__title a'), null);
+  assert.ok(!calls.some(c => c.url === `/api/conversations/${TASK_CONV}/messages`));
+});
+
+test('#/tasks/<id>: 消えたタスクは「This task was deleted」を出し、どこへも移らない', async () => {
+  serve();
+  window.history.replaceState(null, '', '/#/tasks/t-nowhere');
+  const { container } = await render(createElement(App));
+  await settle();
+  assert.equal(location.hash, '#/tasks/t-nowhere');
+  assert.ok(hasText(container, '.bt-empty__title', 'This task was deleted'));
+  assert.equal(byText(container, 'a', 'Kanban')?.getAttribute('href'), '#/kanban');
 });

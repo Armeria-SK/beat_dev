@@ -179,6 +179,8 @@ export const EXPLAIN_KEYS = [
   'ui.tasksPane.outside',
   'ui.tasksPane.readOnly',
   'ui.tasksPane.failed',
+  'ui.taskView.noResult',
+  'ui.taskView.noResultLeft',
   'ui.tool.notRunWhy',
   'ui.tool.noOutput',
   'ui.notice.compacted',

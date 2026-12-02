@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { ConversationTask } from '../web/src/api.ts';
 import { openable, tabOrder } from '../web/src/ui/panes.ts';
 import { parseRoute, routeHash } from '../web/src/ui/routes.ts';
-import { arrangeTasks, canStop, FINISHED_SHOWN, progressPercent, taskTone, waitingStep } from '../web/src/ui/tasks-pane.ts';
+import { arrangeTasks, canStop, FINISHED_SHOWN, firstTab, progressPercent, sourceRoute, taskDescription, taskRoute, taskTone, taskViewOps, waitingStep } from '../web/src/ui/tasks-pane.ts';
 
 // task-pane P-2: Tasks の欄の並び・印・次の一手と、欄で開く経路（#/c/<会話>/t/<タスク>）
 
@@ -51,4 +51,40 @@ test('欄で開く経路: #/c/<会話>/t/<タスク> を読み書きでき、/m/
   assert.deepEqual(parseRoute('#/c/chat-1/m/12'), { view: 'chat', id: 'chat-1', messageId: 12 });
   assert.deepEqual(parseRoute('#/c/chat-1/t/'), { view: 'chat', id: 'chat-1' });
   assert.equal(routeHash({ view: 'chat', id: 'chat-1' }), '#/c/chat-1');
+});
+
+// slim-ui 段 A: 欄で開いたタスク（TaskView）のタブ・ボタン・説明と、#/tasks/<id> の移す先
+test('TaskView: 終わったタスクは Result が先、ほかは Details。Retry は終わったタスクだけ、Run now は待ちだけ、Delete は終わっていないタスクだけ（提案は却下）', () => {
+  assert.deepEqual((['done', 'failed', 'cancelled'] as const).map(firstTab), ['result', 'result', 'result']);
+  assert.deepEqual((['inbox', 'ready', 'scheduled', 'running', 'waiting'] as const).map(firstTab), ['details', 'details', 'details', 'details', 'details']);
+  for (const status of ['done', 'failed', 'cancelled'] as const) assert.deepEqual(taskViewOps(status), { run: 'retry', remove: null }, status);
+  for (const status of ['ready', 'scheduled'] as const) assert.deepEqual(taskViewOps(status), { run: 'runNow', remove: 'cancel' }, status);
+  for (const status of ['running', 'waiting'] as const) assert.deepEqual(taskViewOps(status), { run: null, remove: 'cancel' }, status);
+  assert.deepEqual(taskViewOps('inbox'), { run: null, remove: 'reject' });
+});
+
+test('TaskView の説明: 持ち主のタスクは本文の頭、提案は「なぜ」。AI への指示の本文（Build・受け入れの項目つき、beat が作ったタスク）は出さない', () => {
+  assert.equal(taskDescription({ origin: 'user', body: '# Export\n\nMake a **CSV** export.' }), 'Export Make a CSV export.');
+  assert.equal(taskDescription({ origin: 'user', body: 'Build the product as planned. Read the plan with mesh_read', acceptance_items: '["A-1"]' }), '');
+  assert.equal(taskDescription({ origin: 'self', body: 'internal instruction' }), '');
+  assert.equal(taskDescription({ origin: 'curiosity', body: 'internal instruction' }), '');
+  const proposal = { kind: 'feature' as const, why: 'Uploads restart from zero.', area: [], size: 'S' as const, goal: null, evidence: null, ledger: null };
+  assert.equal(taskDescription({ origin: 'self', body: 'ignored', proposal }), 'Uploads restart from zero.');
+  assert.equal([...taskDescription({ origin: 'user', body: 'x'.repeat(500) })].length, 201, '200 字で切る');
+});
+
+test('#/tasks/<id> の移す先: 生まれた会話があればその会話の欄。無ければ Kanban のカード（実行の会話へは行かない）。繰り返しのひな形と時刻待ちは Schedule', () => {
+  const base = { id: 't/1', status: 'running' as const, cron: null, parent_id: null, conversation_id: 'run-conv' };
+  assert.deepEqual(taskRoute({ ...base, created_in_conversation: 'home' }), { view: 'chat', id: 'home', taskId: 't/1' });
+  assert.deepEqual(taskRoute({ ...base, created_in_conversation: null }), { view: 'kanban', taskId: 't/1' });
+  assert.deepEqual(taskRoute(base), { view: 'kanban', taskId: 't/1' });
+  assert.deepEqual(taskRoute({ ...base, status: 'ready', cron: '0 9 * * *' }), { view: 'schedule' });
+  assert.deepEqual(taskRoute({ ...base, status: 'scheduled' }), { view: 'schedule' });
+  assert.deepEqual(taskRoute({ ...base, status: 'done', cron: '0 9 * * *', parent_id: 'template' }), { view: 'kanban', taskId: 't/1' }, '繰り返しの 1 回分は Kanban に出る');
+  assert.equal(sourceRoute(base), null);
+  assert.equal(routeHash({ view: 'kanban', taskId: 't/1' }), '#/kanban/t/t%2F1');
+  assert.deepEqual(parseRoute('#/kanban/t/t%2F1'), { view: 'kanban', taskId: 't/1' });
+  assert.deepEqual(parseRoute('#/kanban'), { view: 'kanban' });
+  assert.equal(routeHash({ view: 'kanban' }), '#/kanban');
+  assert.deepEqual(parseRoute('#/tasks/t%2F1'), { view: 'task', id: 't/1' }, '古い知らせのリンクは経路として生きる');
 });

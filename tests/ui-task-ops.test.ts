@@ -3,8 +3,7 @@ import { test } from 'node:test';
 import { ApiError } from '../web/src/api.ts';
 import type { FeedbackItem } from '../web/src/feedback.ts';
 import { t } from '../web/src/i18n/index.ts';
-import { sheetActions } from '../web/src/task-meta.ts';
-import { answerTaskOp, editOverwrites, liveProductId, runTaskOp, taskButtons, undoAction, type TaskOpDeps } from '../web/src/ui/task-ops.ts';
+import { answerTaskOp, liveProductId, runTaskOp, undoAction, type TaskOpDeps } from '../web/src/ui/task-ops.ts';
 
 // 新しい画面のタスクの操作（Kanban のカードとタスクの画面。steps/p1-ui.md の 1-4a）。
 // 戻せる操作（承認 → unapprove、却下・取り消し → uncancel）のトーストにだけ Undo が付く。画面を持たない関数（web/src/ui/task-ops.ts）。
@@ -133,26 +132,6 @@ test('ui/task-ops: 返事待ちのタスクに答える', async () => {
   const bad = harness({ answer: new Error('x') });
   assert.equal(await answerTaskOp(TASK, 'y', bad.deps), false);
   assert.equal(bad.toasts[0]!.icon, 'alert');
-});
-
-test('ui/task-ops: タスクの画面のボタン。提案は Approve と Reject、取り消したタスクには Restore、動いている実行にだけ Stop', () => {
-  const ops = (status: Parameters<typeof sheetActions>[0], runningHere = false) => taskButtons(status, sheetActions(status), runningHere).map(b => `${b.op}${b.primary ? '*' : ''}`);
-  assert.deepEqual(ops('inbox'), ['approve*', 'reject']);
-  assert.deepEqual(ops('ready'), ['runNow*', 'done', 'cancel']);
-  assert.deepEqual(ops('running'), ['done', 'cancel']);
-  assert.deepEqual(ops('running', true), ['stop', 'done', 'cancel']);
-  assert.deepEqual(ops('waiting'), ['done', 'cancel']);
-  assert.deepEqual(ops('failed'), ['retry*']);
-  assert.deepEqual(ops('done'), ['retry']);
-  assert.deepEqual(ops('cancelled'), ['restore*', 'retry']);
-});
-
-test('ui/task-ops: 欄を書き換えている最中に下でその欄が変わったら、Save の前に知らせる（開いたときの値と今の値が違い、書いた値とも違うとき）', () => {
-  assert.equal(editOverwrites('old', 'old', 'mine'), false, '下は変わっていない');
-  assert.equal(editOverwrites('old', 'theirs', 'mine'), true);
-  assert.equal(editOverwrites('old', 'theirs', 'old'), true, '書き換えていなくても、Save すれば新しい値を戻してしまう');
-  assert.equal(editOverwrites('old', 'mine', 'mine'), false, '同じ値になるなら上書きにならない');
-  assert.equal(editOverwrites('', 'now set', ''), true);
 });
 
 test('ui/task-ops（backlog 315）: 新しいタスクに付ける製品は、しまわれていない製品だけ。しまわれた製品・一覧に無い製品・製品なしは null', () => {

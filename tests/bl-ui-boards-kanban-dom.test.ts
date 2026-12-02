@@ -11,7 +11,7 @@ import { en } from '../web/src/i18n/en.ts';
 
 interface KanbanProps {
   conversations: Conversation[]; drafts: never[]; checklists: ReadonlyMap<string, never[]>; revision: number; projects: readonly Project[];
-  pendingByTask: ReadonlyMap<string, number>; questionsByTask: ReadonlyMap<string, number>;
+  pendingByTask: ReadonlyMap<string, number>; questionsByTask: ReadonlyMap<string, number>; focusTask?: string;
 }
 const { Kanban } = await loadTsx<{ Kanban: ComponentType<KanbanProps> }>('../web/src/ui/screens/Kanban.tsx', import.meta.url);
 
@@ -148,4 +148,81 @@ test('ui/Kanban（DOM, 315）: New task を開いているあいだに製品が�
   await later(10);
   await settle();
   assert.equal((posts()[0]!.body as { projectId?: string }).projectId, 'pb', '生きている製品はそのまま送る');
+});
+
+// slim-ui 段 A: Task の画面は無い。カードの題は「生まれた会話の Tasks の欄」へだけ移り、生まれた会話の無いタスクは移らない。
+// 待ちの列のカードに Run now と取り消し。#/kanban/t/<id>（#/tasks/<id> の移す口の行き先）はそのカードを光らせる。
+window.HTMLElement.prototype.scrollIntoView ??= () => undefined;
+const SOURCE = 'aaaaaaaa-0000-4000-8000-0000000000d1';
+const RUN_CONV = 'aaaaaaaa-0000-4000-8000-0000000000d2';
+function serveBoard(active: Task[], finished: Task[] = []): void {
+  calls.length = 0;
+  globalThis.fetch = (async (path: string | URL | Request, init?: RequestInit) => {
+    const url = String(path);
+    const method = init?.method ?? 'GET';
+    calls.push({ path: url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
+    if (url.startsWith('/api/tasks/finished')) return reply(200, { tasks: finished, next: null, total: finished.length });
+    if (url.startsWith('/api/tasks?') || url === '/api/tasks') return reply(200, { active, finished: [] });
+    if (url.startsWith('/api/runs')) return reply(200, { runs: [], total: 0, judged: {} });
+    if (method === 'POST' && /^\/api\/tasks\/[^/]+\/(run-now|cancel)$/u.test(url)) return reply(200, { task: {} });
+    return reply(404, { error: 'not_found' });
+  }) as typeof fetch;
+}
+
+test('ui/Kanban（DOM, slim-ui A）: カードの題は、生まれた会話があればその会話の Tasks の欄へ。無ければリンクにしない（実行の会話へも Task の画面へも移らない）', async () => {
+  const born: Task = { ...done('born', 'pa', 10), status: 'running', completed_at: null, conversation_id: RUN_CONV, created_in_conversation: SOURCE };
+  const loose: Task = { ...done('loose', 'pa', 11), status: 'running', completed_at: null, conversation_id: RUN_CONV, created_in_conversation: null };
+  const fresh: Task = { ...done('fresh', 'pa', 12), status: 'ready', completed_at: null, attempts: 0 };
+  serveBoard([born, loose, fresh]);
+  const { container } = await render(createElement(Kanban, props([project('pa')])));
+  await settle();
+  const title = (id: string) => container.querySelector(`[data-task="${id}"] .bt-card__title`)!;
+  assert.equal(title('born').querySelector('a')?.getAttribute('href'), `#/c/${SOURCE}/t/born`);
+  assert.equal(title('loose').textContent, 'loose');
+  assert.equal(title('loose').querySelector('a'), null, '生まれた会話の無いタスクは移らない');
+  assert.equal(title('fresh').querySelector('a'), null, '一度も動いていないタスクも移らない');
+  const hrefs = [...container.querySelectorAll('a')].map(a => a.getAttribute('href') ?? '');
+  assert.deepEqual(hrefs.filter(href => href.startsWith('#/tasks/') || href === `#/c/${RUN_CONV}`), [], 'Task の画面・実行の会話への繋ぎはどこにも無い');
+});
+
+test('ui/Kanban（DOM, slim-ui A）: 待ちの列のカードに Run now と取り消し。今の口を呼び、取り消しのトーストに Undo が付く。ほかの列には出ない', async () => {
+  const queued: Task = { ...done('queued', 'pa', 10), status: 'ready', completed_at: null, attempts: 0 };
+  const running: Task = { ...done('running', 'pa', 11), status: 'running', completed_at: null };
+  serveBoard([queued, running], [done('finished', 'pa', 5)]);
+  const toasts: FeedbackItem[] = [];
+  stopListening = subscribe(item => { toasts.push(item); });
+  const { container } = await render(createElement(Kanban, props([project('pa')])));
+  await settle();
+  const card = container.querySelector<HTMLElement>('[data-col="approved"] [data-task="queued"]')!;
+  assert.ok(card, container.textContent ?? '');
+  for (const id of ['running', 'finished']) {
+    const other = container.querySelector<HTMLElement>(`[data-task="${id}"]`)!;
+    assert.equal(byText(other, 'button', en['ui.task.runNow']), undefined, id);
+    assert.equal(byText(other, 'button', en['ui.task.cancel']), undefined, id);
+  }
+  await click(byText(card, 'button', en['ui.task.runNow']));
+  await later(10);
+  await settle();
+  assert.ok(calls.some(c => c.path === '/api/tasks/queued/run-now' && c.method === 'POST'));
+  await click(byText(container.querySelector<HTMLElement>('[data-task="queued"]')!, 'button', en['ui.task.cancel']));
+  await later(10);
+  await settle();
+  assert.ok(calls.some(c => c.path === '/api/tasks/queued/cancel' && c.method === 'POST'));
+  const cancelled = toasts.find(item => item.title === en['ui.task.toast.cancelled']);
+  assert.equal(cancelled?.action?.label, en['ui.toast.undo']);
+});
+
+test('ui/Kanban（DOM, slim-ui A）: focusTask のカードだけを光らせ、そのカードの列のタブを選ぶ。無いタスクなら何も光らない', async () => {
+  const queued: Task = { ...done('queued', 'pa', 10), status: 'ready', completed_at: null, attempts: 0 };
+  serveBoard([queued], [done('finished', 'pa', 5)]);
+  const lit = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[data-focus]')].map(el => el.dataset['task']);
+  const shown = await render(createElement(Kanban, { ...props([project('pa')]), focusTask: 'finished' } as KanbanProps));
+  await settle();
+  assert.deepEqual(lit(shown.container), ['finished']);
+  assert.equal(shown.container.querySelector('[aria-selected="true"]')?.getAttribute('data-coltab'), 'done');
+  await cleanup();
+  serveBoard([queued], [done('finished', 'pa', 5)]);
+  const none = await render(createElement(Kanban, { ...props([project('pa')]), focusTask: 'gone' } as KanbanProps));
+  await settle();
+  assert.deepEqual(lit(none.container), []);
 });

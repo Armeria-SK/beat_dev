@@ -20,7 +20,6 @@ interface HomeProps { id: string; project: Project | undefined; conversations: C
 
 const { Kanban } = await loadTsx<{ Kanban: ComponentType<KanbanProps> }>('../web/src/ui/screens/Kanban.tsx', import.meta.url);
 const { ProductHome } = await loadTsx<{ ProductHome: ComponentType<HomeProps> }>('../web/src/ui/screens/ProductHome.tsx', import.meta.url);
-const { TaskScreen } = await loadTsx<{ TaskScreen: ComponentType<{ id: string; revision: string; worker: null; projects: readonly Project[]; pending: number }> }>('../web/src/ui/screens/Task.tsx', import.meta.url);
 const { ProductSettings } = await loadTsx<{ ProductSettings: ComponentType<{ project: Project; onProject: (p: Project) => void }> }>('../web/src/ui/screens/ProductSettings.tsx', import.meta.url);
 
 const PRODUCT = 'prod-abc123';
@@ -272,34 +271,4 @@ test('ui/ProductSettings（DOM）: 日本語の説明の言語でも、Research 
     const withCheck = (await render(createElement(ProductSettings, { project: project({ check_command: 'npm test' }), onProject: () => {} }))).container;
     assert.equal(withCheck.querySelector('[data-check-hint]'), null, 'コマンドがあれば理由は出ない');
   } finally { setExplainLanguage('en'); }
-});
-
-test('ui/Task（DOM, 8-6c review）: on the task screen a pre-fix is approved without an Undo, and rejected without an Undo (the decision comes from task.prefix, not from the caller)', async () => {
-  const inbox = task({ worktree: worktree('branch') });
-  serve((path, method) => {
-    if (path === '/api/tasks/t1' && method === 'GET') return { body: { task: inbox, events: [], runs: [] } };
-    if (path === '/api/tasks/t1/approve' && method === 'POST') return { body: { task: { ...inbox, status: 'done' } } };
-    if (path === '/api/tasks/t1/cancel' && method === 'POST') return { body: { task: { ...inbox, status: 'cancelled' } } };
-    return undefined;
-  });
-  const approve = await render(createElement(TaskScreen, { id: 't1', revision: '0', worker: null, projects: [project()], pending: 0 }));
-  await settle();
-  await click(byText(approve.container, 'button', en['ui.kanban.approve']));
-  await settle();
-  const approved = toasts.find(item => item.title === en['ui.task.toast.prefixApproved']);
-  assert.ok(approved, JSON.stringify(toasts.map(item => item.title)));
-  assert.equal(approved.body, `Branch ${BRANCH} is ready to merge`);
-  assert.equal(approved.action, undefined, 'no Undo: unapprove would fail with not_approved');
-  await cleanup();
-  toasts.length = 0;
-  const reject = await render(createElement(TaskScreen, { id: 't1', revision: '0', worker: null, projects: [project()], pending: 0 }));
-  await settle();
-  await click(byText(reject.container, 'button', en['ui.kanban.reject']));
-  const form = reject.container.querySelector<HTMLElement>('form.ui-task__reject')!;
-  await click(byText(form, 'button', en['ui.kanban.reject']));
-  await settle();
-  assert.ok(sent.some(item => item.path === '/api/tasks/t1/cancel'));
-  const rejected = toasts.find(item => item.title === en['ui.task.toast.rejected']);
-  assert.ok(rejected);
-  assert.equal(rejected.action, undefined, 'no Undo: uncancel would bring back a proposal whose branch is gone');
 });

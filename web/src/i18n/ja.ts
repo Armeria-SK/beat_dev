@@ -180,6 +180,8 @@ export const ja = {
   'ui.tasksPane.outside': 'このタスクは Web ページなど外の内容を読みました。',
   'ui.tasksPane.readOnly': '読むだけです。このタスクに伝えたいことは、この会話で頼んでください。',
   'ui.tasksPane.failed': 'タスクを読み込めませんでした',
+  'ui.taskView.noResult': 'まだ結果はありません',
+  'ui.taskView.noResultLeft': 'このタスクは結果を残していません',
   'ui.tool.notRunWhy': 'Not run — あなたの OK が要りますが、Pending で待てません',
   'ui.tool.noOutput': '出力はありません',
   'ui.notice.compacted': (n: number) => `古いメッセージを要約しました（${n}）`,

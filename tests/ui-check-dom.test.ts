@@ -2,7 +2,7 @@ import { byText, cleanup, click, input, loadTsx, render, update } from './helper
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { createElement, type ComponentType } from 'react';
-import type { Acceptance, AcceptanceItem, Deviations, Project, Task, TaskEvent } from '../web/src/api.ts';
+import type { Acceptance, AcceptanceItem, Deviations, Project, Task } from '../web/src/api.ts';
 
 // beat 5-3c-u: 持ち主の確かめ待ち（Kanban の Awaiting check・タスクの画面の項目ごとの確かめ・Plan の欄の状態と「Differs from the plan」）。
 
@@ -10,11 +10,9 @@ interface KanbanProps {
   conversations: never[]; drafts: never[]; checklists: ReadonlyMap<string, never[]>; revision: number; projects: readonly Project[];
   pendingByTask: ReadonlyMap<string, number>; questionsByTask: ReadonlyMap<string, number>;
 }
-interface TaskProps { id: string; revision: string; worker: null; projects: readonly Project[]; pending: number }
 interface PlanProps { productId: string; revision: string; isGit: boolean }
 
 const { Kanban } = await loadTsx<{ Kanban: ComponentType<KanbanProps> }>('../web/src/ui/screens/Kanban.tsx', import.meta.url);
-const { TaskScreen } = await loadTsx<{ TaskScreen: ComponentType<TaskProps> }>('../web/src/ui/screens/Task.tsx', import.meta.url);
 const { PlanPane } = await loadTsx<{ PlanPane: ComponentType<PlanProps> }>('../web/src/ui/panes/PlanPane.tsx', import.meta.url);
 
 const PRODUCT = 'prod-abc123';
@@ -74,7 +72,7 @@ const acceptance = (items = ITEMS): Acceptance => ({
 
 const awaiting = (extra: Partial<Task> = {}) => task({ check_state: 'awaiting', items: { owned: 3, met: 1, remaining: ['A-2', 'A-3'] }, ...extra });
 
-test('ui/Kanban（DOM）: 確かめ待ちのタスクは Awaiting check の列に「Task · check it」で出る。残った項目と証拠の写し・済の数・Open を持ち、Mark checked で版つきの /check を送り Done へ移る', async () => {
+test('ui/Kanban（DOM）: 確かめ待ちのタスクは Awaiting check の列に「Task · check it」で出る。残った項目と証拠の写し・済の数を持ち、Mark checked で版つきの /check を送り Done へ移る', async () => {
   narrow(false);
   let checked = false;
   serve((path, method) => {
@@ -100,7 +98,8 @@ test('ui/Kanban（DOM）: 確かめ待ちのタスクは Awaiting check の列�
   assert.match(card.querySelector('[data-item="A-2"]')!.textContent!, /The parser reads empty files.*E-3 · shell_run · node parse\.js empty\.txt$/u, '項目の文と証拠の短い写し（入力の JSON ではない。backlog 7-9）');
   assert.match(card.querySelector('[data-item="A-3"]')!.textContent!, /npm run lint · failed/u);
   assert.ok(byText(card, '.bt-card__meta span', '1 of 3 met'));
-  assert.equal(byText(card, 'a', 'Open')?.getAttribute('href'), '#/tasks/t1');
+  assert.equal(byText(card, 'a', 'Open'), undefined, '生まれた会話の無いタスクのカードは、どこへも移らない（Task の画面は無い）');
+  assert.equal(card.querySelector('.bt-card__title a'), null);
   await click(byText(card, 'button', 'Mark checked'));
   await settle();
   assert.deepEqual(sent, [{ method: 'POST', path: '/api/tasks/t1/check', body: { version: 3 } }], '/check は版を持つ');
@@ -149,80 +148,6 @@ test('ui/Kanban（DOM）: 送っている最中の 2 回目は送らない。App
   await submit();
   await settle();
   assert.deepEqual(sent.map(s => s.path), ['/api/tasks/t1/approve', '/api/tasks/t2/cancel'], '却下の 2 回目は送らない');
-});
-
-const event = (id: number, kind: string, content: string | null): TaskEvent => ({ id, kind, actor: kind === 'owner_check' ? 'user' : 'beat', content, run_id: null, created_at: id });
-
-async function renderTask(t: Task, events: TaskEvent[] = [], after?: () => Task) {
-  serve((path, method) => {
-    if (path === '/api/tasks/t1') return { task: after ? after() : t, events, runs: [] };
-    if (path === `/api/projects/${PRODUCT}/acceptance`) return { acceptance: acceptance() };
-    if (method === 'POST' && path.startsWith('/api/tasks/t1/items/')) {
-      const body = sent.at(-1)!.body as { result: string };
-      return body.result === 'insufficient' ? { task: t, fix: task({ id: 'fix1', title: 'Fix A-3', status: 'ready', check_state: null }) } : { task: t };
-    }
-    return undefined;
-  });
-  const rendered = await render(createElement(TaskScreen, { id: 't1', revision: '0', worker: null, projects: [project], pending: 0 }));
-  await settle();
-  return rendered.container;
-}
-
-test('ui/Task（DOM）: 確かめ待ちのタスクの画面に、残った項目ごとの状態・証拠・Checked / Not enough。Checked は版つきで項目の口へ、Not enough はメモつきで送り、項目は残る', async () => {
-  const container = await renderTask(awaiting());
-  assert.ok(byText(container, '.ui-task__state .bt-pill', 'Awaiting check'), '状態の札は Awaiting check');
-  const section = container.querySelector('section[aria-label="Awaiting check"]')!;
-  assert.ok(section, '確かめ待ちの節がある');
-  assert.ok(byText(section, '.bt-meta', '1 of 3 met'));
-  const a2 = section.querySelector('[data-item="A-2"]')!;
-  const a3 = section.querySelector('[data-item="A-3"]')!;
-  assert.equal(section.querySelector('[data-item="A-1"]'), null, '済の項目は出さない');
-  assert.ok(byText(a2, '.bt-pill', 'Unverified'));
-  assert.ok(byText(a3, '.bt-pill', 'Open'));
-  assert.ok(byText(a3, 'pre', 'lint: 2 errors'), '失敗したコマンドの出力の末尾');
-  assert.match(a2.textContent!, /E-3 · shell_run · node parse\.js empty\.txt/u, 'Task の画面も証拠は短い写し（backlog 7-9）');
-  assert.doesNotMatch(a2.textContent!, /\{"command"/u);
-  await click(byText(a2, 'button', 'Checked'));
-  await settle();
-  assert.deepEqual(sent.at(-1), { method: 'POST', path: '/api/tasks/t1/items/A-2/check', body: { result: 'checked', version: 3 } });
-  await click(byText(a3, 'button', 'Not enough'));
-  const note = a3.querySelector('input');
-  assert.ok(note, 'Not enough でメモの欄が開く');
-  await input(note, 'The lint errors are still there');
-  await click(byText(a3, 'button', 'Make a fix task'));
-  await settle();
-  assert.deepEqual(sent.at(-1), { method: 'POST', path: '/api/tasks/t1/items/A-3/check', body: { result: 'insufficient', version: 3, note: 'The lint errors are still there' } });
-  assert.ok(container.querySelector('[data-item="A-3"]'), '「まだ足りない」のあとも項目とタスクは確かめ待ちに残る');
-});
-
-test('ui/Task（DOM）: Mark checked は残り全部を版つきの /check で送る。確かめが済んだタスクには確かめ待ちの節を出さない', async () => {
-  let done = false;
-  const container = await renderTask(awaiting(), [], () => (done ? task({ check_state: 'checked' }) : awaiting()));
-  const section = container.querySelector('section[aria-label="Awaiting check"]')!;
-  done = true;
-  await click(byText(section, 'button', 'Mark checked'));
-  await settle();
-  assert.deepEqual(sent, [{ method: 'POST', path: '/api/tasks/t1/check', body: { version: 3 } }]);
-  assert.equal(container.querySelector('section[aria-label="Awaiting check"]'), null);
-  assert.ok(byText(container, '.ui-task__state .bt-pill', 'Done'));
-});
-
-test('ui/Task（DOM）: 一覧のファイルが外で変えられた知らせ（#/tasks/<id>）の行き先に、その印と経過の名前を出す。持ち主の確かめは読める文で出す', async () => {
-  const events = [
-    event(4, 'owner_check', JSON.stringify({ item: 'A-3', result: 'insufficient', note: 'still broken', fix: 'fix1' })),
-    event(3, 'gate_list_changed', 'acceptance.json did not match the fixed version 3 at task_complete (changed outside beat)'),
-    event(2, 'gate_passed', null),
-  ];
-  const container = await renderTask(task({ status: 'running' }), events);
-  assert.match(container.querySelector('.bt-notice--warn .ui-notice__text')?.textContent ?? '', /^acceptance.json was changed outside beat · beat does not accept this task as done/u, '変えられた印');
-  const names = [...container.querySelectorAll('.ui-event .bt-row__title')].map(el => el.firstChild?.textContent);
-  assert.deepEqual(names, ['Your check', 'List changed outside beat', 'Completion accepted']);
-  assert.ok(byText(container, '.ui-event__text', 'A-3 · Not enough · still broken'), 'JSON のままではなく読める文');
-});
-
-test('ui/Task（DOM）: 一覧の変更のあとに完了が受け付けられていれば、変えられた印は出さない', async () => {
-  const container = await renderTask(task({}), [event(3, 'gate_passed', null), event(2, 'gate_list_changed', 'x')]);
-  assert.equal(container.textContent!.includes('acceptance.json was changed outside beat'), false);
 });
 
 test('ui/PlanPane（DOM）: 項目ごとに Met / Open / Unverified、計画と違った所（Differs from the plan）と差分の印。Build からの差分を見ていないときはそう書く', async () => {
@@ -274,7 +199,6 @@ test('ui/agent-state: Kanban の数は Proposed と Awaiting check（確かめ�
 
 const { agentState, footLine, waitingTotal } = await import('../web/src/ui/agent-state.ts');
 const { EMPTY, reduce } = await import('../web/src/ui/live-state.ts');
-const { subscribe } = await import('../web/src/feedback.ts');
 
 test('ui/agent-state: 確かめ待ちは「待ち」の合計に入り、ほかに待ちが無くても姿は waiting、下の一言は待ちの数（Design の Avatar・KanbanPane「Waits for the owner? Yes」）', () => {
   const w = { proposals: 0, answers: 0, drafts: 0, pending: 0, questions: 0, checks: 1 };
@@ -307,51 +231,4 @@ test('ui/Kanban（DOM）: 終わったタスクの新しい 50 件にもめく�
   const card = container.querySelector('[data-col="check"] .bt-card');
   assert.ok(card, '確かめ待ちのカードが出る');
   assert.ok(byText(card, 'button', 'Mark checked'));
-});
-
-test('ui/Task（DOM）: 古い版で 409 が返ると「表示のあとで変わった」と出し、一覧を読み直して次は新しい版で送る。送れなかったメモは消さない', async () => {
-  let version = 3;
-  let reads = 0;
-  const toasts: string[] = [];
-  const stop = subscribe(item => { toasts.push(item.title); });
-  serve((path, method) => {
-    if (path === '/api/tasks/t1') return { task: awaiting(), events: [], runs: [] };
-    if (path === `/api/projects/${PRODUCT}/acceptance`) { reads += 1; return { acceptance: { ...acceptance(), version } }; }
-    if (method === 'POST' && path === '/api/tasks/t1/items/A-3/check') {
-      if ((sent.at(-1)!.body as { version: number }).version !== version) return new Refused(409, { error: 'conflict', message: 'stale' });
-      return { task: awaiting(), fix: task({ id: 'fix1', title: 'Fix A-3', status: 'ready', check_state: null }) };
-    }
-    return undefined;
-  });
-  try {
-    const { container } = await render(createElement(TaskScreen, { id: 't1', revision: '0', worker: null, projects: [project], pending: 0 }));
-    await settle();
-    const before = reads;
-    version = 4;
-    const a3 = () => container.querySelector('[data-item="A-3"]')!;
-    await click(byText(a3(), 'button', 'Not enough'));
-    await input(a3().querySelector('input')!, 'Still red');
-    await click(byText(a3(), 'button', 'Make a fix task'));
-    await settle();
-    assert.equal((sent.at(-1)!.body as { version: number }).version, 3);
-    assert.ok(toasts.includes('This changed since it was shown. Look again.'), toasts.join(' | '));
-    assert.ok(reads > before, '一覧を読み直す');
-    assert.equal(a3().querySelector('input')?.value, 'Still red', '送れなかったメモは残る');
-    await click(byText(a3(), 'button', 'Make a fix task'));
-    await settle();
-    assert.deepEqual(sent.at(-1)!.body, { result: 'insufficient', version: 4, note: 'Still red' }, '読み直した版で送る');
-    assert.equal(a3().querySelector('input'), null, '送れたらメモの欄を閉じる');
-  } finally { stop(); }
-});
-
-for (const kind of ['gate_refused', 'gate_closed', 'item_check_failed']) {
-  test(`ui/Task（DOM）: 一覧の変更のあとに ${kind} があれば、ファイルは元に戻っているので変えられた印は出さない`, async () => {
-    const container = await renderTask(task({ status: 'running' }), [event(3, kind, 'x'), event(2, 'gate_list_changed', 'x')]);
-    assert.equal(container.textContent!.includes('acceptance.json was changed outside beat'), false);
-  });
-}
-
-test('ui/Task（DOM）: gate_list_notified は印を消さない（知らせただけ）', async () => {
-  const container = await renderTask(task({ status: 'running' }), [event(3, 'gate_list_notified', null), event(2, 'gate_list_changed', 'x')]);
-  assert.equal(container.textContent!.includes('acceptance.json was changed outside beat'), true);
 });

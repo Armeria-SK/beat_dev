@@ -2,7 +2,7 @@ import { cleanup, loadTsx, render, update } from './helpers/dom.ts';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { createElement, type ComponentType } from 'react';
-import type { Acceptance, ChatBuild, Project, Task, WaitReason, WorkerStatus } from '../web/src/api.ts';
+import type { Acceptance, ChatBuild, Project, Task, WaitReason } from '../web/src/api.ts';
 import { formatDateTimeSmart } from '../web/src/i18n/index.ts';
 
 interface ConversationProps {
@@ -10,7 +10,6 @@ interface ConversationProps {
   disconnected: boolean; onReconnect: () => void; onClearNotices: () => void; onInterrupt: () => void; waits?: Record<string, WaitReason>;
 }
 interface PlanProps { productId: string; conversationId?: string; revision: string; taskRevision?: string; isGit: boolean; waits?: Record<string, WaitReason> }
-interface TaskProps { id: string; revision: string; worker: WorkerStatus | null; projects: readonly Project[]; pending: number }
 interface KanbanProps {
   conversations: never[]; drafts: never[]; checklists: Map<string, never[]>; revision: number; projects: readonly Project[];
   pendingByTask: Map<string, number>; questionsByTask: Map<string, number>; waits?: Record<string, WaitReason>;
@@ -18,7 +17,6 @@ interface KanbanProps {
 
 const { Conversation } = await loadTsx<{ Conversation: ComponentType<ConversationProps> }>('../web/src/ui/Conversation.tsx', import.meta.url);
 const { PlanPane } = await loadTsx<{ PlanPane: ComponentType<PlanProps> }>('../web/src/ui/panes/PlanPane.tsx', import.meta.url);
-const { TaskScreen } = await loadTsx<{ TaskScreen: ComponentType<TaskProps> }>('../web/src/ui/screens/Task.tsx', import.meta.url);
 const { Kanban } = await loadTsx<{ Kanban: ComponentType<KanbanProps> }>('../web/src/ui/screens/Kanban.tsx', import.meta.url);
 
 const PRODUCT = 'prod-abc123';
@@ -127,23 +125,7 @@ test('ui/PlanPane（DOM）: the pill stays "Queued" and the reason is a meta lin
   assert.equal(why(), null, 'a running task shows no waiting reason');
 });
 
-const worker = (waits: Record<string, WaitReason>): WorkerStatus => ({
-  enabled: false, paused: true, running: null, runningAll: [], nextWakeAt: null, runsLastHour: 0, maxRunsPerHour: 6, waiting: waits,
-});
 const project = { id: PRODUCT, name: 'Parser' } as Project;
-
-test('ui/Task（DOM）: a queued task keeps the "Queued" pill and shows the reason as a meta line ("paused")', async () => {
-  serve(path => (path === '/api/tasks/b1' ? { task: task('ready'), events: [], runs: [] } : undefined));
-  const { container, root } = await render(createElement(TaskScreen, { id: 'b1', revision: '0', worker: worker({}), projects: [project], pending: 0 }));
-  await settle();
-  const pill = () => container.querySelector('.ui-task__state .bt-pill')?.textContent;
-  const why = () => container.querySelector('.ui-task__state [data-wait]')?.textContent ?? null;
-  assert.equal(pill(), 'Queued');
-  assert.equal(why(), null);
-  await update(() => root.render(createElement(TaskScreen, { id: 'b1', revision: '0', worker: worker({ b1: { kind: 'paused' } }), projects: [project], pending: 0 })));
-  assert.equal(pill(), 'Queued');
-  assert.equal(why(), 'paused');
-});
 
 test('ui/Kanban（DOM）: an Approved card says why it is waiting ("another task of this product is running")', async () => {
   serve(path => {

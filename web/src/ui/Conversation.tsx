@@ -154,7 +154,7 @@ function BuildRow({ build, openPending, openInPane, alert, wait, live, ownToolRu
   const questions = live?.questions(build.id) ?? 0;
   const held = live?.pending(build.id) ?? 0;
   const go = (hash: string) => () => { location.hash = hash; };
-  const openTask = { label: t('ui.notifications.open.task'), run: go(routeHash({ view: 'task', id: build.id })) };
+  const openTask = { label: t('ui.notifications.open.task'), run: openInPane ? () => openInPane(build.id) : go(routeHash({ view: 'task', id: build.id })) };
   const product = build.project_id ? { productId: build.project_id } : {};
   const place = stage === 'approval' ? { label: t('ui.notifications.open.pending'), run: openPending ?? go(routeHash({ view: 'pending', ...product })) }
     : stage === 'question' || questions > 0 ? { label: t('ui.notifications.open.questions'), run: go(routeHash({ view: 'questions', ...product })) }
@@ -162,7 +162,7 @@ function BuildRow({ build, openPending, openInPane, alert, wait, live, ownToolRu
   const note = [stage === 'queued' && wait ? waitText(wait) : null, questions > 0 ? t('ui.build.questions', questions) : null, held > 0 ? t('ui.build.pending', held) : null].filter(Boolean).join(' · ');
   const tool = stage === 'running' ? live?.toolOf(build) : undefined;
   const shown = tool && ownToolRunning ? { ...tool, running: undefined } : tool;
-  const toolRow = shown && build.conversation_id ? <><ToolGroup rows={[shown]} isNew={NEVER_NEW} /><div className="bt-msg bt-meta ui-build__session">{openInPane && <><button type="button" className="bt-tool__link ui-linkbtn" onClick={() => openInPane(build.id)}>{t('ui.tasksPane.openInPane')}</button> · </>}<a className="bt-tool__link" href={routeHash({ view: 'chat', id: build.conversation_id })}>{t(openInPane ? 'ui.tasksPane.fullPage' : 'ui.task.openSession')}</a></div></> : null;
+  const toolRow = shown && build.conversation_id ? <ToolGroup rows={[shown]} isNew={NEVER_NEW} /> : null;
   const summary = (stage === 'done' || stage === 'check' || stage === 'failed') && build.summary ? <div className="bt-msg ui-reply ui-build__summary"><Markdown text={build.summary} /></div> : null;
   const list = stage !== 'running' && build.checklist.items.length > 0 ? <Checklist items={build.checklist.items} live={false} /> : null;
   if (stage === 'failed') return <><Notice tone="fail" alert={alert} title={t('ui.build.failed')} text={[t('ui.build.failedText'), note].filter(Boolean).join(' · ')} {...(place ? { action: place, also: openTask } : { action: openTask })} />{summary}{list}</>;

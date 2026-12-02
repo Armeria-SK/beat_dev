@@ -90,17 +90,6 @@ export async function answerTaskOp(task: Pick<Task, 'id' | 'title'>, text: strin
   }
 }
 
-export const editOverwrites = (opened: string, current: string, draft: string): boolean => current !== opened && current !== draft;
-
-export interface OpButton { op: TaskOp; primary: boolean }
-
-export function taskButtons(status: Task['status'], actions: ReadonlyArray<{ action: SheetAction; primary: boolean }>, runningHere: boolean): OpButton[] {
-  const buttons: OpButton[] = actions.map(({ action, primary }) => ({ op: status === 'inbox' && action === 'cancel' ? 'reject' : action, primary }));
-  if (status === 'running' && runningHere) buttons.unshift({ op: 'stop', primary: false });
-  if (status === 'cancelled') buttons.unshift({ op: 'restore', primary: true });
-  return buttons;
-}
-
 export interface CheckChoice { item: string; result: 'checked' | 'insufficient'; note?: string }
 
 export async function checkOp(task: Pick<Task, 'id' | 'title'>, version: number, choice?: CheckChoice): Promise<boolean> {
