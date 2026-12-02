@@ -297,10 +297,11 @@ export interface WorkerRun { kind: 'task' | 'review' | 'scout'; reviewKind?: 'me
 export type WaitReason = { kind: 'owner' } | { kind: 'off' } | { kind: 'paused' } | { kind: 'chat' } | { kind: 'budget'; at: number }
   | { kind: 'children'; ids: string[]; title: string; at: number | null }
   | { kind: 'product'; by: string; title: string; pending: number[] } | { kind: 'slots' } | { kind: 'no_provider' };
+// task-pane P-1: GET /api/conversations/:id/tasks の 1 行（src/tasks/glance.ts の TaskGlance）
 export interface ConversationTask {
   id: string; title: string; status: TaskStatus; waiting_kind: 'question' | 'approval' | null; check_state: 'awaiting' | 'checked' | null;
   progress: { kind: 'items' | 'checklist'; done: number; total: number } | null; next_action: string | null; result_line: string | null;
-  started_at: number | null; updated_at: number; conversation_id: string | null; in_chat: boolean; tainted: boolean; wait?: WaitReason | null;
+  created_at: number; updated_at: number; conversation_id: string | null; in_chat: boolean; tainted: boolean; wait?: WaitReason;
 }
 export interface WorkerStatus {
   enabled: boolean; paused: boolean;
@@ -461,6 +462,7 @@ export const api = {
   deleteConversation: (id: string) => call<{ deleted: true }>(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   summary: (id: string) => call<ConversationSummary>(`/api/conversations/${encodeURIComponent(id)}/summary`),
   checklist: (id: string) => call<ChecklistData>(`/api/conversations/${encodeURIComponent(id)}/checklist`),
+  conversationTasks: (id: string) => call<{ tasks: ConversationTask[] }>(`/api/conversations/${encodeURIComponent(id)}/tasks`),
   contextUsage: (id: string, modelId?: string) => call<ContextUsage>(`/api/conversations/${encodeURIComponent(id)}/context${modelId ? `?modelId=${encodeURIComponent(modelId)}` : ''}`),
   pending: (query: PendingQuery) =>
     call<{ items: PendingAction[] }>(`/api/pending?status=${query.status}${inProject(query.project, '&')}${query.before === undefined ? '' : `&before=${query.before}`}${query.earlier ? '&earlier=1' : ''}`),
@@ -528,7 +530,6 @@ export const api = {
   reviewedMemoryNote: (projectId: string, name: string, baseHash: string) =>
     call<MemoryNoteFile>(`/api/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(name)}/reviewed`, { method: 'POST', body: JSON.stringify({ baseHash }) }),
   tasks: (project?: string) => call<{ active: Task[]; finished: Task[]; awaiting?: Task[]; finishedTotal?: number; repeating?: RepeatingTask[] }>(`/api/tasks${inProject(project, '?')}`),
-  conversationTasks: (conversationId: string) => call<{ tasks: ConversationTask[] }>(`/api/conversations/${encodeURIComponent(conversationId)}/tasks`),
   schedule: (from: number, to: number) => call<ScheduleView>(`/api/schedule?from=${from}&to=${to}`),
   deleteTask: (id: string) => call<{ deleted: { id: string; events: number; keptRuns: number } }>(`/api/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   finishedTasks: (before: FinishedCursor | null, limit = 20, project?: string) =>

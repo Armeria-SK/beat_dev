@@ -3,12 +3,13 @@ import type { Language } from '../../config/schema.ts';
 import { languageOf } from '../../shared/language.ts';
 import { toolText, type ToolMessageKey } from '../../shared/messages/tools.ts';
 import { redactSecrets } from '../../shared/redaction.ts';
-import { belongsToConversation, conversationTaskIds, ownedItemIds, taskGlance, type TaskGlance } from '../../tasks/glance.ts';
+import { belongsToConversation, conversationTaskIds, taskGlance, type GlanceDeps, type TaskGlance } from '../../tasks/glance.ts';
 import { TaskError, type Task, type TaskStore } from '../../tasks/store.ts';
 import type { WaitReason } from '../../tasks/worker.ts';
 import { readChecklist } from './checklist-core.ts';
 import { KV } from '../../db/kv.ts';
-import { itemStatesOf } from '../../projects/acceptance.ts';
+import { Runs } from '../../db/runs.ts';
+import { itemSummary } from '../../projects/gate.ts';
 import type { ToolContext, ToolDef, ToolOutput } from '../types.ts';
 
 export const TASK_STATUS_LIST_MAX = 20;
@@ -31,6 +32,12 @@ export const taskFail = (error: unknown, ctx: ToolContext): ToolOutput => {
 };
 
 export class NotHere extends Error {}
+
+export function glanceDeps(ctx: ToolContext): GlanceDeps {
+  const db = ctx.services!.db;
+  const tasks = taskStore(ctx);
+  return { db, kv: new KV(db), tasks, runs: new Runs(db), secrets: () => tasks.secrets?.() ?? [] };
+}
 
 // この会話のタスク（とその子孫・ひな形の回）だけを相手にする。ほかの会話・製品のタスクは、在っても「この会話のものではない」と断る
 export function conversationTask(ctx: ToolContext, id: string): Task {
@@ -94,7 +101,7 @@ function listLines(ctx: ToolContext, s: TaskStore): { lines: string[]; tainted: 
   const order = (task: Task): number => task.status === 'waiting' ? 0 : task.status === 'running' ? 1 : FINISHED.includes(task.status) ? 3 : 2;
   tasks.sort((a, b) => order(a) - order(b) || (FINISHED.includes(a.status) ? (b.completed_at ?? b.updated_at) - (a.completed_at ?? a.updated_at) : a.created_at - b.created_at));
   const shown = tasks.slice(0, TASK_STATUS_LIST_MAX);
-  const deps = { db: ctx.services!.db, tasks: s };
+  const deps = glanceDeps(ctx);
   let tainted = false;
   const lines = shown.map(task => {
     const glance = taskGlance(deps, task, ctx.conversationId);
@@ -103,7 +110,7 @@ function listLines(ctx: ToolContext, s: TaskStore): { lines: string[]; tainted: 
     return toolText(language, 'task_status.line', {
       id: task.id.slice(0, 8), status: statusText(task.status, language), state: state ? toolText(language, 'task_status.state', { state }) : '',
       progress: progressText(glance, language), tainted: glance.tainted ? toolText(language, 'task_status.tainted') : '', title: task.title,
-      next: task.next_action && !FINISHED.includes(task.status) ? toolText(language, 'task.next', { next: task.next_action }) : '',
+      next: glance.next_action && !FINISHED.includes(task.status) ? toolText(language, 'task.next', { next: glance.next_action }) : '',
     });
   });
   if (tasks.length > shown.length) lines.push(toolText(language, 'task_status.more', { count: tasks.length - shown.length }));
@@ -112,8 +119,9 @@ function listLines(ctx: ToolContext, s: TaskStore): { lines: string[]; tainted: 
 
 function detailLines(ctx: ToolContext, s: TaskStore, task: Task): { lines: string[]; tainted: boolean } {
   const language = languageOf(ctx.config);
-  const db = ctx.services!.db;
-  const glance = taskGlance({ db, tasks: s }, task, ctx.conversationId);
+  const deps = glanceDeps(ctx);
+  const secrets = deps.secrets();
+  const glance = taskGlance(deps, task, ctx.conversationId);
   const state = stateText(task, ctx);
   const lines = [
     toolText(language, 'task_status.head', { id: task.id.slice(0, 8), title: task.title }),
@@ -122,21 +130,16 @@ function detailLines(ctx: ToolContext, s: TaskStore, task: Task): { lines: strin
   if (glance.tainted) lines.push(toolText(language, 'task_status.tainted').replace(/^ · /u, ''));
   const progress = progressText(glance, language);
   if (progress) lines.push(toolText(language, 'task_status.progress', { progress: progress.replace(/^ ·/u, '') }));
-  const owned = ownedItemIds(task);
-  if (owned.length && task.project_id) {
-    const row = db.prepare('SELECT item_states FROM acceptance_versions WHERE project_id = ? ORDER BY version DESC LIMIT 1').get(task.project_id) as { item_states: string | null } | undefined;
-    const states = itemStatesOf(row?.item_states ?? null);
-    const left = owned.filter(id => states[id]?.state !== 'met');
-    if (left.length) lines.push(toolText(language, 'task_status.items_left', { ids: left.join(', ') }));
-  }
-  const checklist = task.conversation_id ? readChecklist(new KV(db), task.conversation_id) : undefined;
+  const left = itemSummary(deps.db, task)?.remaining ?? [];
+  if (left.length) lines.push(toolText(language, 'task_status.items_left', { ids: left.join(', ') }));
+  const checklist = task.conversation_id ? readChecklist(deps.kv, task.conversation_id) : undefined;
   if (checklist) lines.push(toolText(language, 'task_status.checklist'), ...checklist.items.map(item => `  [${item.status === 'done' ? 'x' : item.status === 'in_progress' ? '~' : ' '}] ${item.text}`));
-  if (task.next_action) lines.push(toolText(language, 'task_status.next', { next: task.next_action }));
-  if (task.result_summary) lines.push(toolText(language, 'task_status.result', { result: redactSecrets(task.result_summary).slice(0, RESULT_MAX) }));
+  if (glance.next_action) lines.push(toolText(language, 'task_status.next', { next: glance.next_action }));
+  if (task.result_summary) lines.push(toolText(language, 'task_status.result', { result: redactSecrets(task.result_summary, secrets).slice(0, RESULT_MAX) }));
   const events = s.events(task.id, 50).filter(event => event.content).slice(0, EVENTS_SHOWN);
   if (events.length) {
     lines.push(toolText(language, 'task_status.history'), ...events.map(event => toolText(language, 'task_status.event', {
-      time: when(event.created_at, ctx.config.timezone), kind: event.kind, content: redactSecrets(event.content!).replace(/\s+/gu, ' ').slice(0, 200),
+      time: when(event.created_at, ctx.config.timezone), kind: event.kind, content: redactSecrets(event.content!, secrets).replace(/\s+/gu, ' ').slice(0, 200),
     })));
   }
   return { lines, tainted: glance.tainted };

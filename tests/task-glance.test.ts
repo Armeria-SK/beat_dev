@@ -4,6 +4,8 @@ import { writeChecklist } from '../src/tools/builtin/checklist-core.ts';
 import { belongsToConversation, conversationTaskIds, GLANCE_DEPTH, taskGlance } from '../src/tasks/glance.ts';
 import { taskApp } from './helpers/task-app.ts';
 
+const glanceDeps = (s: Awaited<ReturnType<typeof taskApp>>, secrets: readonly string[] = []) => ({ db: s.app.db, kv: s.app.kv, tasks: s.app.tasks, runs: s.app.runs, secrets: () => secrets });
+
 test('R-0: 会話のタスクは、その会話で作ったタスク・子・孫・質問の直しで、ほかの会話のタスクは入らない', async t => {
   const s = await taskApp(t);
   const root = s.userTask('root', { createdInConversation: 'cx' });
@@ -48,9 +50,11 @@ test('R-0: 考える役の回は入らず、繰り返しのひな形は 1 行（
 test('R-0: 進み具合は受け入れの項目、無ければタスクの会話の Checklist、どちらも無ければ null', async t => {
   const s = await taskApp(t);
   const build = s.userTask('build', { createdInConversation: 'cx', projectId: 'p1', acceptanceItems: ['A-1', 'A-2', 'A-3'] });
+  const item = (id: string) => ({ id, result: `result ${id}`, source: { kind: 'ai_added' }, check: { kind: 'look' }, state: 'open', evidence: [], changedIn: null, removedIn: null });
+  const doc = { schema: 1, version: 1, language: 'en', items: ['A-1', 'A-2', 'A-3'].map(item), notDoing: [] };
   const states = { 'A-1': { state: 'met', evidence: [], by: 'gate', taskId: build.id, at: 1 }, 'A-2': { state: 'unverified', evidence: [], by: 'gate', taskId: build.id, at: 1 } };
-  s.app.db.prepare("INSERT INTO acceptance_versions (project_id, version, hash, content, source, created_at, item_states) VALUES ('p1', 1, 'h', '{}', 'build', 1, ?)").run(JSON.stringify(states));
-  const deps = { db: s.app.db, tasks: s.app.tasks };
+  s.app.db.prepare("INSERT INTO acceptance_versions (project_id, version, hash, content, source, created_at, item_states) VALUES ('p1', 1, 'h', ?, 'build', 1, ?)").run(JSON.stringify(doc), JSON.stringify(states));
+  const deps = glanceDeps(s);
   assert.deepEqual(taskGlance(deps, s.app.tasks.get(build.id)!, 'cx').progress, { kind: 'items', done: 1, total: 3 });
   const plain = s.userTask('plain', { createdInConversation: 'cx' });
   assert.equal(taskGlance(deps, plain, 'cx').progress, null);
@@ -64,9 +68,10 @@ test('R-0: 結果の 1 行目は 200 字まで・秘密を伏せる。外を読�
   const task = s.userTask('result', { createdInConversation: 'cx' });
   const secret = 'sk-ant-api03-' + 'x'.repeat(40);
   s.app.tasks.finish(task.id, 'done', `\n  first ${secret} ${'y'.repeat(300)}\nsecond line`, 'beat');
-  const deps = { db: s.app.db, tasks: s.app.tasks, secrets: () => [secret] };
+  const deps = glanceDeps(s, [secret]);
   const glance = taskGlance(deps, s.app.tasks.get(task.id)!, 'cx');
-  assert.equal(glance.result_line!.length, 200);
+  assert.equal(glance.result_line!.length, 201);
+  assert.ok(glance.result_line!.endsWith('…'));
   assert.ok(glance.result_line!.startsWith('first '));
   assert.ok(!glance.result_line!.includes(secret.slice(0, 20)));
   assert.equal(glance.tainted, false);

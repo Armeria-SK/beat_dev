@@ -194,6 +194,8 @@ export class TaskStore {
   stopRun: ((taskId: string) => boolean) | undefined;
   // 会話へ文を届ける（app.ts が engine.addNote につなぐ。動いていれば次の往復の頭、止まっていれば保存）。会話の道具 task_send が使う
   deliver: ((conversationId: string, text: string, fetched: boolean) => void) | undefined;
+  // 伏せる秘密の値（app.ts が registry.secrets につなぐ。会話の道具 task_status が読む）
+  secrets: (() => readonly string[]) | undefined;
 
   readonly #language: () => Language;
 
