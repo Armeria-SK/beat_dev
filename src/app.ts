@@ -42,6 +42,8 @@ import { questionAdd, questionList } from './tools/builtin/questions.ts';
 import { askOwner } from './tools/builtin/ask.ts';
 import { deviationAdd } from './tools/builtin/deviations.ts';
 import { taskCheckpoint, taskComplete, taskCreate, taskList, taskUpdate } from './tools/builtin/tasks.ts';
+import { taskStatus } from './tools/builtin/task-status.ts';
+import { taskRunNow, taskSend, taskStop } from './tools/builtin/task-control.ts';
 import { pendingWithdraw } from './tools/builtin/pending.ts';
 import { sdkConnect } from './mcp/connect.ts';
 import { McpManager, type McpConnect } from './mcp/manager.ts';
@@ -78,6 +80,7 @@ import { SearchThrottle } from './tools/web/search.ts';
 import { EngineHealth } from './tools/web/search/health.ts';
 import { SearchImpersonation } from './tools/web/search/impersonate.ts';
 import { askBeforeRegister, growSkills, SkillStore } from './tools/skills/store.ts';
+import { taskNotice } from './tasks/notice.ts';
 import { isScoutRun, TaskStore } from './tasks/store.ts';
 import { maskedTaskView } from './web/task-view.ts';
 import { activeProductRoots, ProjectStore } from './projects/store.ts';
@@ -91,7 +94,7 @@ import { adoptLegacyPlans } from './projects/plan-adopt.ts';
 import { setGitNotice } from './mesh/folders.ts';
 import { Mesh } from './mesh/index.ts';
 import { AcceptanceStore } from './projects/acceptance.ts';
-import { Worker } from './tasks/worker.ts';
+import { splitKey, Worker } from './tasks/worker.ts';
 import { ResearchRunner } from './research/run.ts';
 import { pendingDecided, sweepPendingWaits, type PendingWakeDeps } from './tasks/pending-wake.ts';
 import { QuestionStore, type QuestionChange, type QuestionRow } from './questions/store.ts';
@@ -115,7 +118,7 @@ export function builtinTools(): ToolDef[] {
     taskComplete, taskCheckpoint, questionAdd, askOwner, toolSearch,
     memorySave, historySearch, webSearch, webFetch, fileRead, fileList, fileWrite, fileEdit, shellRun, shellOutput, shellStop,
     planWrite, acceptanceWrite, acceptanceChange, meshSearch, meshRead, meshStateSet,
-    taskCreate, taskList, taskUpdate, pendingWithdraw,
+    taskCreate, taskList, taskUpdate, pendingWithdraw, taskStatus, taskStop, taskSend, taskRunNow,
     memoryUpdate, memoryForget, memorySearch, historyRead,
     skillView, skillDraft, curiosityAdd, curiosityList, curiosityUpdate,
     fileSearch, calculate, dateCalc,
@@ -360,6 +363,9 @@ export class App {
       // 返事待ち・失敗でなくなったタスクの、返事や確認を求める通知は、もう答えることが無い
       if (task.status !== 'waiting') this.notifications.settle('task_waiting', { link: `#/tasks/${task.id}` });
       if (task.status !== 'failed') this.notifications.settle('task_failed', { link: `#/tasks/${task.id}` });
+      try {
+        taskNotice({ db: this.db, tasks: this.tasks, kv: this.kv, runs: this.runs, language: () => languageOf(this.config()), secrets: () => this.registry.secrets(), deliver: (conversationId, text, fetched) => this.engine.addNote(conversationId, text, fetched) }, task);
+      } catch (error) { this.log(`[ERROR] task ${task.id}: failed to leave a task notice: ${(error as Error).message}`); }
       if (task.status === 'done' || task.status === 'failed' || task.status === 'cancelled') {
         this.curiosity.onTaskFinished(task);
         // 実行したタスクが終わったら振り返る（実行の記録があるものだけ）
@@ -370,6 +376,10 @@ export class App {
       this.worker.poke();
     };
     this.tasks.closePending = taskId => { this.pending.withdrawTask(taskId, pendingText('en', 'withdrawn_task_finished')); };
+    this.tasks.waitReasonOf = task => this.worker.waitReason(task);
+    this.tasks.secrets = () => this.registry.secrets();
+    this.tasks.stopRun = taskId => { this.kv.delete(splitKey(taskId)); return this.worker.stopTask(taskId); };
+    this.tasks.deliver = (conversationId, text, fetched) => this.engine.addNote(conversationId, text, fetched);
     this.tasks.onFinished = task => {
       if (!isScoutRun(task) && this.worker.skillReviewsOn()) this.reviews.enqueueSkillForTask(task);
       if (task.status === 'cancelled' && task.proposal !== null) void this.dropRejectedPrefix(task.id);

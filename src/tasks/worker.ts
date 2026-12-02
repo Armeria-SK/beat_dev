@@ -18,7 +18,7 @@ import { taskText } from '../shared/messages/tasks.ts';
 import { askBeforeRegister, growSkills } from '../tools/skills/store.ts';
 import { denyPathsResolved } from '../config/permissions.ts';
 import type { TaskControl } from '../tools/types.ts';
-import { OWNER_FIX, OWNER_RUN_KV, SCOUT_RUN, TASK_EVENTS_WINDOW, type Task, type TaskEvent, type TaskStore } from './store.ts';
+import { MESSAGE_EVENT, OWNER_FIX, OWNER_RUN_KV, SCOUT_RUN, TASK_EVENTS_WINDOW, type Task, type TaskEvent, type TaskStore } from './store.ts';
 import type { ScoutRoute } from '../engine/chat.ts';
 import { CREDIT_ERROR } from '../providers/http.ts';
 import type { PlanStore } from '../projects/plan.ts';
@@ -132,6 +132,7 @@ interface TaskText {
   historyHeading: string;
   ownerReason: string;
   otherReason: string;
+  aiMessage: string;
   howHeading: string;
   how: readonly string[];
   repliedOnly: string;
@@ -152,6 +153,7 @@ const TASK_TEXT: Record<Language, TaskText> = {
     historyHeading: '# History so far (newest first)',
     ownerReason: "reason for cancelling (the user's own words)",
     otherReason: 'reason for cancelling',
+    aiMessage: "message from the AI of the conversation that created this task (the AI's words, not the owner's)",
     howHeading: '# How to proceed',
     how: [
       '- Start from the history above, if there is one: do not redo what it says is done, and do not repeat an attempt it says failed (try another way, or record a question)',
@@ -174,9 +176,11 @@ export function taskPrompt(task: Task, events: ReadonlyArray<{ kind: string; act
   const text = TASK_TEXT[language];
   const shown = events.filter(e => e.content).slice(0, 10);
   const lastRun = events.findIndex(e => e.kind === 'run' || e.kind === 'answer_moved');
-  const unread = (lastRun === -1 ? events : events.slice(0, lastRun)).filter(e => e.kind === 'answer' && e.content && !shown.includes(e));
+  const unread = (lastRun === -1 ? events : events.slice(0, lastRun)).filter(e => (e.kind === 'answer' || e.kind === MESSAGE_EVENT) && e.content && !shown.includes(e));
+  const indented = (content: string): string => content.replace(/\r\n|[\r\n\p{Zl}\p{Zp}]/gu, '\n  ');
   const history = [...shown, ...unread].map(e => (e.kind === 'reason'
-    ? `- ${text.time(e.created_at, timezone)} ${e.actor === 'user' ? text.ownerReason : text.otherReason}: ${e.content!.replace(/\r\n|[\r\n\p{Zl}\p{Zp}]/gu, '\n  ')}`
+    ? `- ${text.time(e.created_at, timezone)} ${e.actor === 'user' ? text.ownerReason : text.otherReason}: ${indented(e.content!)}`
+    : e.kind === MESSAGE_EVENT ? `- ${text.time(e.created_at, timezone)} ${text.aiMessage}: ${indented(e.content!)}`
     : `- ${text.time(e.created_at, timezone)} ${e.kind}: ${e.content}`));
   return [
     text.intro,
@@ -1138,7 +1142,7 @@ export class Worker {
   #promptEvents(taskId: string): TaskEvent[] {
     const events = this.#d.tasks.events(taskId, TASK_EVENTS_WINDOW);
     if (events.length < TASK_EVENTS_WINDOW || events.some(e => e.kind === 'run' || e.kind === 'answer_moved')) return events;
-    return [...events, ...this.#d.tasks.answersSinceLastRun(taskId, undefined, events.at(-1)!.id)];
+    return [...events, ...this.#d.tasks.answersSinceLastRun(taskId, undefined, events.at(-1)!.id, ['answer', MESSAGE_EVENT])];
   }
 
   // 作業コピーで動いた実行の前後で、本体の git（HEAD・ブランチ・参照・stash・共有の設定）が変わっていたら、タスクの経過と知らせで持ち主に伝える（止めも戻しもしない）

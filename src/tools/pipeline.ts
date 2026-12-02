@@ -297,6 +297,12 @@ function conversationTainted(deps: PipelineDeps): boolean {
   try { return deps.conversationTainted(); } catch { return true; }
 }
 
+function sendMarkedRun(ctx: ToolContext): boolean {
+  const taskId = ctx.task?.id ?? ctx.parent?.taskId;
+  if (!taskId) return false;
+  try { return ctx.services?.tasks?.sendMarked(taskId) === true; } catch { return true; }
+}
+
 function askSubmit(tool: ToolDef, args: unknown, ctx: ToolContext, deps: PipelineDeps): void {
   const questions = ctx.services?.questions;
   const taskId = ctx.task?.id ?? ctx.parent?.taskId;
@@ -414,6 +420,8 @@ export async function runToolCall(call: ToolCall, ctx: ToolContext, deps: Pipeli
     return refuse('deny', 'fix', toolText(language, 'pipeline.denied', { reasons: guardText(language, 'fix.network', { cmd: tool.name }) }));
   }
   const tainted = ctx.taint.tainted || conversationTainted(deps);
+  // 外を読んだ会話から task_send を受けたタスク（と、それが生んだタスク）の実行: 書き込み・コマンド・外へ送るものは書く場所の中でも Pending で持ち主を待ち、判定役も通さない（持ち主の決め Q-TP2 Q2。ふつうの外の印の聞き方は変えない）
+  const sendMarked = sendMarkedRun(ctx);
   // 外から読んだ内容のあとでも、聞き方は変えない（Claude Code と同じ。持ち主の決め 2026-11-21）。振り返りだけは承認する人がいないので、記憶・スキルの書き込みを断る
   if (ctx.kind === 'review' && ctx.taint.tainted && tool.denyInReviewAfterOutside === true && decision !== 'deny') {
     decision = 'deny';
@@ -497,6 +505,8 @@ export async function runToolCall(call: ToolCall, ctx: ToolContext, deps: Pipeli
       reasons.unshift(why);
       return park('policy', why, outbound);
     }
+    if (sendMarked && sendOrDelete) return park(sendOrDelete.kind as PendingKind, pendingText('en', 'owner_send_marked'), outbound, false);
+    if (sendMarked && (tool.effect === 'write' || tool.effect === 'exec')) return park('owner', pendingText('en', 'owner_send_marked'));
     const stepFour = first?.productRun !== undefined && tool.name === 'shell_run' && Boolean(ctx.project?.root) && [...askKinds].every(kind => (first?.askKinds ?? []).includes(kind));
     const owned = decision === 'ask' ? ownerKeysOf(keys) : [];
     const ownerPolicy = decision === 'ask' && keys.some(key => POLICY_KEYS.has(key));
@@ -521,6 +531,7 @@ export async function runToolCall(call: ToolCall, ctx: ToolContext, deps: Pipeli
     } else if (parkAs) return park(parkAs.kind, parkAs.reason, outbound, ruleKind);
     if (decision === 'ask') {
       if (cannotJudge(ctx)) return refuse('deny', decidedBy,toolText(language, 'pipeline.denied', { reasons: reasons.join('\n- ') }));
+      if (sendMarked) return park('owner', pendingText('en', 'owner_send_marked'));
       if (stepFour && first?.productRun !== undefined) {
         decision = 'allow';
         decidedBy = first.productRun;

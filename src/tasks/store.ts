@@ -6,6 +6,7 @@ import { LocalizedError, type MessageParams } from '../shared/messages/define.ts
 import { taskText, type TaskErrorCode } from '../shared/messages/tasks.ts';
 import { DEEPENED_EVENT, OWNER_EDITED_SQL, proposalProblem, readProposal, type Proposal } from './proposal.ts';
 import { describeCron, nextRunAt } from './schedule.ts';
+import type { WaitReason } from './worker.ts';
 
 export const OWNER_FIX = 'owner_fix';
 
@@ -132,9 +133,16 @@ export const TASK_SOFT_REFERENCES = [
 ] as const;
 export const OWNER_RUN_KV = 'task-owner-run:';
 const OWNER_PICKABLE = `(origin IN ('user', 'schedule') OR EXISTS (SELECT 1 FROM kv WHERE kv.key = '${OWNER_RUN_KV}' || tasks.id))`;
-export const TASK_KV_PREFIXES = ['task-split:', 'task-idle:', 'created:task:', OWNER_RUN_KV] as const;
+export const NOTICE_KV = 'task-notice:';
+export const TASK_KV_PREFIXES = ['task-split:', 'task-idle:', 'created:task:', OWNER_RUN_KV, NOTICE_KV] as const;
 export const UNTRUSTED_RUN = 'untrusted-input';
-const TEXT_EVENT_KINDS: readonly string[] = ['context', 'note', 'edited'];
+// message: 会話の AI が task_send で送った文（持ち主の言葉ではない）
+export const MESSAGE_EVENT = 'message';
+// send_mark: 外を読んだ会話（外の実行役の会話も）から task_send を受けた印。このタスクと、これが生んだタスクの書き込み・コマンド・外へ送るものは Pending で持ち主を待つ（Q-TP2 Q2）
+export const SEND_MARK_EVENT = 'send_mark';
+// spawned_by の鎖として認める長さ（#spawnChain・子孫の walk と同じ 100）
+export const SPAWN_DEPTH = 100;
+const TEXT_EVENT_KINDS: readonly string[] = ['context', 'note', 'edited', MESSAGE_EVENT];
 const TEXT_EVENTS = TEXT_EVENT_KINDS.map(kind => `'${kind}'`).join(', ');
 export interface RemovedTask { id: string; title: string; events: number; keptRuns: number }
 const SOURCE_MARK_ACTORS = ['mesh', 'build'] as const;
@@ -184,10 +192,20 @@ export class TaskStore {
   // 取り消しを戻すとき、タスクの書き換えと同じ transaction の中で呼ばれる（好奇心の状態を戻すため）
   onUncancelled: ((task: Task) => void) | undefined;
   onDeleted: ((removed: RemovedTask) => void) | undefined;
+  // 実行待ちのタスクがなぜ動かないか（app.ts が worker.waitReason につなぐ。会話の道具 task_status が読む）
+  waitReasonOf: ((task: Task) => WaitReason | null) | undefined;
+  // 動いているタスクの回を止める（app.ts が worker.stopTask につなぐ。会話の道具 task_stop が使う）
+  stopRun: ((taskId: string) => boolean) | undefined;
+  // 会話へ文を届ける（app.ts が engine.addNote につなぐ。動いていれば次の往復の頭、止まっていれば保存）。会話の道具 task_send が使う
+  deliver: ((conversationId: string, text: string, fetched: boolean) => void) | undefined;
+  // 伏せる秘密の値（app.ts が registry.secrets につなぐ。会話の道具 task_status が読む）
+  secrets: (() => readonly string[]) | undefined;
 
   readonly #language: () => Language;
 
   constructor(db: DatabaseSync, now: () => number = Date.now, language: () => Language = () => DEFAULT_LANGUAGE) { this.#db = db; this.#now = now; this.#language = language; }
+
+  now(): number { return this.#now(); }
 
   get(id: string): Task | undefined {
     return this.#db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as Task | undefined;
@@ -292,9 +310,9 @@ export class TaskStore {
   // 前の実行（run）・答えの移動（answer_moved）のあとに付いた、文のある答え（新しい順に limit 件）。
   // events() の窓（新しい順の TASK_EVENTS_WINDOW 件）の外へ落ちた、読まれていない答えを拾うために使う。
   // before を渡すと、その id より古い答えだけを数える（窓の一番古い行の id を渡せば、limit の枠が窓の外の答えだけに使われ、窓の中の答えと重ならない）
-  answersSinceLastRun(taskId: string, limit = 20, before: number = Number.MAX_SAFE_INTEGER): TaskEvent[] {
-    return this.#db.prepare(`SELECT * FROM task_events WHERE task_id = ? AND kind = 'answer' AND content IS NOT NULL AND content != ''
-      AND id > COALESCE((SELECT MAX(id) FROM task_events WHERE task_id = ? AND kind IN ('run', 'answer_moved')), 0) AND id < ? ORDER BY id DESC LIMIT ?`).all(taskId, taskId, before, limit) as unknown as TaskEvent[];
+  answersSinceLastRun(taskId: string, limit = 20, before: number = Number.MAX_SAFE_INTEGER, kinds: readonly string[] = ['answer']): TaskEvent[] {
+    return this.#db.prepare(`SELECT * FROM task_events WHERE task_id = ? AND kind IN (${kinds.map(() => '?').join(', ')}) AND content IS NOT NULL AND content != ''
+      AND id > COALESCE((SELECT MAX(id) FROM task_events WHERE task_id = ? AND kind IN ('run', 'answer_moved')), 0) AND id < ? ORDER BY id DESC LIMIT ?`).all(taskId, ...kinds, taskId, before, limit) as unknown as TaskEvent[];
   }
 
   beatDecided(id: string): boolean {
@@ -542,6 +560,24 @@ export class TaskStore {
     });
   }
 
+  // このタスクか、spawned_by をたどった元のタスクが send_mark を持つか。深さの上限でたどりきれなければ、印ありとする
+  sendMarked(id: string): boolean {
+    const row = this.#db.prepare(`WITH RECURSIVE up(id, depth) AS (
+        SELECT ?1, 0
+        UNION SELECT t.spawned_by, up.depth + 1 FROM tasks t JOIN up ON t.id = up.id WHERE t.spawned_by IS NOT NULL AND up.depth < ?2
+      )
+      SELECT EXISTS (SELECT 1 FROM task_events WHERE kind = '${SEND_MARK_EVENT}' AND task_id IN (SELECT id FROM up))
+        OR EXISTS (SELECT 1 FROM up JOIN tasks t ON t.id = up.id WHERE up.depth >= ?2 AND t.spawned_by IS NOT NULL) AS hit`).get(id, SPAWN_DEPTH) as { hit: number };
+    return row.hit !== 0;
+  }
+
+  // いまの取り消しの経過を書いたもの（user: 持ち主、beat: AI の道具）。取り消していなければ null
+  cancelledBy(id: string): string | null {
+    if (this.get(id)?.status !== 'cancelled') return null;
+    const row = this.#db.prepare("SELECT actor FROM task_events WHERE task_id = ? AND kind = 'cancelled' ORDER BY id DESC LIMIT 1").get(id) as { actor: string } | undefined;
+    return row?.actor ?? null;
+  }
+
   // 取り消しを、取り消す直前の状態へ戻す。状態が変わっていなければ（まだ取り消したまま）いつでも戻せる
   uncancel(id: string, actor: string): Task {
     transaction(this.#db, () => {
@@ -780,10 +816,10 @@ export class TaskStore {
     return spawned;
   }
 
-  spawnNow(templateId: string): Task | undefined {
+  spawnNow(templateId: string, actor = 'user'): Task | undefined {
     const template = this.get(templateId);
     if (!template || template.status !== 'scheduled') throw new TaskError('error.not_schedule');
-    return transaction(this.#db, () => this.#spawnChild(template, 'user'));
+    return transaction(this.#db, () => this.#spawnChild(template, actor));
   }
 
   #spawnChild(template: Task, actor: string): Task | undefined {
