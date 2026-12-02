@@ -7,6 +7,11 @@ import { browserSitesOf, denyPathsResolved, outsideRootsOf, shellPrefixesOf } fr
 import type { AppConfig } from '../src/config/schema.ts';
 import { ConfigError, ConfigStore, parseConfig } from '../src/config/store.ts';
 import { dropLegacy, lostRestrictions, narrowedDenies } from '../src/config/legacy.ts';
+import { openDatabase } from '../src/db/database.ts';
+import { MIGRATIONS } from '../src/db/migrations.ts';
+import { activeProductRoots, ProjectStore } from '../src/projects/store.ts';
+import { rootKeyOf } from '../src/projects/work-folder.ts';
+import { App } from '../src/app.ts';
 import { resolvePaths } from '../src/paths.ts';
 import { siteAllows } from '../src/tools/browser/sites.ts';
 import { placePath, resolveConfigPath } from '../src/tools/hooks/scope.ts';
@@ -366,6 +371,53 @@ test('A-16 移し替え tools.deny: ワイルドカードの手前が beat の w
   assert.deepEqual(narrowedDenies(store.rewritten), [`"secrets/*.key" → ${data}/secrets`, `"workspace/private/*.txt" → ${data}/workspace/private`]);
   const policy = buildPolicy(config, resolvePaths(dir));
   assert.notEqual(placePath(join(dir, 'workspace', 'notes.md'), policy).kind, 'deny', '作業フォルダは断られない');
+});
+
+test('A-16 移し替え tools.deny: DB に入っている製品のフォルダ（projects.root）を含むフォルダへ狭まる行も移さない。製品の中へ狭まる行は今までどおり', t => {
+  const dir = tempDir(t);
+  const shop = join(dir, 'elsewhere', 'shop');
+  const file = join(dir, 'config.json');
+  writeFileSync(file, JSON.stringify(legacyRaw(tools => { tools.deny = ['elsewhere/*/secret.txt', 'elsewhere/shop/logs/*.log']; })));
+  const store = new ConfigStore(file, { productRoots: () => [shop] });
+  const deny = store.load().tools.permissions.deny;
+  const data = slash(dir);
+  assert.ok(!deny.includes(`file_read(${data}/elsewhere)`), deny.join('\n'));
+  assert.ok(deny.includes(`file_read(${data}/elsewhere/shop/logs)`), deny.join('\n'));
+  assert.ok(store.lost.some(line => line.includes('tools.deny "elsewhere/*/secret.txt"')), store.lost.join('\n'));
+  const without = new ConfigStore(file);
+  assert.ok(without.load().tools.permissions.deny.includes(`file_read(${data}/elsewhere)`), '製品のフォルダを渡さなければ今までどおり狭める');
+});
+
+test('A-16 起動: 設定を読むときに DB はまだ開いていなくても、DB のファイルにある製品のフォルダを含むフォルダへは狭めない', t => {
+  const dir = tempDir(t);
+  const paths = resolvePaths(dir);
+  const shop = join(dir, 'elsewhere', 'shop');
+  const db = openDatabase(paths.database, MIGRATIONS);
+  new ProjectStore(db, paths.projects).create({ name: 'shop', root: shop, rootKey: rootKeyOf(shop), checkCommand: null });
+  db.close();
+  writeFileSync(paths.config, JSON.stringify(legacyRaw(tools => { tools.deny = ['elsewhere/*/secret.txt']; })));
+  const app = new App({ paths, log: () => undefined, workerTimers: false });
+  try {
+    const deny = app.config().tools.permissions.deny;
+    assert.ok(!deny.includes(`file_read(${slash(dir)}/elsewhere)`), deny.join('\n'));
+  } finally { app.close(); }
+});
+
+test('A-16 activeProductRoots: 開いた DB からも、まだ開いていない DB のファイル（読むだけで開いて閉じる）からも、しまっていない製品のフォルダだけを返す。無い・読めない DB は空', t => {
+  const dir = tempDir(t);
+  const path = join(dir, 'beat.db');
+  const db = openDatabase(path, MIGRATIONS);
+  const projects = new ProjectStore(db, join(dir, 'projects'));
+  const live = join(dir, 'live');
+  const gone = join(dir, 'gone');
+  projects.create({ name: 'live', root: live, rootKey: rootKeyOf(live), checkCommand: null });
+  projects.update(projects.create({ name: 'gone', root: gone, rootKey: rootKeyOf(gone), checkCommand: null }).id, { archived: true });
+  assert.deepEqual(activeProductRoots(db, ':memory:'), [live], '開いた DB があればそれを読む');
+  db.close();
+  assert.deepEqual(activeProductRoots(undefined, path), [live]);
+  assert.deepEqual(activeProductRoots(undefined, join(dir, 'missing.db')), []);
+  writeFileSync(join(dir, 'broken.db'), 'not a database');
+  assert.deepEqual(activeProductRoots(undefined, join(dir, 'broken.db')), []);
 });
 
 test('A-16 移し替え tools.deny: 設定の tools.roots（作業フォルダ）を含むフォルダへ狭まる行も移さない', t => {

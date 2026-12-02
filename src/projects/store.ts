@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import { transaction } from '../db/database.ts';
 import { LocalizedError, type MessageParams } from '../shared/messages/define.ts';
 import { projectText, type ProjectMessageKey } from '../shared/messages/projects.ts';
@@ -39,6 +39,17 @@ export interface ProjectRow {
 
 export class ProjectError extends LocalizedError<ProjectMessageKey> {
   constructor(code: ProjectMessageKey, params?: MessageParams) { super(projectText, code, params); }
+}
+
+// しまっていない製品のフォルダ（projects.root）。起動の頭の、DB を開く前の設定の読み込み（古い tools.deny の移し替え）でも使えるよう、開いていなければ読むだけで開いて閉じる。読めなければ空
+export function activeProductRoots(db: DatabaseSync | undefined, path: string): string[] {
+  const read = (from: DatabaseSync): string[] => (from.prepare('SELECT root FROM projects WHERE archived_at IS NULL').all() as Array<{ root: string }>).map(row => row.root);
+  try {
+    if (db) return read(db);
+    if (path === ':memory:' || !existsSync(path)) return [];
+    const opened = new DatabaseSync(path, { readOnly: true });
+    try { return read(opened); } finally { opened.close(); }
+  } catch { return []; }
 }
 
 export function projectName(raw: string): string {
