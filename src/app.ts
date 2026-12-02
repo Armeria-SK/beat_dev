@@ -43,6 +43,7 @@ import { askOwner } from './tools/builtin/ask.ts';
 import { deviationAdd } from './tools/builtin/deviations.ts';
 import { taskCheckpoint, taskComplete, taskCreate, taskList, taskUpdate } from './tools/builtin/tasks.ts';
 import { taskStatus } from './tools/builtin/task-status.ts';
+import { taskRunNow, taskSend, taskStop } from './tools/builtin/task-control.ts';
 import { pendingWithdraw } from './tools/builtin/pending.ts';
 import { sdkConnect } from './mcp/connect.ts';
 import { McpManager, type McpConnect } from './mcp/manager.ts';
@@ -92,7 +93,7 @@ import { adoptLegacyPlans } from './projects/plan-adopt.ts';
 import { setGitNotice } from './mesh/folders.ts';
 import { Mesh } from './mesh/index.ts';
 import { AcceptanceStore } from './projects/acceptance.ts';
-import { Worker } from './tasks/worker.ts';
+import { splitKey, Worker } from './tasks/worker.ts';
 import { ResearchRunner } from './research/run.ts';
 import { pendingDecided, sweepPendingWaits, type PendingWakeDeps } from './tasks/pending-wake.ts';
 import { QuestionStore, type QuestionChange, type QuestionRow } from './questions/store.ts';
@@ -116,7 +117,7 @@ export function builtinTools(): ToolDef[] {
     taskComplete, taskCheckpoint, questionAdd, askOwner, toolSearch,
     memorySave, historySearch, webSearch, webFetch, fileRead, fileList, fileWrite, fileEdit, shellRun, shellOutput, shellStop,
     planWrite, acceptanceWrite, acceptanceChange, meshSearch, meshRead, meshStateSet,
-    taskCreate, taskList, taskUpdate, pendingWithdraw, taskStatus,
+    taskCreate, taskList, taskUpdate, pendingWithdraw, taskStatus, taskStop, taskSend, taskRunNow,
     memoryUpdate, memoryForget, memorySearch, historyRead,
     skillView, skillDraft, curiosityAdd, curiosityList, curiosityUpdate,
     fileSearch, calculate, dateCalc,
@@ -372,6 +373,8 @@ export class App {
     };
     this.tasks.closePending = taskId => { this.pending.withdrawTask(taskId, pendingText('en', 'withdrawn_task_finished')); };
     this.tasks.waitReasonOf = task => this.worker.waitReason(task);
+    this.tasks.stopRun = taskId => { this.kv.delete(splitKey(taskId)); return this.worker.stopTask(taskId); };
+    this.tasks.deliver = (conversationId, text, fetched) => this.engine.addNote(conversationId, text, fetched);
     this.tasks.onFinished = task => {
       if (!isScoutRun(task) && this.worker.skillReviewsOn()) this.reviews.enqueueSkillForTask(task);
       if (task.status === 'cancelled' && task.proposal !== null) void this.dropRejectedPrefix(task.id);

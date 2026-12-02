@@ -180,6 +180,9 @@ export const en = {
   'tool.task_list': 'List tasks',
   'tool.task_update': 'Update a task (note, next step, done, cancel)',
   'tool.task_status': "See the tasks this conversation created (status, progress, result)",
+  'tool.task_stop': 'Stop a task this conversation created',
+  'tool.task_send': 'Send more instructions to a task this conversation created',
+  'tool.task_run_now': 'Run a task this conversation created now',
   'tool.task_checkpoint': 'Save progress on a task and continue in a new run',
   'tool.task_complete': 'Finish a task',
   'tool.pending_withdraw': 'Withdraw a call of its own that waits in Pending',
@@ -291,6 +294,8 @@ export const en = {
   'tasks.event.owner_fix_answer': 'Fix for your answer',
   'tasks.event.worktree': 'Branch',
   'tasks.event.prefix': 'Pre-fix',
+  'tasks.event.message': 'Message from the chat',
+  'tasks.event.run_now': 'Run now from the chat',
   // p0-5
   // p0-6
   'ui.wordmark': 'beat',
@@ -482,6 +487,9 @@ export const en = {
   'ui.toolLabel.task_list': 'List tasks',
   'ui.toolLabel.task_update': 'Update task',
   'ui.toolLabel.task_status': 'Task status',
+  'ui.toolLabel.task_stop': 'Stop task',
+  'ui.toolLabel.task_send': 'Message task',
+  'ui.toolLabel.task_run_now': 'Run task now',
   'ui.toolLabel.pending_withdraw': 'Withdraw pending call',
   'ui.toolLabel.skill_draft': 'Draft skill',
   'ui.toolLabel.curiosity_add': 'Add curiosity',
