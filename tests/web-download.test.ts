@@ -562,7 +562,8 @@ test('事前の判定: 外を読んだあとでも確かめにならず（R19）
   s.ctx.taint.tainted = true;
   s.ctx.taint.sources.push('web_fetch');
   const args = { url: URL_PDF, name: 'wanted.pdf' };
-  assert.deepEqual((await webDownload.preCheck!(args, s.ctx)).paths, [{ input: s.downloads, path: s.downloads, verdict: 'in', mode: 'write' }]);
+  const target = join(s.downloads, 'wanted.pdf');
+  assert.deepEqual((await webDownload.preCheck!(args, s.ctx)).paths, [{ input: s.downloads, path: s.downloads, verdict: 'in', mode: 'write' }, { input: target, path: target, verdict: 'in', mode: 'write' }]);
   const out = await s.call(args);
   assert.deepEqual([out.decision, out.decidedBy], ['allow', 'builtin'], out.output.content);
   assert.equal(s.judge.calls.length, 0);
