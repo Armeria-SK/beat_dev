@@ -119,3 +119,26 @@ test('bl-ui-small/ask: 焦点の輪は、問いを替えたあとのグループ
   const hiding = outlineNone.map(rule => rule.selector).filter(selector => group.matches(selector.replace(/:focus-visible/gu, '*')));
   assert.deepEqual(hiding, [], 'キーボードで移ったときに焦点の輪を消す規則がグループに当たっている');
 });
+
+test('ask-scroll: カードの背が変わる操作（Something else を開く・問いを替える）のあと、カードを見える所へ寄せる（Answer / Next が画面の下に隠れない）', async () => {
+  const proto = window.Element.prototype as unknown as { scrollIntoView?: ((this: Element, options?: { block?: string }) => void) | undefined };
+  const realScroll = proto.scrollIntoView;
+  const calls: string[] = [];
+  proto.scrollIntoView = function scrollIntoView(this: Element, options?: { block?: string }) { calls.push(`${this.className.includes('ui-ask') ? 'card' : 'other'}:${options?.block}`); };
+  try {
+    const card = await mount();
+    calls.length = 0;
+    await click(card.inputs().at(-1));
+    assert.ok(card.container.querySelector('.ui-ask__other'), 'Something else の欄が出た');
+    assert.deepEqual(calls, ['card:nearest'], '欄が出たらカードを寄せる');
+    await click(card.inputs()[0]);
+    assert.deepEqual(calls, ['card:nearest', 'card:nearest'], '欄が消えたときも');
+    await click(card.inputs()[1]);
+    assert.equal(calls.length, 2, '背が変わらない選び直しでは動かさない');
+    await card.go('Next');
+    assert.deepEqual(card.headings(), ['Which screens?']);
+    assert.equal(calls.length, 3, '問いが替わったら寄せる');
+  } finally {
+    proto.scrollIntoView = realScroll;
+  }
+});

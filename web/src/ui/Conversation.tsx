@@ -626,7 +626,12 @@ export function Conversation({ id, listTitle, aiName, product, draft, notices, l
   const running = Boolean(draft);
   const empty = !draft && (id === null || (loaded !== null && messages.length === 0));
   const helper = conversation?.parent_run_id ? conversation : null;
-  const ask = openAsk(messages);
+  const ask = !inPane && !running && !gone && !helper ? openAsk(messages) : null;
+  const askShown = useRef<string | null>(null);
+  if (askShown.current !== (ask?.key ?? null)) {
+    askShown.current = ask?.key ?? null;
+    if (ask) stick.current = true;
+  }
 
   return (
     <>
@@ -653,10 +658,10 @@ export function Conversation({ id, listTitle, aiName, product, draft, notices, l
         {helper && (
           <Notice title={t('ui.notice.helperSession')} {...(helper.source_conversation_id ? { action: { label: t('ui.notice.openParent'), run: () => { location.hash = routeHash({ view: 'chat', id: helper.source_conversation_id! }); } } } : {})} />
         )}
+        {ask && <AskCard key={ask.key} ask={ask} busy={sending} onAnswer={text => void submit('send', text)} />}
       </div>
       {running && checklist.length > 0 && <Checklist items={checklist} live className="ui-pinned bt-rise" />}
       {!(running && checklist.length > 0) && runningBuild && <Checklist items={runningBuild.checklist.items} live className="ui-pinned bt-rise" />}
-      {!inPane && !running && !gone && !helper && ask && <AskCard key={ask.key} ask={ask} busy={sending} onAnswer={text => void submit('send', text)} />}
       {!inPane && !gone && !helper && (
         <Composer
           draftKey={id ?? (product ? `${NEW_DRAFT}:${product.id}` : NEW_DRAFT)} hasConversation={id !== null} product={Boolean(product)} planless={startMode === 'plan'} running={running} sending={sending} pending={pending}
