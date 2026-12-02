@@ -210,6 +210,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     let wrote = false;
     let stop: StopReason = 'other';
     let refused = false;
+    let ended = false;
     try {
       const create = (replay: boolean) => client.messages.create({
         ...anthropicBody(req, replay ? { provider: this.provider.id, model: req.model.model } : undefined),
@@ -272,9 +273,11 @@ export class AnthropicAdapter implements ProviderAdapter {
             refused = event.delta.stop_reason === 'refusal';
             if (typeof event.usage?.output_tokens === 'number') yield { type: 'usage', usage: { outputTokens: event.usage.output_tokens } };
             break;
+          case 'message_stop': ended = true; break;
           default: break;
         }
       }
+      if (!ended) throw req.signal.aborted ? new Anthropic.APIUserAbortError() : providerError('provider_error', 'anthropic.cut_off', {}, { retryable: true });
     } catch (error) { throw classifyAnthropicError(error, req.signal, this.#secrets()); }
     yield { type: 'done', stop, ...(refused ? { refused: true as const } : {}) };
   }

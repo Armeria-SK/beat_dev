@@ -16,6 +16,7 @@ export const providerJa = {
   'anthropic.timeout': "Anthropic API が時間内に答えませんでした",
   'anthropic.connect': "Anthropic API につながりません",
   'anthropic.busy': "Anthropic API が混んでいます（HTTP 529）",
+  'anthropic.cut_off': "Anthropic API の返事が途中で切れました",
   'unexpected': "思わぬエラーが起きました（詳しくは実行ログを見てください）",
   'models.unreadable': "プロバイダーがモデルの一覧を返しませんでした",
   'models.too_large': "プロバイダーのモデルの一覧が大きすぎて読めません",

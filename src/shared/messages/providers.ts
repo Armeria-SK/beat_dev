@@ -15,6 +15,7 @@ const en = {
   'anthropic.timeout': 'The Anthropic API did not respond in time',
   'anthropic.connect': 'Cannot connect to the Anthropic API',
   'anthropic.busy': 'The Anthropic API is busy (HTTP 529)',
+  'anthropic.cut_off': 'The reply from the Anthropic API ended partway through',
   'unexpected': 'An unexpected error occurred (see the run log for details)',
   'models.unreadable': 'The provider did not answer with a model list',
   'models.too_large': 'The model list from the provider is too large to read',
