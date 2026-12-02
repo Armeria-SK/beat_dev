@@ -239,8 +239,8 @@ test('T-22c 子の答えが上限より長くても、親の結果は閉じの�
   assert.equal(text.trimEnd().endsWith(toolText('en', 'agent.result_close')), true, '閉じの区切りが末尾に残る');
   assert.equal(text.includes(toolText('en', 'agent.truncated')), true, '打ち切りの注記がある');
 });
-test('T-34 worker.maxParallel が 1 でも、親が子を待つあいだ枠を握らないので固まらない', async t => {
-  const s = await startApp(t, enable(c => { c.worker.maxParallel = 1; }));
+test('T-34 提供元の maxParallel が 1 でも、親が子を待つあいだ枠を握らないので固まらない', async t => {
+  const s = await startApp(t, enable());
   s.adapter().scripts = [call('agent_run', { task: '任せる' }), reply('子の答え'), reply('親の最後の返事')];
   const parent = uuid(1);
   await chat(s, parent, '任せたい');
@@ -510,7 +510,7 @@ test('T-36 起動時の closeDangling で、動いていた親と子の run が�
   assert.equal(runRow(s, 'c1').error_kind, 'cancelled');
 });
 
-test('T-37 子は worker.maxRunsPerHour と worker.maxParallel を減らさない', async t => {
+test('T-37 子は worker.maxRunsPerHour を減らさず、ワーカーの動いている数にも入らない', async t => {
   const s = await startApp(t, enable());
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });

@@ -188,7 +188,7 @@ test('Build が終わった（開いた Build が無くなった）次の往復�
 });
 
 test('節 build: 止めた Build が同じ返事のあいだに動き直したら、paused ではなく running と伝える（S1 review LOW）', async t => {
-  const s = await taskApp(t, c => { c.providers[0]!.maxParallel = 2; c.worker.maxParallel = 2; });
+  const s = await taskApp(t, c => { c.providers[0]!.maxParallel = 2; });
   // other が先に、Build があとに始まる（あとから始まった Build が止められる）
   const other = s.userTask('other', { priority: 1 });
   const build = open(s);
