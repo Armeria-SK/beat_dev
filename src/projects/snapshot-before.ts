@@ -15,7 +15,7 @@ export const SNAPSHOT_EVENT = 'snapshot';
 export const SNAPSHOT_TIMEOUT_MS = 30_000;
 const TASK_ID = /^[0-9a-f-]{36}$/u;
 const LINKED_GIT_FILES = ['commondir', 'gitdir'];
-const WRITTEN_GIT_DIRS = ['objects', 'refs', 'refs/beat', 'refs/beat/snapshots', 'logs', 'logs/refs', 'logs/refs/beat', 'logs/refs/beat/snapshots', 'reftable'];
+const WRITTEN_GIT_DIRS = ['objects', 'logs', 'reftable'];
 const LISTED_GIT_DIRS = ['objects', 'reftable'];
 const CHUNK = 500;
 
@@ -56,16 +56,18 @@ const plainDir = (path: string): boolean => {
   return st === undefined || (st !== null && st.isDirectory() && !st.isSymbolicLink());
 };
 
-function gitDirSafe(gitDir: string, taskId: string): boolean {
+export function gitDirSafe(gitDir: string, ref: string, freshLog: boolean): boolean {
+  const leaf = ref.split('/').filter(Boolean);
+  const folders = leaf.slice(0, -1).map((_, i) => leaf.slice(0, i + 1).join('/'));
   if (LINKED_GIT_FILES.some(name => lstatOf(join(gitDir, name)) !== undefined)) return false;
-  if (!WRITTEN_GIT_DIRS.every(name => plainDir(join(gitDir, name)))) return false;
+  if (![...WRITTEN_GIT_DIRS, ...folders, ...folders.map(name => `logs/${name}`)].every(name => plainDir(join(gitDir, name)))) return false;
   for (const name of LISTED_GIT_DIRS) {
     let entries: string[] = [];
     try { entries = readdirSync(join(gitDir, name)); } catch { entries = []; }
     if (entries.some(entry => lstatOf(join(gitDir, name, entry))?.isSymbolicLink() !== false)) return false;
   }
-  const leaf = [...SNAPSHOT_REF.split('/').filter(Boolean), taskId];
-  return lstatOf(join(gitDir, ...leaf))?.isSymbolicLink() !== true && lstatOf(join(gitDir, 'logs', ...leaf)) === undefined;
+  const log = lstatOf(join(gitDir, 'logs', ...leaf));
+  return lstatOf(join(gitDir, ...leaf))?.isSymbolicLink() !== true && (freshLog ? log === undefined : log === undefined || (log !== null && log.isFile()));
 }
 
 function safePath(real: string, rel: string, seen: Map<string, boolean>): boolean {
@@ -87,10 +89,13 @@ function safePath(real: string, rel: string, seen: Map<string, boolean>): boolea
   return true;
 }
 
-export async function stagingPlan(real: string, listed: readonly string[], deadline: number, deny: readonly string[] = []): Promise<{ add: string[]; drop: string[] } | 'timeout'> {
+export interface TreeFilter { exclude?: (rel: string) => boolean; maxBytes?: number }
+
+export async function stagingPlan(real: string, listed: readonly string[], deadline: number, deny: readonly string[] = [], filter: TreeFilter = {}): Promise<{ add: string[]; drop: string[]; large: string[] } | 'timeout'> {
   const seen = new Map<string, boolean>();
   const add: string[] = [];
   const drop: string[] = [];
+  const large: string[] = [];
   for (let i = 0; i < listed.length; i++) {
     if (i % CHUNK === 0) {
       if (Date.now() >= deadline) return 'timeout';
@@ -101,10 +106,53 @@ export async function stagingPlan(real: string, listed: readonly string[], deadl
     const abs = join(real, ...rel.split('/'));
     const st = lstatOf(abs);
     const ownRepo = st?.isDirectory() === true && lstatOf(join(abs, '.git')) !== undefined;
-    if (st === undefined || !safePath(real, rel, seen) || (st?.isDirectory() === true && !ownRepo) || deny.some(dir => isInside(dir, abs))) drop.push(rel);
+    if (st === undefined || !safePath(real, rel, seen) || (st?.isDirectory() === true && !ownRepo) || deny.some(dir => isInside(dir, abs)) || filter.exclude?.(rel) === true) drop.push(rel);
+    else if (filter.maxBytes !== undefined && st?.isFile() === true && st.size > filter.maxBytes) large.push(rel);
     else add.push(rel);
   }
-  return { add, drop };
+  return { add, drop, large };
+}
+
+export type Git = (args: string[], input?: string, env?: Record<string, string>) => Promise<string | null>;
+export interface GitSession { git: Git; timedOut: () => boolean; close: () => void }
+
+export function openGitSession(real: string, gitDir: string, dataDir: string, deadline: number): GitSession | 'unavailable' | 'failed' {
+  const env = scrubEnv([]);
+  const exe = findExecutable('git', env, real);
+  if (!exe || isInside(real, exe) || !gitSupportsConfigOverride(exe)) return 'unavailable';
+  const run = prepareGitRun({ dataDir, env, gitExe: exe });
+  const indexDir = join(dataDir, 'git-run', `index-${randomUUID()}`);
+  const close = (): void => { run.cleanup(); dropIndex(indexDir); };
+  try { mkdirSync(indexDir, { recursive: true }); } catch { close(); return 'failed'; }
+  let timedOut = false;
+  const childEnv = {
+    ...env, ...run.env, GIT_DIR: gitDir, GIT_WORK_TREE: real, GIT_INDEX_FILE: join(indexDir, 'index'), GIT_CEILING_DIRECTORIES: dirname(real), GIT_OPTIONAL_LOCKS: '0',
+    GIT_LITERAL_PATHSPECS: '1', GIT_TERMINAL_PROMPT: '0', GIT_AUTHOR_NAME: 'beat', GIT_AUTHOR_EMAIL: 'beat@localhost', GIT_COMMITTER_NAME: 'beat', GIT_COMMITTER_EMAIL: 'beat@localhost',
+  };
+  const git: Git = (args, input, extra) => new Promise(done => {
+    const left = deadline - Date.now();
+    if (left <= 0) { timedOut = true; done(null); return; }
+    const child = execFile(exe, args, { cwd: real, env: extra ? { ...childEnv, ...extra } : childEnv, encoding: 'utf8', timeout: left, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
+      if (error && (error.killed || Date.now() >= deadline)) timedOut = true;
+      done(error ? null : stdout);
+    });
+    child.stdin?.on('error', () => undefined);
+    child.stdin?.end(input ?? '');
+  });
+  return { git, timedOut: () => timedOut, close };
+}
+
+export async function buildTree(git: Git, real: string, head: string | undefined, deadline: number, deny: readonly string[] = [], filter: TreeFilter = {}): Promise<{ tree: string; large: string[] } | 'timeout' | null> {
+  if (head && await git(['read-tree', head]) === null) return null;
+  const listed = await git(['ls-files', '-z', '-c', '-o', '-d', '--exclude-standard']);
+  if (listed === null) return null;
+  const plan = await stagingPlan(real, [...new Set(listed.split('\0').filter(Boolean))], deadline, deny, filter);
+  if (plan === 'timeout') return 'timeout';
+  const stdin = (paths: readonly string[]): string => paths.map(path => `${path}\0`).join('');
+  if (plan.drop.length && await git(['update-index', '--force-remove', '-z', '--stdin'], stdin(plan.drop)) === null) return null;
+  if (plan.add.length && await git(['update-index', '--add', '--replace', '-z', '--stdin'], stdin(plan.add)) === null) return null;
+  const tree = (await git(['write-tree']))?.trim();
+  return tree ? { tree, large: plan.large } : null;
 }
 
 export async function snapshotBeforeBuild(root: string, taskId: string, dataDir: string, deny: readonly string[] = [], timeoutMs = SNAPSHOT_TIMEOUT_MS): Promise<SnapshotResult> {
@@ -114,56 +162,29 @@ export async function snapshotBeforeBuild(root: string, taskId: string, dataDir:
   const gitDir = join(real, '.git');
   const dotGit = lstatOf(gitDir);
   if (dotGit === undefined) return { kind: 'not_git' };
-  if (dotGit === null || !dotGit.isDirectory() || !TASK_ID.test(taskId) || !gitDirSafe(gitDir, taskId)) return { kind: 'unavailable' };
+  if (dotGit === null || !dotGit.isDirectory() || !TASK_ID.test(taskId) || !gitDirSafe(gitDir, `${SNAPSHOT_REF}${taskId}`, true)) return { kind: 'unavailable' };
   const repo = inspectRepo(real);
   if (!repo.found || repo.unreadable || !repo.configOk) return { kind: 'unavailable' };
-  const env = scrubEnv([]);
-  const exe = findExecutable('git', env, real);
-  if (!exe || isInside(real, exe) || !gitSupportsConfigOverride(exe)) return { kind: 'unavailable' };
-
-  const run = prepareGitRun({ dataDir, env, gitExe: exe });
-  const indexDir = join(dataDir, 'git-run', `index-${randomUUID()}`);
-  let timedOut = false;
+  const session = openGitSession(real, gitDir, dataDir, deadline);
+  if (typeof session === 'string') return { kind: session };
+  const { git } = session;
   try {
-    mkdirSync(indexDir, { recursive: true });
     mkdirSync(join(dataDir, 'snapshots'), { recursive: true });
     if (!plainDir(join(dataDir, 'snapshots'))) return { kind: 'unavailable' };
-    const childEnv = {
-      ...env, ...run.env, GIT_DIR: gitDir, GIT_WORK_TREE: real, GIT_INDEX_FILE: join(indexDir, 'index'), GIT_CEILING_DIRECTORIES: dirname(real), GIT_OPTIONAL_LOCKS: '0',
-      GIT_LITERAL_PATHSPECS: '1', GIT_TERMINAL_PROMPT: '0', GIT_AUTHOR_NAME: 'beat', GIT_AUTHOR_EMAIL: 'beat@localhost', GIT_COMMITTER_NAME: 'beat', GIT_COMMITTER_EMAIL: 'beat@localhost',
-    };
-    const git = (args: string[], input?: string): Promise<string | null> => new Promise(done => {
-      const left = deadline - Date.now();
-      if (left <= 0) { timedOut = true; done(null); return; }
-      const child = execFile(exe, args, { cwd: real, env: childEnv, encoding: 'utf8', timeout: left, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
-        if (error && (error.killed || Date.now() >= deadline)) timedOut = true;
-        done(error ? null : stdout);
-      });
-      child.stdin?.on('error', () => undefined);
-      child.stdin?.end(input ?? '');
-    });
-    const end = (): SnapshotResult => ({ kind: timedOut ? 'timeout' : 'failed' });
+    const end = (): SnapshotResult => ({ kind: session.timedOut() ? 'timeout' : 'failed' });
     const head = (await git(['rev-parse', '--verify', '-q', 'HEAD^{commit}']))?.trim();
-    if (timedOut) return { kind: 'timeout' };
-    if (head && await git(['read-tree', head]) === null) return end();
-    const listed = await git(['ls-files', '-z', '-c', '-o', '-d', '--exclude-standard']);
-    if (listed === null) return end();
-    const plan = await stagingPlan(real, [...new Set(listed.split('\0').filter(Boolean))], deadline, deny);
-    if (plan === 'timeout') return { kind: 'timeout' };
-    const stdin = (paths: readonly string[]): string => paths.map(path => `${path}\0`).join('');
-    if (plan.drop.length && await git(['update-index', '--force-remove', '-z', '--stdin'], stdin(plan.drop)) === null) return end();
-    if (plan.add.length && await git(['update-index', '--add', '--replace', '-z', '--stdin'], stdin(plan.add)) === null) return end();
-    const treeHash = (await git(['write-tree']))?.trim();
-    if (!treeHash) return end();
+    if (session.timedOut()) return { kind: 'timeout' };
+    const built = await buildTree(git, real, head, deadline, deny);
+    if (built === 'timeout') return { kind: 'timeout' };
+    if (!built) return end();
     const ref = `${SNAPSHOT_REF}${taskId}`;
-    const hash = (await git(['commit-tree', '--no-gpg-sign', treeHash, ...(head ? ['-p', head] : []), '-m', `beat: snapshot before Build (task ${taskId})`]))?.trim();
+    const hash = (await git(['commit-tree', '--no-gpg-sign', built.tree, ...(head ? ['-p', head] : []), '-m', `beat: snapshot before Build (task ${taskId})`]))?.trim();
     if (!hash) return end();
     if (await git(['update-ref', '--no-deref', '-m', 'beat: snapshot before Build', ref, hash, '0'.repeat(hash.length)]) === null) return end();
     return { kind: 'taken', hash, ref, root: real, archive: join(dataDir, 'snapshots', `${taskId}-${hash.slice(0, 12)}.zip`) };
   } catch {
     return { kind: 'failed' };
   } finally {
-    run.cleanup();
-    dropIndex(indexDir);
+    session.close();
   }
 }
