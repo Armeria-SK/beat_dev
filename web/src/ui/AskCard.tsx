@@ -40,7 +40,7 @@ export function AskCard({ ask, busy, onAnswer, clock = now }: { ask: OpenAsk; bu
     onAnswer(answerText(ask.questions, picks, t('ui.ask.lead')));
   };
   return (
-    <section className="bt-card ui-pinned ui-ask bt-rise" aria-label={t('ui.ask.head')} data-ask={ask.key}>
+    <section className="bt-card ui-ask bt-rise" aria-label={t('ui.ask.head')} data-ask={ask.key}>
       <div className="bt-card__head">
         <span className="bt-card__kind"><span className="bt-dot" aria-hidden="true" /><span className="bt-label">{t('ui.ask.head')}</span></span>
         {s.total > 1 && <span className="bt-meta ui-ask__step" aria-live="polite">{t('ui.ask.step', qi + 1, s.total)}</span>}

@@ -76,12 +76,14 @@ const choice = (c: HTMLElement, label: string) => byText(c, '.ui-ask .bt-choice'
 const answerButton = (c: HTMLElement) => byText(c, '.ui-ask .bt-btn', 'Answer') as HTMLButtonElement | undefined;
 const nextButton = (c: HTMLElement) => byText(c, '.ui-ask .bt-btn', 'Next') as HTMLButtonElement | undefined;
 
-test('ui/ask-dom: the card is docked above the composer, one question at a time, with chips, descriptions and Something else; nothing preselected', async () => {
+test('ui/ask-dom: the card is the last row of the scrolling thread (not a fixed block above the composer), one question at a time, with chips, descriptions and Something else; nothing preselected', async () => {
   const { container } = await renderChat();
   const ask = card(container);
   assert.ok(ask, 'card shown');
   assert.ok(ask.compareDocumentPosition(container.querySelector('.bt-composer')!) & 4, 'composer follows the card');
-  assert.ok(!container.querySelector('.bt-thread .ui-ask'), 'not inside the thread');
+  assert.equal(ask.parentElement, container.querySelector('.bt-thread'), 'inside the thread, so it scrolls with the conversation and takes no height from it');
+  assert.equal(ask.parentElement!.lastElementChild, ask, 'after everything else in the thread');
+  assert.ok(!ask.classList.contains('ui-pinned'), 'not pinned');
   const questions = () => [...ask.querySelectorAll('.bt-question__q')].map(h => h.textContent);
   const chips = () => [...ask.querySelectorAll('.ui-ask__header')].map(h => h.textContent);
   assert.deepEqual(questions(), ['Which storage should the app use?'], 'only the first question is shown');
