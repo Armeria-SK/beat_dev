@@ -54,6 +54,8 @@ export interface ThreadStartParams extends Pick<PermissionParams, 'approvalPolic
   cwd: string;
   model?: string;
   ephemeral: false;
+  // Build のときだけ（buildThreadConfig が作る形だけ）
+  config?: BuildThreadConfig;
 }
 
 export interface ThreadResumeParams extends Pick<PermissionParams, 'approvalPolicy' | 'approvalsReviewer' | 'sandbox'> {
@@ -61,7 +63,58 @@ export interface ThreadResumeParams extends Pick<PermissionParams, 'approvalPoli
   cwd: string;
   model?: string;
   excludeTurns: true;
+  config?: BuildThreadConfig;
 }
+
+// ---- Build（AR-11p）: Codex 自身の道具を切り、読む・書く・コマンドを beat の道具（beat の MCP の口）だけにする ----
+// 0.172.0 の本物で確かめた（protocol-notes.md §9）。thread/start・thread/resume の config（安定の面の欄）で、その会話だけに効く。
+// apply_patch を切る安定の設定は無い（include_apply_patch_tool は 0.172.0 で「無視」と警告される）→ 読むだけの囲いでは書き換えは必ず承認を求めてくるので、adapter が Build では必ず断る
+export const BEAT_MCP_SERVER = 'beat';
+// 回ごとの合言葉を Codex に渡す環境変数の名前（引数には載せない。process-manager の runEnv）
+export const BEAT_MCP_TOKEN_ENV = 'BEAT_RUN_MCP_TOKEN';
+// beat の shell_run の上限（tools.shell.maxTimeoutSec の最大 3600 秒）より長く待つ。Codex の MCP の道具の既定は 60 秒
+export const BUILD_TOOL_TIMEOUT_SEC = 3660;
+const BUILD_STARTUP_TIMEOUT_SEC = 20;
+
+export const BUILD_LOCKDOWN = {
+  'features.shell_tool': false, 'features.unified_exec': false, 'features.view_image': false, 'features.apps': false, 'features.plugins': false,
+  'features.browser_use': false, 'features.computer_use': false, 'features.image_generation': false, 'features.multi_agent': false,
+  'features.in_app_browser': false, 'features.tool_suggest': false, 'features.goals': false, 'features.sleep_tool': false, 'features.skill_search': false,
+  'features.code_mode_host': false, 'features.hooks': false, 'features.memories': false,
+  'agents.enabled': false,
+  web_search: 'disabled',
+} as const;
+
+export interface BeatMcpServerEntry {
+  url: string;
+  bearer_token_env_var: typeof BEAT_MCP_TOKEN_ENV;
+  enabled_tools: string[];
+  // beat の道具は Codex の側では聞かせない（中の runToolCall が beat の守りで決める）
+  default_tools_approval_mode: 'approve';
+  required: true;
+  startup_timeout_sec: number;
+  tool_timeout_sec: number;
+}
+export type BuildThreadConfig = typeof BUILD_LOCKDOWN & { mcp_servers: Record<string, BeatMcpServerEntry | { enabled: false }> };
+
+// userServers: 使う人の設定（と信頼した製品の .codex）にある MCP サーバーの名前。どれも、その会話だけ切る
+export function buildThreadConfig(url: string, toolNames: readonly string[], userServers: readonly string[]): BuildThreadConfig {
+  const off = Object.fromEntries(userServers.filter(name => name !== BEAT_MCP_SERVER).map(name => [name, { enabled: false as const }]));
+  return {
+    ...BUILD_LOCKDOWN,
+    mcp_servers: {
+      ...off,
+      [BEAT_MCP_SERVER]: {
+        url, bearer_token_env_var: BEAT_MCP_TOKEN_ENV, enabled_tools: [...toolNames], default_tools_approval_mode: 'approve', required: true,
+        startup_timeout_sec: BUILD_STARTUP_TIMEOUT_SEC, tool_timeout_sec: BUILD_TOOL_TIMEOUT_SEC,
+      },
+    },
+  };
+}
+
+// Build の回に来たら止める項目（Codex 自身のシェル・Web・画像・子の担当・動的な道具。切ってあるはずのもの）
+export const BUILD_FORBIDDEN_ITEMS: ReadonlySet<string> = new Set(['commandExecution', 'webSearch', 'collabAgentToolCall', 'subAgentActivity', 'dynamicToolCall', 'imageView', 'imageGeneration']);
+export const MCP_STARTUP_STATUS = 'mcpServer/startupStatus/updated';
 
 // turn/start は sandbox（モード）でなく sandboxPolicy（形）を取る。毎回の番にも許可の設定を渡す（番の上書きは次の番の既定にもなるため）
 export interface TurnStartParams extends Pick<PermissionParams, 'approvalPolicy' | 'approvalsReviewer' | 'sandboxPolicy'> {
@@ -77,6 +130,8 @@ export interface ClientMethods {
   'account/read': { params: { refreshToken: false }; result: unknown };
   'windowsSandbox/readiness': { params: undefined; result: unknown };
   'model/list': { params: { cursor?: string; limit: number }; result: unknown };
+  // Build の前に、切る MCP サーバーの名前だけを読む（値は読み捨てる。何も起こさない）
+  'config/read': { params: { includeLayers: false; cwd: string }; result: unknown };
   'thread/start': { params: ThreadStartParams; result: unknown };
   'thread/resume': { params: ThreadResumeParams; result: unknown };
   'turn/start': { params: TurnStartParams; result: unknown };
@@ -93,6 +148,8 @@ export interface FileChangeApprovalAnswer { decision: FileChangeDecision }
 // 求められた分だけ、その回だけ（scope は turn だけ。session は返さない）。何も足さないときは permissions が空
 export interface PermissionsApprovalAnswer { permissions: { network?: { enabled: boolean | null }; fileSystem?: JsonObject }; scope: 'turn' }
 export interface ElicitationDeclineAnswer { action: 'decline'; content: null; _meta: null }
+// Build で、beat の口の道具の呼び出しの確かめにだけ返す（中身は beat の runToolCall が決める）
+export interface ElicitationAcceptAnswer { action: 'accept'; content: null; _meta: null }
 export interface UserInputEmptyAnswer { answers: Record<string, never> }
 
 // ---- 受けるもの（app-server → beat）。形は信用せず、読む側が確かめる。ここは使う欄の名前だけ ----
