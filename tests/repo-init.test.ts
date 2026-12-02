@@ -82,6 +82,7 @@ test('git-default: 空のフォルダに main のリポジトリと最初のコ�
   if (result.kind !== 'created') return;
   assert.deepEqual(inits, [{ gitignore: true }]);
   assert.equal(result.gitignore, true);
+  assert.equal(result.indexSynced, true);
   assert.equal(r.git('symbolic-ref', 'HEAD'), 'refs/heads/main');
   assert.equal(r.count(), 1);
   assert.equal(r.git('rev-parse', 'HEAD'), result.first);
@@ -105,6 +106,7 @@ test('git-default: 最初の .gitignore は HELD_NAME と同じ名前を止め�
   for (const glob of HELD_GLOBS) assert.equal(FIRST_GITIGNORE.split('\n').includes(glob), true, glob);
   assert.equal(HELD_GLOBS.every(glob => HELD_NAME.test(glob.replaceAll('*', 'x'))), true);
   assert.equal(heldPath('src/secret-santa.ts'), false);
+  assert.equal(FIRST_GITIGNORE.includes('!'), false, '止める名前を外す行は書かない');
 });
 
 test('git-default: もうある .gitignore（秘密の行なし）は 1 バイトも変えず、秘密らしい名前のファイルは最初のコミットに入れない', { skip: !gitAvailable }, async t => {
@@ -317,18 +319,65 @@ test('git-default Build のあと: 変わっていれば今いる枝に 1 つ足
   assert.equal(r.count(), 2);
 });
 
-test('git-default Build のあと: 持ち主が自分で追っていた秘密の名前のファイルは、作業の木に残したまま次のコミットから外れる', { skip: !gitAvailable }, async t => {
+test('git-default Build のあと: 持ち主が自分で追っている秘密の名前のファイルは、持ち主の版のまま木に残す（消したことにしない・新しい中身も入れない）。追っていないものは足さない', { skip: !gitAvailable }, async t => {
   const r = rig(t);
-  r.put('.gitignore', 'logs/\n');
   r.put('a.txt');
   assert.equal((await r.ensure()).kind, 'created');
-  r.put('credentials.json', '{}\n');
-  r.git('add', '-f', 'credentials.json');
-  r.git('commit', '-q', '-m', 'owner adds it');
+  r.put('credentials.json', '{"v":1}\n');
+  r.put('.env.example', 'K=\n');
+  r.put('gone.pem', 'x\n');
+  r.git('add', '-f', 'credentials.json', '.env.example', 'gone.pem');
+  r.git('commit', '-q', '-m', 'owner adds them');
+  const owners = r.git('rev-parse', 'HEAD:credentials.json');
+  r.put('credentials.json', '{"v":2,"token":"new"}\n');
+  await removeDir(join(r.dir, 'gone.pem'));
+  r.put('secrets.yml', 'k: 1\n');
   r.put('b.txt');
   assert.equal((await r.commit()).kind, 'committed');
-  assert.deepEqual(r.tracked(), ['.gitignore', 'a.txt', 'b.txt']);
-  assert.equal(readFileSync(join(r.dir, 'credentials.json'), 'utf8'), '{}\n');
+  assert.deepEqual(r.tracked(), ['.env.example', '.gitignore', 'a.txt', 'b.txt', 'credentials.json']);
+  assert.equal(r.git('rev-parse', 'HEAD:credentials.json'), owners, '持ち主がコミットした版のまま');
+  assert.equal(readFileSync(join(r.dir, 'credentials.json'), 'utf8'), '{"v":2,"token":"new"}\n');
+  assert.equal(r.git('rev-list', '--all', '--objects').includes('secrets.yml'), false);
+  r.git('checkout', '-q', 'HEAD~1', '--', '.env.example');
+});
+
+test('git-default Build のあと: 木を作っているあいだに HEAD が別の枝へ移ったら、どの枝にも足さない', { skip: !gitAvailable }, async t => {
+  const r = rig(t);
+  r.put('a.txt');
+  assert.equal((await r.ensure()).kind, 'created');
+  const first = r.git('rev-parse', 'HEAD');
+  r.git('branch', 'other');
+  r.put('b.txt');
+  let switched = false;
+  const deny = Object.assign([] as string[], {
+    some: () => {
+      if (!switched) { r.git('symbolic-ref', 'HEAD', 'refs/heads/other'); switched = true; }
+      return false;
+    },
+  });
+  assert.deepEqual(await r.commit({ deny }), { kind: 'skipped', reason: 'moved' });
+  assert.equal(switched, true);
+  assert.equal(r.git('rev-parse', 'main'), first);
+  assert.equal(r.git('rev-parse', 'other'), first);
+});
+
+test('git-default Build のあと: .git/logs/HEAD がふつうのファイルでなければ作らない。タスクの ID の形でない文字は trailer に入れない', { skip: !gitAvailable }, async t => {
+  const r = rig(t);
+  r.put('a.txt');
+  assert.equal((await r.ensure()).kind, 'created');
+  const first = r.git('rev-parse', 'HEAD');
+  r.put('b.txt');
+  const log = join(r.dir, '.git', 'logs', 'HEAD');
+  const kept = readFileSync(log);
+  await removeDir(log);
+  mkdirSync(log);
+  assert.deepEqual(await r.commit(), { kind: 'skipped', reason: 'unsafe' });
+  assert.equal(r.git('rev-parse', 'main'), first);
+  await removeDir(log);
+  writeFileSync(log, kept);
+  assert.equal((await r.commit({ taskId: 'x\nSigned-off-by: someone <a@b>' })).kind, 'committed');
+  assert.equal(r.git('log', '-1', '--format=%(trailers)'), '');
+  assert.equal(r.git('log', '-1', '--format=%b'), '');
 });
 
 test('git-default Build のあと: 切り離された HEAD・beat/ の枝・取り込みの途中・印のコミットが祖先でない・印が無い → 作らず理由を返す', { skip: !gitAvailable }, async t => {

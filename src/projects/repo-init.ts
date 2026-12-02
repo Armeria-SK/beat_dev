@@ -10,9 +10,10 @@ export const FIRST_COMMIT_TIMEOUT_MS = 120_000;
 export const BUILD_COMMIT_TIMEOUT_MS = 30_000;
 export const MAX_COMMIT_FILE_BYTES = 50 * 1024 * 1024;
 export const FIRST_COMMIT_MESSAGE = 'beat: first commit (repository created by beat)';
-export const FIRST_GITIGNORE = `${['node_modules/', '.venv/', 'venv/', '__pycache__/', '.DS_Store', 'Thumbs.db', ...HELD_GLOBS, '!.env.example'].join('\n')}\n`;
+export const FIRST_GITIGNORE = `${['node_modules/', '.venv/', 'venv/', '__pycache__/', '.DS_Store', 'Thumbs.db', ...HELD_GLOBS].join('\n')}\n`;
 const HEADS = 'refs/heads/';
 const TITLE_MAX = 72;
+const TASK_ID = /^[0-9A-Za-z-]{1,64}$/u;
 
 export interface RepoMark { first: string | null }
 export const repoMarkKey = (projectId: string): string => `repo-by-beat:${projectId}`;
@@ -21,12 +22,12 @@ export const repoMark = (kv: KV, projectId: string): RepoMark | undefined => {
   return mark && typeof mark === 'object' && (mark.first === null || typeof mark.first === 'string') ? mark : undefined;
 };
 
-export type FirstCommit = { kind: 'committed'; first: string; skipped: string[] } | { kind: 'no_commit'; reason: 'timeout' | 'failed' | 'unsafe' | 'unavailable' };
+export type FirstCommit = { kind: 'committed'; first: string; skipped: string[]; indexSynced: boolean } | { kind: 'no_commit'; reason: 'timeout' | 'failed' | 'unsafe' | 'unavailable' };
 export type EnsureResult =
   | { kind: 'exists'; retried?: FirstCommit }
   | { kind: 'inside_repo'; above: string }
   | { kind: 'unavailable' }
-  | { kind: 'created'; gitignore: boolean; first: string; skipped: string[] }
+  | { kind: 'created'; gitignore: boolean; first: string; skipped: string[]; indexSynced: boolean }
   | { kind: 'created_no_commit'; gitignore: boolean; reason: 'timeout' | 'failed' | 'unsafe' | 'unavailable' }
   | { kind: 'failed'; leftover: boolean };
 
@@ -61,7 +62,7 @@ export interface BuildCommitInput {
   timeoutMs?: number;
 }
 
-const FILTER: TreeFilter = { exclude: heldPath, maxBytes: MAX_COMMIT_FILE_BYTES };
+const FILTER: TreeFilter = { hold: heldPath, maxBytes: MAX_COMMIT_FILE_BYTES };
 
 const lstatOf = (path: string): Stats | undefined | null => {
   try { return lstatSync(path, { throwIfNoEntry: false }); } catch { return null; }
@@ -81,7 +82,7 @@ function queued<T>(projectId: string, work: () => Promise<T>): Promise<T> {
 }
 
 function repoSafe(real: string, gitDir: string, ref: string): boolean {
-  if (!plainDir(lstatOf(gitDir)) || !gitDirSafe(gitDir, ref, false) || !plainFileOrNone(join(gitDir, 'index'))) return false;
+  if (!plainDir(lstatOf(gitDir)) || !gitDirSafe(gitDir, ref, false) || !plainFileOrNone(join(gitDir, 'index')) || !plainFileOrNone(join(gitDir, 'logs', 'HEAD'))) return false;
   const repo = inspectRepo(real);
   return repo.found && !repo.unreadable && repo.configOk;
 }
@@ -115,10 +116,9 @@ async function firstCommit(input: EnsureInput, real: string, gitDir: string): Pr
     if (!built) return end();
     const hash = (await git(['commit-tree', '--no-gpg-sign', built.tree, '-m', FIRST_COMMIT_MESSAGE]))?.trim();
     if (!hash) return end();
-    if (await git(['update-ref', '-m', FIRST_COMMIT_MESSAGE, ref, hash, '0'.repeat(hash.length)]) === null) return end();
+    if (await git(['update-ref', '--no-deref', '-m', FIRST_COMMIT_MESSAGE, ref, hash, '0'.repeat(hash.length)]) === null) return end();
     input.kv.setJson(repoMarkKey(input.projectId), { first: hash } satisfies RepoMark);
-    await syncIndex(git, gitDir, hash);
-    return { kind: 'committed', first: hash, skipped: built.large };
+    return { kind: 'committed', first: hash, skipped: built.large, indexSynced: await syncIndex(git, gitDir, hash) };
   } catch {
     return end();
   } finally {
@@ -174,7 +174,7 @@ async function ensure(input: EnsureInput): Promise<EnsureResult> {
   input.kv.setJson(repoMarkKey(input.projectId), { first: null } satisfies RepoMark);
   try { input.onInit?.({ gitignore }); } catch { /* 呼ぶ側の失敗で最初のコミットを止めない */ }
   const first = await firstCommit(input, real, gitDir);
-  return first.kind === 'committed' ? { kind: 'created', gitignore, first: first.first, skipped: first.skipped } : { kind: 'created_no_commit', gitignore, reason: first.reason };
+  return first.kind === 'committed' ? { kind: 'created', gitignore, first: first.first, skipped: first.skipped, indexSynced: first.indexSynced } : { kind: 'created_no_commit', gitignore, reason: first.reason };
 }
 
 export function ensureRepo(input: EnsureInput): Promise<EnsureResult> {
@@ -220,10 +220,11 @@ async function commitBuild(input: BuildCommitInput): Promise<BuildCommitResult> 
     if (!headTree) return end();
     if (headTree === built.tree) return { kind: 'unchanged' };
     const message = buildCommitMessage(input.title);
-    const hash = (await git(['commit-tree', '--no-gpg-sign', built.tree, '-p', head, '-m', message, '-m', `Beat-Task: ${input.taskId}`]))?.trim();
+    const hash = (await git(['commit-tree', '--no-gpg-sign', built.tree, '-p', head, '-m', message, ...(TASK_ID.test(input.taskId) ? ['-m', `Beat-Task: ${input.taskId}`] : [])]))?.trim();
     if (!hash) return end();
     if (IN_PROGRESS.some(name => lstatOf(join(gitDir, name)) !== undefined)) return skip('in_progress');
-    if (await git(['update-ref', '-m', message, ref, hash, head]) === null) {
+    if (await branchOf(git) !== ref) return session.timedOut() ? { kind: 'timeout' } : skip('moved');
+    if (await git(['update-ref', '--no-deref', '-m', message, ref, hash, head]) === null) {
       if (session.timedOut()) return { kind: 'timeout' };
       const now = (await git(['rev-parse', '--verify', '-q', `${ref}^{commit}`]))?.trim();
       return now === head ? end() : skip('moved');

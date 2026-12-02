@@ -71,7 +71,6 @@ export function gitDirSafe(gitDir: string, ref: string, freshLog: boolean): bool
 }
 
 function safePath(real: string, rel: string, seen: Map<string, boolean>): boolean {
-  if (isSecretPath(rel)) return false;
   let path = real;
   for (const part of rel.split('/')) {
     path = join(path, part);
@@ -89,7 +88,7 @@ function safePath(real: string, rel: string, seen: Map<string, boolean>): boolea
   return true;
 }
 
-export interface TreeFilter { exclude?: (rel: string) => boolean; maxBytes?: number }
+export interface TreeFilter { hold?: (rel: string) => boolean; maxBytes?: number }
 
 export async function stagingPlan(real: string, listed: readonly string[], deadline: number, deny: readonly string[] = [], filter: TreeFilter = {}): Promise<{ add: string[]; drop: string[]; large: string[] } | 'timeout'> {
   const seen = new Map<string, boolean>();
@@ -106,7 +105,8 @@ export async function stagingPlan(real: string, listed: readonly string[], deadl
     const abs = join(real, ...rel.split('/'));
     const st = lstatOf(abs);
     const ownRepo = st?.isDirectory() === true && lstatOf(join(abs, '.git')) !== undefined;
-    if (st === undefined || !safePath(real, rel, seen) || (st?.isDirectory() === true && !ownRepo) || deny.some(dir => isInside(dir, abs)) || filter.exclude?.(rel) === true) drop.push(rel);
+    if (st === undefined || (!filter.hold && isSecretPath(rel)) || !safePath(real, rel, seen) || (st?.isDirectory() === true && !ownRepo) || deny.some(dir => isInside(dir, abs))) drop.push(rel);
+    else if (filter.hold?.(rel) === true) continue;
     else if (filter.maxBytes !== undefined && st?.isFile() === true && st.size > filter.maxBytes) large.push(rel);
     else add.push(rel);
   }

@@ -386,7 +386,7 @@ test('6-0 控え: 候補を見分けるあいだも時間の上限を守る', as
   writeFileSync(join(dir, 'big.bin'), Buffer.alloc(9));
   const listed = ['a.txt', 'credentials.json', 'big.bin'];
   assert.deepEqual(await stagingPlan(dir, listed, Date.now() + 10_000), { add: listed, drop: [], large: [] }, '引数を渡さなければ今までどおり');
-  assert.deepEqual(await stagingPlan(dir, listed, Date.now() + 10_000, [], { exclude: name => name === 'credentials.json', maxBytes: 8 }), { add: ['a.txt'], drop: ['credentials.json'], large: ['big.bin'] });
+  assert.deepEqual(await stagingPlan(dir, listed, Date.now() + 10_000, [], { hold: name => name === 'credentials.json', maxBytes: 8 }), { add: ['a.txt'], drop: [], large: ['big.bin'] }, '名前で止めるものは足しも外しもしない');
 });
 
 for (const name of ['commondir', 'gitdir']) {
