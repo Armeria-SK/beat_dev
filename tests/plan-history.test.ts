@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { builtinTools } from '../src/app.ts';
 import type { StopReason, ToolCall } from '../src/engine/types.ts';
+import { pendingDecided } from '../src/tasks/pending-wake.ts';
+import type { PendingChange } from '../src/pending/store.ts';
 import { fakeModel, settled, startApp } from './app-setup.ts';
 import { reply, tempDir, type Script, withLoad } from './helpers.ts';
 
@@ -190,4 +192,57 @@ test('plan-history: a Build recorded before the task ID was kept falls back to "
   await s.put('# Plan two');
   const list = await s.plans();
   assert.deepEqual(list.map(p => [p.n, p.build_task_id]), [[1, null], [2, null]], 'done: plan 2, the old row has no task ID');
+});
+
+test('plan-history: the Retry answer to a stuck question of an earlier plan\'s Build is refused (409), and the question stays open', async t => {
+  const s = await setup(t);
+  const task = await s.first();
+  s.finish(task.id, 'failed');
+  const asked = s.app.questions.add({ kind: 'stuck', projectId: s.shop.id, taskId: task.id, question: 'Build made no progress', options: ['Retry', 'Leave it'], chosen: 1 });
+  await s.put('# Plan two');
+  const retry = await s.json(`/api/questions/${asked.id}/answer`, 'POST', { choice: 0 });
+  assert.deepEqual([retry.status, retry.body.code], [409, 'task.error.build_sealed']);
+  assert.equal(s.app.tasks.get(task.id)!.status, 'failed');
+  assert.equal(s.app.questions.get(asked.id)!.status, 'open');
+  const leave = await s.json(`/api/questions/${asked.id}/answer`, 'POST', { choice: 1 });
+  assert.equal(leave.status, 200, JSON.stringify(leave.body));
+});
+
+test('plan-history: an earlier failed Build of the same plan is sealed too, although the history row names the later Build', async t => {
+  const s = await setup(t);
+  const t1 = await s.first();
+  s.finish(t1.id, 'failed');
+  await s.json(`/api/projects/${s.shop.id}/acceptance/edit`, 'POST', { baseVersion: 1, ops: [{ op: 'add', item: { result: 'Second try', check: { kind: 'look' } } }] });
+  const t2 = (await s.build()).body.task as { id: string };
+  assert.equal((await s.plans()).length, 1, 'the second Build was of the same plan 1');
+  s.finish(t2.id, 'done');
+  await s.put('# Plan two');
+  assert.equal((await s.plans())[0]!.build_task_id, t2.id);
+  const retry = await s.json(`/api/tasks/${t1.id}/run-now`, 'POST', {});
+  assert.deepEqual([retry.status, retry.body.code], [409, 'task.error.build_sealed']);
+  assert.equal(s.app.tasks.get(t1.id)!.status, 'failed');
+});
+
+test('plan-history: the Build of an older history row without a task ID is sealed too', async t => {
+  const s = await setup(t);
+  const task = await s.first();
+  s.app.kv.delete(`plan-build-task:${s.shop.id}:${s.conv}`);
+  s.finish(task.id, 'failed');
+  await s.put('# Plan two');
+  assert.equal((await s.plans())[0]!.build_task_id, null);
+  const retry = await s.json(`/api/tasks/${task.id}/run-now`, 'POST', {});
+  assert.deepEqual([retry.status, retry.body.code], [409, 'task.error.build_sealed']);
+});
+
+test('plan-history: a Pending item that fails after an earlier plan\'s Build was done does not reopen it; the Build gets a note', async t => {
+  const s = await setup(t);
+  const task = await s.first();
+  s.app.tasks.finish(task.id, 'done', 'built', 'beat');
+  await s.put('# Plan two');
+  const lines: string[] = [];
+  pendingDecided({ db: s.app.db, tasks: s.app.tasks, pending: s.app.pending, now: s.app.now, language: () => 'en', log: line => lines.push(line) }, { id: 41, status: 'failed', taskId: task.id } as unknown as PendingChange);
+  assert.equal(s.app.tasks.get(task.id)!.status, 'done');
+  const note = s.app.db.prepare("SELECT content AS note FROM task_events WHERE task_id = ? AND kind = 'skipped'").get(task.id) as { note: string } | undefined;
+  assert.match(note?.note ?? '', /#41 .*newer plan/u);
+  assert.match(lines.join('\n'), /newer plan was started/u);
 });

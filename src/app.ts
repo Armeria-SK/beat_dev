@@ -380,6 +380,7 @@ export class App {
     };
     this.tasks.closePending = taskId => { this.pending.withdrawTask(taskId, pendingText('en', 'withdrawn_task_finished')); };
     this.tasks.waitReasonOf = task => this.worker.waitReason(task);
+    this.tasks.sealedBuild = task => task.project_id !== null && task.created_in_conversation !== null && this.plans.sealedBuild(task.project_id, task.created_in_conversation, task.created_at);
     this.tasks.secrets = () => this.registry.secrets();
     this.tasks.stopRun = taskId => { this.kv.delete(splitKey(taskId)); return this.worker.stopTask(taskId); };
     this.tasks.deliver = (conversationId, text, fetched) => this.engine.addNote(conversationId, text, fetched);

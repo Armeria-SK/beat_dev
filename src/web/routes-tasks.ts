@@ -207,14 +207,9 @@ export function registerTaskRoutes(router: Router, app: App): void {
     sendJson(res, 200, { task: view(app.tasks.get(task.id) ?? task) });
   });
 
-  const refuseSealedBuild = (task: Task): void => {
-    if (task.project_id !== null && task.created_in_conversation && app.plans.sealedBuild(task.project_id, task.created_in_conversation, task.id)) throw new TaskError('error.build_sealed');
-  };
-
   router.add('POST', '/api/tasks/:id/run-now', ({ res, params }) => {
     let task = ownerTask(params[0]!);
     try {
-      refuseSealedBuild(task);
       if (task.status === 'running') throw new TaskError('error.running');
       if (task.status === 'waiting') throw new TaskError(task.waiting_kind === 'approval' ? 'error.waiting_pending' : 'error.waiting_answer');
       if (task.status === 'scheduled') {
@@ -280,7 +275,6 @@ export function registerTaskRoutes(router: Router, app: App): void {
   router.add('POST', '/api/tasks/:id/uncancel', ({ res, params }) => {
     const task = ownerTask(params[0]!);
     try {
-      refuseSealedBuild(task);
       const restored = app.tasks.uncancel(task.id, 'user');
       app.kv.delete(splitKey(task.id));
       sendJson(res, 200, { task: view(restored) });
