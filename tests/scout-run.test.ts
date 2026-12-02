@@ -439,12 +439,11 @@ test('scout: an owner task that can start now stops the scout run, one held by t
   assert.equal(s.scoutRows()[0]!.status, 'running', 'held by the hourly cap: the scout keeps going');
   assert.equal(s.app.worker.status().runningAll.some(run => run.kind === 'scout'), true);
   s.app.worker.requestRun(task.id);
-  await s.app.worker.tick();
+  s.adapter().scripts.push(toolCall('task_complete', { summary: 'ok', notify: false }));
+  assert.equal(await s.app.worker.tick(), 'ran', 'no worker cap: the owner task starts while the scout is being stopped');
   await running;
   assert.equal(s.scoutRows()[0]!.status, 'cancelled');
   assert.match(s.scoutRows()[0]!.result_summary ?? '', /owner approved or asked for/u);
-  s.adapter().scripts.push(toolCall('task_complete', { summary: 'ok', notify: false }));
-  await s.app.worker.tick();
   assert.equal(s.app.tasks.get(task.id)!.status, 'done');
 });
 
@@ -933,7 +932,7 @@ test('scout: over the hourly cap, a plain owner task lets a running scout go on,
 });
 
 test('scout: over the hourly cap, no scout starts while a Build child waits for a free provider slot; it starts once the Build work is gone', async t => {
-  const s = await setup(t, { scout: ['c'], edit: c => { c.worker.maxRunsPerHour = 1; c.worker.maxParallel = 2; c.providers[0]!.maxParallel = 1; } });
+  const s = await setup(t, { scout: ['c'], edit: c => { c.worker.maxRunsPerHour = 1; c.providers[0]!.maxParallel = 1; } });
   fillHour(s);
   const build = s.app.tasks.create({ title: 'Build: other', origin: 'user', actor: 'user', acceptanceItems: ['A-1'] });
   const held = gate();

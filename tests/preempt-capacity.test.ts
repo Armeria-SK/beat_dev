@@ -68,7 +68,7 @@ function silent(): Script {
 const reviewOn = (c: AppConfig): void => { c.memory.review = true; c.memory.reviewIdleMinutes = 1440; };
 
 // split: 会話の鎖は cloud（先頭）→ local、裏の鎖は local だけ（会話の鎖の後ろに、裏の実行と同じ提供元がある形）
-async function setup(t: { after: (fn: () => void) => void }, options: { providerMax: number; workerMax?: number; split?: boolean; edit?: (c: AppConfig) => void }) {
+async function setup(t: { after: (fn: () => void) => void }, options: { providerMax: number; split?: boolean; edit?: (c: AppConfig) => void }) {
   const paths = resolvePaths(tempDir(t));
   mkdirSync(paths.data, { recursive: true });
   const config = testConfig();
@@ -88,7 +88,6 @@ async function setup(t: { after: (fn: () => void) => void }, options: { provider
     config.routing = { chat: ['m'], background: ['m'], retriesPerModel: 0 };
   }
   config.memory.review = false;
-  config.worker.maxParallel = options.workerMax ?? 2;
   options.edit?.(config);
   writeFileSync(paths.config, JSON.stringify(config));
   const clock = { now: Date.parse('2026-11-25T20:00:00Z') };

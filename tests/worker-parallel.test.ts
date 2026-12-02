@@ -79,7 +79,7 @@ function hang(): Script {
 // 振り返りを有効にする（きっかけは手で積むので、会話の途切れでは勝手に積まれないようにする）
 const reviewOn = (c: AppConfig): void => { c.memory.review = true; c.memory.reviewIdleMinutes = 1440; };
 
-async function setup(t: { after: (fn: () => void) => void }, options: { workerMax: number; providerMax: number; timers?: boolean; edit?: (c: AppConfig) => void }) {
+async function setup(t: { after: (fn: () => void) => void }, options: { providerMax: number; timers?: boolean; edit?: (c: AppConfig) => void }) {
   const paths = resolvePaths(tempDir(t));
   mkdirSync(paths.data, { recursive: true });
   const config = testConfig();
@@ -87,7 +87,6 @@ async function setup(t: { after: (fn: () => void) => void }, options: { workerMa
   config.models = [{ id: 'm', provider: 'fake', model: 'x', contextLength: 65536, maxOutputTokens: 1024, vision: false }];
   config.routing = { chat: ['m'], background: ['m'], retriesPerModel: 0 };
   config.memory.review = false;
-  config.worker.maxParallel = options.workerMax;
   options.edit?.(config);
   writeFileSync(paths.config, JSON.stringify(config));
   const clock = { now: Date.parse('2026-11-04T20:00:00Z') };
@@ -103,30 +102,25 @@ async function setup(t: { after: (fn: () => void) => void }, options: { workerMa
   return { app, adapter: () => adapter, clock, userTask };
 }
 
-test('worker.maxParallel が 2 なら、2 件のタスクが同時に動く', async t => {
-  const s = await setup(t, { workerMax: 2, providerMax: 2 });
-  const a = s.userTask('A');
-  const b = s.userTask('B');
-  const g1 = gated();
-  const g2 = gated();
-  s.adapter().scripts.push(g1.script, g2.script);
-  const t1 = s.app.worker.tick();
-  const t2 = s.app.worker.tick();
-  await waitFor(() => s.adapter().calls.length === 2, '2 件が同時に始まる');
-  assert.equal(s.app.tasks.get(a.id)!.status, 'running');
-  assert.equal(s.app.tasks.get(b.id)!.status, 'running');
+test('ワーカーに同時の数の上限は無い: 提供元に空きがあれば、5 件のタスクが同時に動く（前の設定の上限 4 を越える）', async t => {
+  const s = await setup(t, { providerMax: 5 });
+  const tasks = ['A', 'B', 'C', 'D', 'E'].map(title => s.userTask(title));
+  const gates = tasks.map(() => gated());
+  s.adapter().scripts.push(...gates.map(g => g.script));
+  const ticks = tasks.map(() => s.app.worker.tick());
+  await waitFor(() => s.adapter().calls.length === 5, '5 件が同時に始まる');
+  for (const task of tasks) assert.equal(s.app.tasks.get(task.id)!.status, 'running');
   const status = s.app.worker.status();
-  assert.equal(status.runningAll.length, 2);
+  assert.equal(status.runningAll.length, 5);
   assert.equal(status.running?.runId, status.runningAll[0]!.runId, '先頭は今までの running と同じ');
-  g1.release(); g2.release();
-  assert.deepEqual(await Promise.all([t1, t2]), ['ran', 'ran']);
-  assert.equal(s.app.tasks.get(a.id)!.status, 'done');
-  assert.equal(s.app.tasks.get(b.id)!.status, 'done');
+  for (const g of gates) g.release();
+  assert.deepEqual(await Promise.all(ticks), ['ran', 'ran', 'ran', 'ran', 'ran']);
+  for (const task of tasks) assert.equal(s.app.tasks.get(task.id)!.status, 'done');
   assert.equal(s.app.worker.status().runningAll.length, 0);
 });
 
 test('提供元の maxParallel が 1 なら、ワーカーの枠が空いていても 2 件目を始めない', async t => {
-  const s = await setup(t, { workerMax: 2, providerMax: 1 });
+  const s = await setup(t, { providerMax: 1 });
   s.userTask('A');
   const b = s.userTask('B');
   const g1 = gated();
@@ -141,30 +135,15 @@ test('提供元の maxParallel が 1 なら、ワーカーの枠が空いてい�
   assert.equal(await s.app.worker.tick(), 'ran', '空けば 2 件目が動く');
 });
 
-test('既定の 1 では、動いている最中の 2 回目の tick は busy（今までと同じ）', async t => {
-  const s = await setup(t, { workerMax: 1, providerMax: 2 });
-  s.userTask('A');
-  s.userTask('B');
-  const g1 = gated();
-  s.adapter().scripts.push(g1.script);
-  const t1 = s.app.worker.tick();
-  await waitFor(() => s.adapter().calls.length === 1, '1 件目が始まる');
-  assert.equal(await s.app.worker.tick(), 'busy');
-  assert.equal(s.adapter().calls.length, 1);
-  assert.equal(s.app.worker.status().runningAll.length, 1);
-  g1.release();
-  assert.equal(await t1, 'ran');
-});
-
 test('自動で動くとき、枠が残っていれば続けて始め、1 件終わると空いた枠で次が始まる', async t => {
-  const s = await setup(t, { workerMax: 2, providerMax: 2, timers: true });
+  const s = await setup(t, { providerMax: 2, timers: true });
   s.userTask('A'); s.userTask('B'); s.userTask('C');
   const g = [gated(), gated(), gated()];
   s.adapter().scripts.push(...g.map(x => x.script));
   s.app.worker.start();
   await waitFor(() => s.adapter().calls.length === 2, '手で tick しなくても 2 件が始まる');
   await new Promise(r => setTimeout(r, 150));
-  assert.equal(s.adapter().calls.length, 2, '枠は 2 つまで');
+  assert.equal(s.adapter().calls.length, 2, '提供元の枠は 2 つまで');
   g[0]!.release();
   await waitFor(() => s.adapter().calls.length === 3, '終わった枠に 3 件目が入る');
   g[1]!.release(); g[2]!.release();
@@ -172,7 +151,7 @@ test('自動で動くとき、枠が残っていれば続けて始め、1 件終
 });
 
 test('提供元が満杯でも、自動で動くなら、1 件終わった合図で待っていた 2 件目が始まる', async t => {
-  const s = await setup(t, { workerMax: 2, providerMax: 1, timers: true });
+  const s = await setup(t, { providerMax: 1, timers: true });
   s.userTask('A');
   const b = s.userTask('B');
   const g = [gated(), gated()];
@@ -189,7 +168,7 @@ test('提供元が満杯でも、自動で動くなら、1 件終わった合図
 });
 
 test('「今すぐ実行」は、提供元が満杯のあいだ待ち、空いたら始まる', async t => {
-  const s = await setup(t, { workerMax: 2, providerMax: 1 });
+  const s = await setup(t, { providerMax: 1 });
   s.userTask('A');
   const b = s.userTask('B');
   const g = [gated(), gated()];
@@ -209,7 +188,7 @@ test('「今すぐ実行」は、提供元が満杯のあいだ待ち、空い�
 });
 
 test('stopTask は、止めると言われたタスクの実行だけを止める', async t => {
-  const s = await setup(t, { workerMax: 2, providerMax: 2 });
+  const s = await setup(t, { providerMax: 2 });
   const a = s.userTask('A');
   const b = s.userTask('B');
   s.adapter().scripts.push(hang(), hang());
@@ -226,7 +205,7 @@ test('stopTask は、止めると言われたタスクの実行だけを止め�
 });
 
 test('1 時間の上限は、並列で動いている分も合計で数える', async t => {
-  const s = await setup(t, { workerMax: 3, providerMax: 3, edit: c => { c.worker.maxRunsPerHour = 2; } });
+  const s = await setup(t, { providerMax: 3, edit: c => { c.worker.maxRunsPerHour = 2; } });
   s.userTask('A'); s.userTask('B'); const c = s.userTask('C');
   const g1 = gated(); const g2 = gated();
   s.adapter().scripts.push(g1.script, g2.script);
@@ -237,12 +216,6 @@ test('1 時間の上限は、並列で動いている分も合計で数える', 
   assert.equal(s.app.tasks.get(c.id)!.status, 'ready');
   g1.release(); g2.release();
   await Promise.all([t1, t2]);
-});
-
-test('worker.maxParallel は 1〜4 だけ受け付ける', async t => {
-  for (const bad of [0, 5]) {
-    await assert.rejects(() => setup(t, { workerMax: bad, providerMax: 1 }));
-  }
 });
 
 type Rig = Awaited<ReturnType<typeof setup>>;
@@ -257,7 +230,7 @@ async function chat(s: Rig, conversationId: string, text: string): Promise<void>
 const jobOf = (s: Rig, id: number) => s.app.reviews.get(id)!;
 
 test('並列 2 でも、同じ会話の振り返りは同時に 2 本動かさない。別の会話の分は飛ばされずに先へ進む', async t => {
-  const s = await setup(t, { workerMax: 2, providerMax: 2, edit: reviewOn });
+  const s = await setup(t, { providerMax: 2, edit: reviewOn });
   await chat(s, 'c1', '来週から大阪に出張です');
   await chat(s, 'c2', '犬を飼い始めました');
   s.app.engine.lastUserActivity = 0;
@@ -287,7 +260,7 @@ test('並列 2 でも、同じ会話の振り返りは同時に 2 本動かさ�
 });
 
 test('道具を実行している最中の裏の実行（limiter の枠を返したあと）も、動いている数に入る', async t => {
-  const s = await setup(t, { workerMax: 2, providerMax: 1 });
+  const s = await setup(t, { providerMax: 1 });
   let entered!: () => void;
   const toolStarted = new Promise<void>(resolve => { entered = resolve; });
   let leave!: () => void;
@@ -315,7 +288,7 @@ test('道具を実行している最中の裏の実行（limiter の枠を返し
 });
 
 test('振り返りも、先に使う提供元が満杯なら始めず（claim せず）実行待ちのまま、空けば始まる', async t => {
-  const s = await setup(t, { workerMax: 2, providerMax: 1, edit: reviewOn });
+  const s = await setup(t, { providerMax: 1, edit: reviewOn });
   await chat(s, 'c1', '来週から大阪に出張です');
   s.app.engine.lastUserActivity = 0;
   const job = s.app.reviews.enqueue('manual', 'manual:c1', { conversationId: 'c1', kind: 'skill' })!;
@@ -340,7 +313,7 @@ test('振り返りも、先に使う提供元が満杯なら始めず（claim �
 });
 
 test('会話の送信で動いている 2 本の振り返りが止められたら、どちらも実行待ちに戻り、見た位置は進めず、あとでやり直す', async t => {
-  const s = await setup(t, { workerMax: 2, providerMax: 2, edit: c => { reviewOn(c); c.worker.maxRunsPerHour = 100; } });
+  const s = await setup(t, { providerMax: 2, edit: c => { reviewOn(c); c.worker.maxRunsPerHour = 100; } });
   await chat(s, 'c1', '来週から大阪に出張です');
   await chat(s, 'c2', '犬を飼い始めました');
   s.app.engine.lastUserActivity = 0;
@@ -381,7 +354,7 @@ test('会話の送信で動いている 2 本の振り返りが止められた�
 });
 
 test('会話の送信は、同じ提供元で動いているタスクと振り返りの両方を止める（タスクは実行待ちへ、振り返りは積み直し）', async t => {
-  const s = await setup(t, { workerMax: 2, providerMax: 2, edit: reviewOn });
+  const s = await setup(t, { providerMax: 2, edit: reviewOn });
   await chat(s, 'c1', '来週から大阪に出張です');
   const a = s.userTask('A');
   s.app.engine.lastUserActivity = 0;
@@ -410,7 +383,7 @@ test('会話の送信は、同じ提供元で動いているタスクと振り�
 });
 
 test('「今すぐ実行」が提供元の空き待ちのとき、1 時間の上限の知らせは出さない（上限を待つ別のタスクがあれば出す）', async t => {
-  const s = await setup(t, { workerMax: 2, providerMax: 1, edit: c => { c.worker.maxRunsPerHour = 1; } });
+  const s = await setup(t, { providerMax: 1, edit: c => { c.worker.maxRunsPerHour = 1; } });
   s.userTask('A');
   const b = s.userTask('B');
   const g1 = gated();

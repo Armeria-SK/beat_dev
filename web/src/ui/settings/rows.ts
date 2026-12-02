@@ -22,7 +22,7 @@ export const CATEGORIES: readonly Category[] = [
   { id: 'permissions', group: 'agent', icon: 'shield', label: 'ui.set.cat.permissions',
     rows: ['ui.set.perm.title', 'ui.set.perm.allow', 'ui.set.perm.ask', 'ui.set.perm.deny', 'ui.set.rules.title'] },
   { id: 'background', group: 'agent', icon: 'refresh', label: 'ui.set.cat.background',
-    rows: ['ui.set.bg.on', 'ui.set.bg.perHour', 'ui.set.bg.parallel'] },
+    rows: ['ui.set.bg.on', 'ui.set.bg.perHour'] },
   { id: 'research', group: 'agent', icon: 'search', label: 'ui.set.cat.research',
     rows: ['ui.set.rs.when', 'ui.set.rs.mode', 'ui.set.rs.model', 'ui.set.rs.candidates', 'ui.set.rs.searches', 'ui.set.rs.fetches', 'ui.set.rs.minutes', 'ui.set.rs.askLanguage', 'ui.set.rs.prefer', 'ui.set.rs.avoid', 'ui.set.rs.columns'] },
   { id: 'folders', group: 'computer', icon: 'folder', label: 'ui.set.cat.folders',

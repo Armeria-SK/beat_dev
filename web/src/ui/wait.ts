@@ -1,7 +1,7 @@
 import type { WaitReason } from '../api.ts';
 import { formatDateTimeSmart, t } from '../i18n/index.ts';
 
-const COPY = { cap: 'ui.wait.copy.cap', not_git: 'ui.wait.copy.not_git', off: 'ui.wait.copy.off', single: 'ui.wait.copy.single', ran_main: 'ui.wait.copy.ran_main' } as const;
+const COPY = { cap: 'ui.wait.copy.cap', not_git: 'ui.wait.copy.not_git', off: 'ui.wait.copy.off', ran_main: 'ui.wait.copy.ran_main' } as const;
 
 export function waitText(reason: WaitReason, now = Date.now()): string {
   switch (reason.kind) {

@@ -297,10 +297,10 @@ export interface TaskEvent { id: number; kind: string; actor: string; content: s
 export interface WorkerRun { kind: 'task' | 'review' | 'scout'; reviewKind?: 'memory' | 'skill'; taskId: string | null; runId: string; title: string }
 export type WaitReason = { kind: 'owner' } | { kind: 'off' } | { kind: 'paused' } | { kind: 'chat' } | { kind: 'budget'; at: number }
   | { kind: 'children'; ids: string[]; title: string; at: number | null }
-  | { kind: 'product'; by: string; title: string; pending: number[]; hold?: 'build' | 'changes'; at?: number; question?: true; copy?: 'off' | 'single' | 'ran_main' | 'not_git' | 'cap' } | { kind: 'slots' } | { kind: 'no_provider' };
+  | { kind: 'product'; by: string; title: string; pending: number[]; hold?: 'build' | 'changes'; at?: number; question?: true; copy?: 'off' | 'ran_main' | 'not_git' | 'cap' } | { kind: 'slots' } | { kind: 'no_provider' };
 export interface WorkerStatus {
   enabled: boolean; paused: boolean;
-  running: WorkerRun | null; runningAll: WorkerRun[]; maxParallel: number; nextWakeAt: number | null; runsLastHour: number; maxRunsPerHour: number;
+  running: WorkerRun | null; runningAll: WorkerRun[]; nextWakeAt: number | null; runsLastHour: number; maxRunsPerHour: number;
   judgeOff?: boolean;
   // 提供元のモデルが 1 つも無い（実行役のモデルだけ・何も無い）。無いと、Build・定期の仕事・考える役・調べもの・裏の作業は動かない
   noProvider?: boolean;

@@ -66,7 +66,6 @@ const REASONS: Array<[WaitReason, string]> = [
   [{ kind: 'product', by: 't9', title: 'Fix the cache', pending: [], hold: 'changes', question: true }, 'waiting for Fix the cache to finish · it started in the product folder first · it is waiting for your answer to its question'],
   [{ kind: 'product', by: 't9', title: 'Fix the cache', pending: [], hold: 'changes', at: AT }, `waiting for Fix the cache to finish · it started in the product folder first · it runs again at ${formatDateTimeSmart(AT)}`],
   [{ kind: 'product', by: 't9', title: 'Fix the cache', pending: [], hold: 'changes' }, 'waiting for Fix the cache to finish · it started in the product folder first'],
-  [{ kind: 'product', by: 't9', title: 'Fix the cache', pending: [], copy: 'single' }, 'another task of this product is running: Fix the cache · only one task runs at a time (worker.maxParallel is 1)'],
   [{ kind: 'slots' }, 'waiting for running work to finish'],
 ];
 
@@ -129,7 +128,7 @@ test('ui/PlanPane（DOM）: the pill stays "Queued" and the reason is a meta lin
 });
 
 const worker = (waits: Record<string, WaitReason>): WorkerStatus => ({
-  enabled: false, paused: true, running: null, runningAll: [], maxParallel: 1, nextWakeAt: null, runsLastHour: 0, maxRunsPerHour: 6, waiting: waits,
+  enabled: false, paused: true, running: null, runningAll: [], nextWakeAt: null, runsLastHour: 0, maxRunsPerHour: 6, waiting: waits,
 });
 const project = { id: PRODUCT, name: 'Parser' } as Project;
 
