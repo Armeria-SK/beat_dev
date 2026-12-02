@@ -3,9 +3,10 @@
 // task_run_now は worker.requestRun を使わない（1 時間の上限・Build の仲間の上限を飛ばさず、持ち主の Run now の印を付けない）
 import { Type } from '@sinclair/typebox';
 import { transaction } from '../../db/database.ts';
+import { KV } from '../../db/kv.ts';
 import { languageOf } from '../../shared/language.ts';
 import { toolText } from '../../shared/messages/tools.ts';
-import { MESSAGE_EVENT, type Task } from '../../tasks/store.ts';
+import { MESSAGE_EVENT, NOTICE_KV, SEND_MARK_EVENT, type Task, type TaskStore } from '../../tasks/store.ts';
 import type { ToolContext, ToolDef, ToolOutput } from '../types.ts';
 import { conversationTask, NotHere, notHere, stateText, taskFail, taskStore } from './task-status.ts';
 
@@ -14,6 +15,29 @@ const STATUSES = ['inbox', 'ready', 'running', 'waiting', 'scheduled', 'done', '
 const isTemplate = (task: Task): boolean => task.cron !== null && task.parent_id === null;
 const isBuild = (task: Task): boolean => task.acceptance_items !== null && task.spawned_by === null;
 const short = (task: Task): string => task.id.slice(0, 8);
+const BUILD_DEPTH = 8;
+
+// 終わった Build の中のタスクか（Build そのものか、spawned_by をたどった元が終わった Build）。Q3 の「終わった Build」は子も含む
+function finishedBuild(s: TaskStore, task: Task): boolean {
+  let root = task;
+  for (let depth = 0; root.spawned_by !== null && depth < BUILD_DEPTH; depth++) {
+    const up = s.get(root.spawned_by);
+    if (!up) break;
+    root = up;
+  }
+  return isBuild(root) && FINISHED.includes(root.status);
+}
+
+// 持ち主の答えを待つ開いた質問（止める質問か、行き詰まり・確かめの失敗）。開き直すとこれを AI が決めることになるので断る
+function openOwnerQuestion(ctx: ToolContext, taskId: string): number | undefined {
+  const row = ctx.services!.db.prepare("SELECT id FROM questions WHERE task_id = ? AND status = 'open' AND (blocking = 1 OR kind IN ('stuck', 'check_failed')) ORDER BY id DESC LIMIT 1").get(taskId) as { id: number } | undefined;
+  return row?.id;
+}
+
+const ownerQuestion = (task: Task, ctx: ToolContext): ToolOutput | undefined => {
+  const question = openOwnerQuestion(ctx, task.id);
+  return question === undefined ? undefined : fail(toolText(languageOf(ctx.config), 'task_control.question', { id: short(task), question }));
+};
 
 // 会話が外の文を読んだか。DB の印を待たず、この実行の印と会話の印をその場で見る。外の実行役に結ばれた会話（Claude Code・Codex）は中身が見えないので、いつも読んだ扱い
 export function chatTainted(ctx: ToolContext): boolean {
@@ -67,6 +91,9 @@ export const taskStop: ToolDef<{ id: string }> = {
       const language = languageOf(ctx.config);
       if (task.status === 'inbox') return fail(toolText(language, 'task_control.proposal', { id: short(task) }));
       if (FINISHED.includes(task.status)) return { content: toolText(language, 'task_stop.already', { id: short(task), status: statusText(task, ctx) }) };
+      const asked = task.status === 'waiting' && task.waiting_kind === 'question' ? ownerOnlyWait(task, ctx) : ownerQuestion(task, ctx);
+      if (asked) return asked;
+      new KV(ctx.services!.db).set(`${NOTICE_KV}${task.id}`, 'cancelled');
       let stopped = false;
       try { s.finish(task.id, 'cancelled', toolText(language, 'task_stop.summary'), 'beat', ctx.runId); } finally { stopped = s.stopRun?.(task.id) ?? false; }
       return { content: toolText(language, 'task_stop.done', { id: short(task), title: task.title, was: stopped ? toolText(language, 'task_stop.was_running') : '' }) };
@@ -95,16 +122,21 @@ export const taskSend: ToolDef<{ id: string; message: string }> = {
       const id = short(task);
       const refused = ownerOnlyWait(task, ctx);
       if (refused) return refused;
+      const asked = ownerQuestion(task, ctx);
+      if (asked) return asked;
       if (isTemplate(task)) return fail(toolText(language, 'task_send.template', { id }));
       const finished = FINISHED.includes(task.status);
       if (finished && task.status === 'cancelled' && s.cancelledBy(task.id) !== 'beat') return fail(toolText(language, 'task_send.owner_cancelled', { id }));
-      if (finished && isBuild(task)) return fail(toolText(language, 'task_send.build_finished', { id }));
+      if (finishedBuild(s, task)) return fail(toolText(language, 'task_send.build_finished', { id }));
       if (task.status === 'done' && task.check_state === 'awaiting') return fail(toolText(language, 'task_send.awaiting_check', { id }));
       const tainted = chatTainted(ctx);
       transaction(ctx.services!.db, () => {
         if (finished) s.reopen(task.id, 'beat');
         s.event(task.id, MESSAGE_EVENT, 'beat', input.message, ctx.runId);
-        if (tainted) s.markUntrusted(task.id, 'beat', toolText(language, 'task_send.event_untrusted'));
+        if (tainted) {
+          s.markUntrusted(task.id, 'beat', toolText(language, 'task_send.event_untrusted'));
+          s.event(task.id, SEND_MARK_EVENT, 'beat', null, ctx.runId);
+        }
       });
       const after = s.get(task.id) ?? task;
       let content: string;
@@ -140,6 +172,7 @@ export const taskRunNow: ToolDef<{ id: string }> = {
       const id = short(task);
       const refused = ownerOnlyWait(task, ctx);
       if (refused) return refused;
+      if (finishedBuild(s, task)) return fail(toolText(language, 'task_send.build_finished', { id }));
       if (task.status === 'running') return { content: toolText(language, 'task_run_now.running', { id }) };
       if (task.status === 'waiting') return fail(toolText(language, 'task_run_now.waiting', { id, state: stateText(task, ctx) }));
       if (FINISHED.includes(task.status)) return fail(toolText(language, 'task_run_now.finished', { id, status: statusText(task, ctx) }));

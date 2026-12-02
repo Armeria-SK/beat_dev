@@ -138,6 +138,9 @@ export const TASK_KV_PREFIXES = ['task-split:', 'task-idle:', 'created:task:', O
 export const UNTRUSTED_RUN = 'untrusted-input';
 // message: 会話の AI が task_send で送った文（持ち主の言葉ではない）
 export const MESSAGE_EVENT = 'message';
+// send_mark: 外を読んだ会話（外の実行役の会話も）から task_send を受けた印。このタスクと、これが生んだタスクの書き込み・コマンド・外へ送るものは Pending で持ち主を待つ（Q-TP2 Q2）
+export const SEND_MARK_EVENT = 'send_mark';
+const SPAWN_DEPTH = 8;
 const TEXT_EVENT_KINDS: readonly string[] = ['context', 'note', 'edited', MESSAGE_EVENT];
 const TEXT_EVENTS = TEXT_EVENT_KINDS.map(kind => `'${kind}'`).join(', ');
 export interface RemovedTask { id: string; title: string; events: number; keptRuns: number }
@@ -554,6 +557,16 @@ export class TaskStore {
       this.event(id, status, actor, summary, runId);
       if (status !== 'cancelled') this.#db.prepare('DELETE FROM kv WHERE key = ?').run(`${OWNER_RUN_KV}${id}`);
     });
+  }
+
+  // このタスクか、spawned_by をたどった元のタスクが send_mark を持つか
+  sendMarked(id: string): boolean {
+    const row = this.#db.prepare(`WITH RECURSIVE up(id, depth) AS (
+        SELECT ?1, 0
+        UNION SELECT t.spawned_by, up.depth + 1 FROM tasks t JOIN up ON t.id = up.id WHERE t.spawned_by IS NOT NULL AND up.depth < ?2
+      )
+      SELECT 1 AS hit FROM task_events WHERE kind = '${SEND_MARK_EVENT}' AND task_id IN (SELECT id FROM up) LIMIT 1`).get(id, SPAWN_DEPTH) as { hit: number } | undefined;
+    return row !== undefined;
   }
 
   // いまの取り消しの経過を書いたもの（user: 持ち主、beat: AI の道具）。取り消していなければ null

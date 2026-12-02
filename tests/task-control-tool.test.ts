@@ -227,9 +227,10 @@ test('R-2 6: 外を読んだ会話（同じ回で web_fetch の直後）から�
   await s.chat('read the page and tell the task', 'c1');
   const fetched = toolResult(s, 'c1', 'web_fetch');
   assert.ok(!fetched.isError, fetched.content);
-  assert.match(toolResult(s, 'c1', 'task_send').content, /the task is now marked as having read outside text/u);
+  assert.match(toolResult(s, 'c1', 'task_send').content, /the task is now marked: from now on its file writes, commands and sends, and those of the tasks it starts, wait for the owner in Pending/u);
   assert.equal(s.app.tasks.textTainted(task.id), true);
   assert.equal(s.app.tasks.judgeRequest(task.id), '');
+  assert.equal(s.app.tasks.sendMarked(task.id), true);
   s.adapter().scripts.push(toolCall('task_complete', { summary: 'ok', notify: false }), reply('ok'));
   assert.equal(await s.app.worker.tick(), 'ran');
   const taskConv = s.app.tasks.get(task.id)!.conversation_id!;
@@ -247,6 +248,7 @@ test('R-2 6b: 外を読んでいない会話の task_send では印が付かず�
     const out = await use(s, 'task_send', { id: task.id, message: 'SECRET-AI-INSTRUCTION' });
     assert.ok(!out.content.includes('outside text'));
     assert.equal(s.app.tasks.textTainted(task.id), false);
+    assert.equal(s.app.tasks.sendMarked(task.id), false);
     assert.equal(s.app.tasks.judgeRequest(task.id), before);
     assert.ok(!s.app.tasks.judgeRequest(task.id).includes('SECRET-AI-INSTRUCTION'));
   }
@@ -294,4 +296,80 @@ test('R-2 7: 3 つの道具は会話の実行にだけ渡り（タスク・振�
   const out = await use(s, 'task_stop', { id: task.id });
   assert.equal(out.isError, true);
   assert.equal(s.app.tasks.get(task.id)!.status, 'ready');
+});
+
+test('R-2 8（審査 1a）: 止める質問を待つタスクは task_stop も task_send も断り、開き直さない', async t => {
+  const s = await taskApp(t);
+  const asking = madeIn(s, 'asking');
+  s.app.db.prepare("INSERT INTO questions (task_id, question, blocking, created_at) VALUES (?, 'which one?', 1, 1)").run(asking.id);
+  const qid = (s.app.db.prepare('SELECT id FROM questions WHERE task_id = ?').get(asking.id) as { id: number }).id;
+  s.app.tasks.setWaiting(asking.id, 'question', 'which one?');
+  const stopped = await use(s, 'task_stop', { id: asking.id });
+  assert.equal(stopped.isError, true);
+  assert.match(stopped.content, new RegExp(`waits for the owner's answer to question #${qid}`, 'u'));
+  assert.equal(s.app.tasks.get(asking.id)!.status, 'waiting');
+  const sent = await use(s, 'task_send', { id: asking.id, message: 'pick A' });
+  assert.equal(sent.isError, true);
+  assert.notEqual(s.app.tasks.get(asking.id)!.status, 'ready');
+});
+
+test('R-2 9（審査 1b）: 行き詰まり・確かめの失敗の質問が開いた失敗のタスクは、task_send で開き直さず、やり直しの数も戻さない', async t => {
+  const s = await taskApp(t);
+  for (const kind of ['stuck', 'check_failed']) {
+    const failed = madeIn(s, `failed ${kind}`);
+    s.app.tasks.finish(failed.id, 'failed', 'gave up', 'beat');
+    s.app.db.prepare("UPDATE tasks SET attempts = 3 WHERE id = ?").run(failed.id);
+    s.app.db.prepare("INSERT INTO questions (task_id, kind, question, created_at) VALUES (?, ?, 'what now?', 1)").run(failed.id, kind);
+    const qid = (s.app.db.prepare('SELECT id FROM questions WHERE task_id = ?').get(failed.id) as { id: number }).id;
+    const sent = await use(s, 'task_send', { id: failed.id, message: 'try plan B' });
+    assert.equal(sent.isError, true, kind);
+    assert.match(sent.content, new RegExp(`question #${qid}`, 'u'), kind);
+    const after = s.app.tasks.get(failed.id)!;
+    assert.equal(after.status, 'failed', kind);
+    assert.equal(after.attempts, 3, kind);
+    assert.ok(!s.app.tasks.events(failed.id).some(e => e.kind === 'message'), kind);
+  }
+});
+
+test('R-2 10（審査 3）: 終わった Build の子は、終わった子への task_send も、待つ子の task_run_now も断る', async t => {
+  const s = await taskApp(t);
+  const build = madeIn(s, 'the build', { projectId: 'p1', acceptanceItems: ['A-1'] });
+  const doneChild = s.userTask('done child', { spawnedBy: build.id });
+  const grandchild = s.userTask('waiting grandchild', { spawnedBy: doneChild.id, runAt: s.clock.now + 3_600_000 });
+  s.app.tasks.finish(doneChild.id, 'done', 'part done', 'beat');
+  s.app.tasks.finish(build.id, 'done', 'built', 'beat');
+  const sent = await use(s, 'task_send', { id: doneChild.id, message: 'one more' });
+  assert.equal(sent.isError, true);
+  assert.match(sent.content, /is a finished Build/u);
+  assert.equal(s.app.tasks.get(doneChild.id)!.status, 'done');
+  const ran = await use(s, 'task_run_now', { id: grandchild.id });
+  assert.equal(ran.isError, true);
+  assert.match(ran.content, /is a finished Build/u);
+  assert.notEqual(s.app.tasks.get(grandchild.id)!.run_at, null);
+});
+
+test('R-2 11（審査 6）: 繰り返しのひな形と、確かめ待ちの完了は task_send を断る。AI が自分で止めたタスクには知らせを出さない', async t => {
+  const s = await taskApp(t);
+  const template = madeIn(s, 'daily', { cron: '0 9 * * *' });
+  const toTemplate = await use(s, 'task_send', { id: template.id, message: 'also check B' });
+  assert.equal(toTemplate.isError, true);
+  assert.match(toTemplate.content, /is a repeating task/u);
+  assert.ok(!s.app.tasks.events(template.id).some(e => e.kind === 'message'));
+
+  const checking = madeIn(s, 'awaiting check');
+  s.app.tasks.finish(checking.id, 'done', 'done', 'beat');
+  s.app.db.prepare("UPDATE tasks SET check_state = 'awaiting' WHERE id = ?").run(checking.id);
+  const toChecking = await use(s, 'task_send', { id: checking.id, message: 'redo' });
+  assert.equal(toChecking.isError, true);
+  assert.match(toChecking.content, /waits for the owner's check/u);
+  assert.equal(s.app.tasks.get(checking.id)!.status, 'done');
+
+  const notices = () => s.app.conversations.messages('c1').filter(m => m.message.role === 'user' && m.message.content.startsWith('[Task notice]') && m.message.content.includes('stop me'));
+  const mine = madeIn(s, 'stop me');
+  await use(s, 'task_stop', { id: mine.id });
+  assert.equal(s.app.tasks.get(mine.id)!.status, 'cancelled');
+  assert.equal(notices().length, 0, 'AI が自分で止めたタスクの知らせが出た');
+  s.app.tasks.uncancel(mine.id, 'user');
+  s.app.tasks.finish(mine.id, 'cancelled', 'owner stops it', 'user');
+  assert.equal(notices().length, 1, '持ち主の取り消しの知らせが出ない');
 });
