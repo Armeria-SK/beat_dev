@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { realish, type ScopePolicy } from '../src/tools/hooks/scope.ts';
+import { checkShellCommand } from '../src/tools/hooks/shell-guard.ts';
+import { outboundOf, pushesOf, type OutboundEnv } from '../src/tools/hooks/outbound.ts';
+import { codeFindings } from '../src/tools/hooks/code-guard.ts';
+import { segments } from '../src/tools/hooks/parse-cmd.ts';
+import { sedRuns, straceStart } from '../src/tools/hooks/launch-wrappers.ts';
+import { worktreeGitRefusal } from '../src/tools/hooks/worktree-git.ts';
+import { tempDir } from './helpers.ts';
+
+type Shell = 'bash' | 'powershell';
+const ENV: OutboundEnv = { isTracked: () => false, isClean: () => false, isCreated: () => false, pushUrls: () => undefined, pushRemote: () => undefined };
+
+function setup(t: { after: (fn: () => void) => void }) {
+  const dir = realish(tempDir(t));
+  const policy: ScopePolicy = { roots: [{ path: dir, mode: 'write' }], deny: [] };
+  const statements = (command: string, shell: Shell = 'bash') => checkShellCommand(command, dir, { policy, outsideRoots: 'ask', shell, windows: shell === 'powershell' }).statements;
+  const kindOf = (command: string, shell: Shell = 'bash') => outboundOf({ tool: 'shell', statements: statements(command, shell) }, ENV)?.kind;
+  return { dir, statements, kindOf };
+}
+
+const wrong = (list: readonly string[], ok: (c: string) => boolean): string[] => list.filter(c => !ok(c));
+
+test('P6b: strace in bash -c (and bare) passes the git push it wraps to the push handling', t => {
+  const { statements } = setup(t);
+  const shapes = [
+    'bash -c "strace git push origin main"', 'sh -c "strace -f -o trace.txt git push origin main"', 'strace git push origin main', 'strace -- git push origin main',
+    'strace -fqo log.txt git push origin main', 'strace --output=log.txt git push origin main', 'strace --output log.txt git push origin main',
+  ];
+  assert.deepEqual(wrong(shapes, c => pushesOf(statements(c)).length >= 1), []);
+});
+
+test('P6b: Git tools that run a command inside but cannot be read (chroot, mintty, vim family, strace with dialect-dependent flags) are send', t => {
+  const { kindOf } = setup(t);
+  const shapes = [
+    'bash -c "chroot / git push origin main"', 'bash -c "mintty -e git push origin main"', `bash -c "vim -c '!git push origin main' -c q"`, `bash -c "vi +'!git push' -c q"`,
+    `bash -c "ex -s -c '!git push' -c q"`, `bash -c "view -c '!git push'"`, `bash -c "rvim -c q"`, 'chroot / git push origin main', 'mintty git push origin main',
+    'bash -c "strace -e trace=all git push origin main"', 'bash -c "strace -u me git push origin main"', 'bash -c "strace -m all git push origin main"',
+    'bash -c "strace --unknown-flag git push origin main"', 'strace --trace git push origin main', 'bash -c "strace --trace git push origin main"', 'bash -c "strace -p 123"',
+  ];
+  assert.deepEqual(wrong(shapes, c => kindOf(c) === 'send'), []);
+});
+
+test('P6b: GNU sed e (command and s///e flag) is send, in bash -c and bare; sed without e stays as it was', t => {
+  const { kindOf } = setup(t);
+  const sends = [
+    `bash -c "sed '1e git push origin main' a.txt"`, `bash -c "sed 's/.*/git push origin main/e' a.txt"`, `sed -n 's/x/y/pe' a.txt`, `sed -e 'p' -e '1e hostname' a.txt`,
+    `sed --expression='1e hostname' a.txt`, `sed -ne '1e hostname' a.txt`, `sed -e '/a/{e hostname' -e '}' a.txt`, `sed '1!e hostname' a.txt`, `sed '1,$e' a.txt`,
+    `sed -f script.sed a.txt`, `sed --file=script.sed a.txt`, `sed "$S" a.txt`, `sed 's/a/b/;e hostname' a.txt`, `sed 'b x;e hostname' a.txt`, `sed '$!N;e hostname' a.txt`,
+    `sed 's/a/b/w out.txt' -e '1e hostname' a.txt`, `sed ':a e hostname' a.txt`, `sed 'v 4.2 e hostname' a.txt`, `sed 'tx e hostname' a.txt`,
+    `sed ':x
+t x e hostname' a.txt`, `sed 'b end e hostname' a.txt`, 'sed "s/a/b/$F" a.txt', 'sed -e "1p" -e "$P" a.txt', 'sed "s/a/$(id)/" a.txt', 'sed "${N}e" a.txt',
+  ];
+  assert.deepEqual(wrong(sends, c => kindOf(c) === 'send'), []);
+  const quiet = [
+    `sed 's/a/b/' a.txt`, `sed -n '/e/p' a.txt`, `sed -i 's/e/E/g' a.txt`, `sed -i.bak -e 's/x/y/' a.txt`, `sed '1i hello; e not run' a.txt`, `sed '$a\\\nend; e no' a.txt`,
+    `sed 'y/abc/efg/' a.txt`, `sed -e '/x/w out.txt; e no' a.txt`, `sed -E 's/(e+)/[\\1]/g' a.txt`, `sed '\\,e,d' a.txt`, `bash -c "sed 's/e/f/' a.txt"`,
+    'sed -n "${N}p" a.txt', 'sed -i "s/a/$X/" a.txt', 'sed -i "s/version = .*/version = ${V}/" a.txt', `sed -e 'a\\' -e 'e is appended text' a.txt`, `sed ':a p' a.txt`, `sed -n '/x/b end p' a.txt`,
+  ];
+  assert.deepEqual(wrong(quiet, c => kindOf(c) === undefined), []);
+});
+
+test('P6b: gpg keyserver operations and openssl ocsp / s_time are send; local gpg / openssl stay as they were', t => {
+  const { kindOf } = setup(t);
+  const sends = [
+    'gpg --send-keys ABCD', 'gpg --recv-keys ABCD', 'gpg --receive-keys ABCD', 'gpg --refresh-keys', 'gpg --search-keys a@b.c', 'gpg --fetch-keys https://e.com/k.asc',
+    'gpg --locate-keys a@b.c', 'gpg --locate-external-keys a@b.c', 'gpg --keyserver hkps://keys.example --send-keys ABCD', 'gpg --auto-key-retrieve --verify x.sig',
+    'gpg --keyserver-options auto-key-retrieve --verify x.sig', 'gpg --send-k ABCD', 'gpg2 --send-keys ABCD', 'bash -c "gpg --send-keys ABCD"',
+    'openssl ocsp -issuer a.pem -cert b.pem -url http://ocsp.example', 'openssl s_time -connect e.com:443', 'bash -c "openssl s_time -connect e.com:443"',
+  ];
+  assert.deepEqual(wrong(sends, c => kindOf(c) === 'send'), []);
+  const quiet = ['gpg --list-keys', 'gpg --verify x.sig', 'gpg --recipient a@b.c --encrypt a.txt', 'gpg --no-auto-key-retrieve --verify x.sig', 'openssl x509 -in a.pem -noout -text', 'openssl rand -hex 8'];
+  assert.deepEqual(wrong(quiet, c => kindOf(c) === undefined), []);
+});
+
+test('P6b: code-guard reads the command strace runs and flags the opaque launchers and sed e', () => {
+  const keys = (c: string): string[] => segments(c).flatMap(seg => codeFindings(seg, { language: 'en', cwd: process.cwd(), selfHosts: [] }).map(f => f.key));
+  assert.deepEqual(keys('npx foo'), ['code.project_tool']);
+  assert.deepEqual(keys('strace -f npx foo'), ['code.project_tool']);
+  assert.ok(keys('strace -e x node a.js').includes('code.wrapped_unknown'));
+  for (const c of ['chroot / sh', 'mintty', `vim -c '!hostname'`, `sed '1e hostname' a.txt`]) assert.ok(keys(c).includes('code.launcher'), c);
+  assert.ok(!keys(`sed 's/a/b/' a.txt`).includes('code.launcher'));
+});
+
+test('P6b: straceStart and sedRuns', () => {
+  assert.equal(straceStart(['-f', '-o', 'x', 'git', 'push']), 3);
+  assert.equal(straceStart(['-ox', 'git']), 1);
+  assert.equal(straceStart(['-e', 'trace=x', 'git']), null);
+  assert.equal(straceStart(['-p', '1']), null);
+  assert.equal(sedRuns([{ text: '-n' }, { text: 's/a/b/p' }]), false);
+  assert.equal(sedRuns([{ text: '-ie' }, { text: 's/a/b/' }]), false);
+  assert.equal(sedRuns([{ text: '-i' }, { text: '1e x' }]), true);
+});
+
+test('P6b review: sed with a variable inside a literal script is not wt.opaque in a worktree task; a variable-only script still is', t => {
+  const ws = realish(tempDir(t));
+  const policy: ScopePolicy = { roots: [{ path: ws, mode: 'write' }], deny: [] };
+  const refusal = (command: string) => worktreeGitRefusal(checkShellCommand(command, ws, { policy, outsideRoots: 'ask', shell: 'bash', windows: false }).statements,
+    { worktree: ws, productRoot: `${ws}-main`, cwd: ws, command, remotes: () => ['origin'], sharedConfig: () => '' });
+  assert.equal(refusal('sed -n "${N}p" a.txt')?.key, undefined);
+  assert.equal(refusal('sed -i "s/a/$X/" a.txt')?.key, undefined);
+  assert.equal(refusal('sed "$S" a.txt')?.key, 'wt.opaque');
+});
