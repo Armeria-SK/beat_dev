@@ -170,7 +170,7 @@ async function ensure(input: EnsureInput): Promise<EnsureResult> {
     session.close();
   }
   let gitignore = false;
-  try { writeFileSync(join(real, '.gitignore'), FIRST_GITIGNORE, { encoding: 'utf8', flag: 'w' }); gitignore = true; } catch { gitignore = false; }
+  try { writeFileSync(join(real, '.gitignore'), FIRST_GITIGNORE, { encoding: 'utf8', flag: 'wx' }); gitignore = true; } catch { gitignore = false; }
   input.kv.setJson(repoMarkKey(input.projectId), { first: null } satisfies RepoMark);
   try { input.onInit?.({ gitignore }); } catch { /* 呼ぶ側の失敗で最初のコミットを止めない */ }
   const first = await firstCommit(input, real, gitDir);
