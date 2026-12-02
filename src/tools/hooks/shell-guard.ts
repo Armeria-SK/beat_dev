@@ -312,6 +312,26 @@ function matchesPrefix(words: readonly Word[], prefixes: readonly string[] | und
   });
 }
 
+// git が結果をファイルに書き出す先: --output=<先>・--output <先>（log・show・diff・archive など）、--output-directory、format-patch / archive の -o <先>。
+// 一覧の表は「知らない旗」としか見ないので、allow の決まりがあると書き込みとして調べられなかった。-C <フォルダ> があれば、そこから数える
+const GIT_SHORT_OUTPUT: ReadonlySet<string> = new Set(['format-patch', 'archive']);
+function gitOutputTargets(words: readonly Word[]): Word[] {
+  const sub = gitSubcommand(words);
+  const globals = gitGlobalOf(words);
+  const dashC = globals.flatMap((flag, i) => (flag === '-C' && globals[i + 1] !== undefined ? [globals[i + 1]!] : [])).join('/');
+  const out: Word[] = [];
+  for (const [i, w] of words.entries()) {
+    if (i <= globals.length) continue;
+    const joined = /^--output(?:-directory)?=(.*)$/su.exec(w.text)?.[1] ?? (sub !== undefined && GIT_SHORT_OUTPUT.has(sub) ? /^-o(.+)$/su.exec(w.text)?.[1] : undefined);
+    const next = w.text === '--output' || w.text === '--output-directory' || (w.text === '-o' && sub !== undefined && GIT_SHORT_OUTPUT.has(sub)) ? words[i + 1] : undefined;
+    const text = joined ?? next?.text;
+    if (!text) continue;
+    const rooted = /^(?:[~/]|[A-Za-z]:)/u.test(text) || text.startsWith(String.fromCharCode(92));
+    out.push({ ...(next ?? w), text: dashC && !rooted ? `${dashC}/${text}` : text, glob: false, home: text === '~' || text.startsWith('~/') });
+  }
+  return out;
+}
+
 // expandPath が展開できない変数の形（$1 $0 $@ $* $! $? $$ $^ $: ${1} と非 ASCII の名前）。空になりうるので、含むパスは決まらない
 const UNEXPANDABLE_VAR = /\$(?![A-Za-z_]|\{[A-Za-z_][A-Za-z0-9_]*\})(?=[\p{L}\p{Nd}?$^:@*#!{(-])/u;
 
@@ -881,6 +901,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
     if (asked && !allowedByConfig) add('ask', say('guard.needs_approval', { reason: asked }), 'owner');
 
     for (const ref of result.paths) checkPath(ref, result.deletes);
+    if (name === 'git' && !hard && !denied) for (const word of gitOutputTargets(st.words)) checkPath({ word, mode: 'write', recursive: false }, false);
     for (const use of result.copies) checkCopy(use);
     for (const remote of result.remoteNames) checkRemoteName(remote.url, remote.dir);
     if (result.level === 'once' || result.level === 'deny') {

@@ -148,3 +148,42 @@ test('A-15 allow git * で、設定に触らない git（status・-c user.name �
     assert.equal(out.decidedBy, 'rule-allow', `${command}: ${out.output.content.slice(0, 200)}`);
   }
 });
+
+// 3 回目の審査 9: git の書き出しの旗（--output=・--output <先>・format-patch / archive の -o）の先は、書き込みとして調べる
+const GIT_OUTPUT_WRITES = [
+  'git log -1 --output=AGENTS.md --format=%B',
+  'git log -1 --output=.git/hooks/pre-commit --format=%B',
+  'git log -1 --output AGENTS.md',
+  'git show --output=CLAUDE.md HEAD',
+  'git -C . log -1 --output=AGENTS.md',
+  'git -C src log -1 --output=../AGENTS.md',
+  'git format-patch -o .git/hooks HEAD~1',
+  'git format-patch --output-directory=.git/hooks HEAD~1',
+  'git archive -o AGENTS.md HEAD',
+  'git archive --output=AGENTS.md HEAD',
+];
+
+for (const rule of ['shell_run(*)', 'shell_run(git *)']) {
+  for (const judge of ['off', 'on'] as const) {
+    test(`A-15 allow ${rule} でも、git の書き出しの旗で指示ファイル・.git の中へ書く形は持ち主に聞く（判定役 ${judge}）`, async t => {
+      for (const command of GIT_OUTPUT_WRITES) {
+        const r = selfRunRig(t, c => { c.routing.judgeMode = judge; c.tools.permissions = { allow: [rule], ask: [], deny: [] }; });
+        r.judge.answer = '{"decision":"allow","reason":"fine"}';
+        const out = await r.call('shell_run', { command });
+        assert.equal(out.decidedBy, 'pending', `${command}: ${out.decidedBy}: ${out.output.content.slice(0, 200)}`);
+        assert.equal(r.pending.list({ status: 'waiting' })[0]!.kind, 'owner', command);
+        assert.deepEqual(r.ran, [], command);
+        assert.equal(r.judge.calls, 0, command);
+      }
+    });
+  }
+}
+
+test('A-15 git の書き出しの旗の先が製品のふつうのファイルなら、allow git * で今までどおり通る。deny のパスへは断る', async t => {
+  const r = selfRunRig(t, c => { c.tools.permissions = { allow: ['shell_run(git *)'], ask: [], deny: ['Edit(samples)'] }; });
+  const ok = await r.call('shell_run', { command: 'git diff --output=out.patch' });
+  assert.equal(ok.decidedBy, 'rule-allow', ok.output.content.slice(0, 200));
+  const denied = await r.call('shell_run', { command: 'git log -1 --output=samples/log.txt' });
+  assert.equal(denied.decision, 'deny', denied.output.content.slice(0, 200));
+  assert.deepEqual(r.ran, ['git diff --output=out.patch']);
+});
