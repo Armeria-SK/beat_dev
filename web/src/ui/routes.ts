@@ -3,7 +3,7 @@ export type SkillTarget = { kind: 'skill' | 'draft'; name: string };
 
 export type Route =
   | { view: 'new' }
-  | { view: 'chat'; id: string; messageId?: number }
+  | { view: 'chat'; id: string; messageId?: number; taskId?: string }
   | { view: 'overview' } | { view: 'kanban' } | { view: 'schedule' } | { view: 'notifications' }
   | { view: 'memory'; productId?: string } | { view: 'archived' }
   | { view: 'task'; id: string }
@@ -36,7 +36,10 @@ function decode(part: string): string {
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/u, '').split(/[?#]/u)[0]!.split('/');
   const [head = '', a, b, c] = parts;
-  if (head === 'c' && a) return b === 'm' && c !== undefined && MESSAGE_ID.test(c) ? { view: 'chat', id: decode(a), messageId: Number(c) } : { view: 'chat', id: decode(a) };
+  if (head === 'c' && a) {
+    if (b === 'm' && c !== undefined && MESSAGE_ID.test(c)) return { view: 'chat', id: decode(a), messageId: Number(c) };
+    return b === 't' && c ? { view: 'chat', id: decode(a), taskId: decode(c) } : { view: 'chat', id: decode(a) };
+  }
   if (head === 'tasks' && a) return { view: 'task', id: decode(a) };
   if (head === 'p') {
     if (!a || !PRODUCT_ID.test(a)) return HOME;
@@ -59,7 +62,7 @@ export function parseRoute(hash: string): Route {
 export function routeHash(route: Route): string {
   switch (route.view) {
     case 'new': return '#/';
-    case 'chat': return `#/c/${encodeURIComponent(route.id)}${route.messageId ? `/m/${route.messageId}` : ''}`;
+    case 'chat': return `#/c/${encodeURIComponent(route.id)}${route.messageId ? `/m/${route.messageId}` : route.taskId ? `/t/${encodeURIComponent(route.taskId)}` : ''}`;
     case 'task': return `#/tasks/${encodeURIComponent(route.id)}`;
     case 'product': return `#/p/${route.id}`;
     case 'productNew': return `#/p/${route.id}/new`;

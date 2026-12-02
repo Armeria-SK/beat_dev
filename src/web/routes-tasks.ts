@@ -6,6 +6,7 @@ import { ConfigError } from '../config/store.ts';
 import { parseCron } from '../tasks/schedule.ts';
 import { isScoutRun, SCHEDULE_MAX_RANGE_MS, TaskError, type Task } from '../tasks/store.ts';
 import { splitKey } from '../tasks/worker.ts';
+import { conversationTaskIds, taskGlance } from '../tasks/glance.ts';
 import { judgeOff } from '../tools/pipeline.ts';
 import { languageOf } from '../shared/language.ts';
 import { taskText } from '../shared/messages/tasks.ts';
@@ -131,6 +132,17 @@ export function registerTaskRoutes(router: Router, app: App): void {
       if (!when && !cron) app.worker.requestRun(task.id);
       sendJson(res, 201, { task: view(task) });
     } catch (error) { taskProblem(error); }
+  });
+
+  router.add('GET', '/api/conversations/:id/tasks', ({ res, params }) => {
+    const id = params[0]!;
+    if (!app.conversations.get(id)) throw problem(404, 'not_found', 'conversation_missing');
+    const deps = { db: app.db, kv: app.kv, tasks: app.tasks, runs: app.runs, secrets: () => app.registry.secrets() };
+    const tasks = conversationTaskIds(app.db, id).flatMap(taskId => {
+      const task = app.tasks.get(taskId);
+      return task ? [taskGlance(deps, task, id, app.worker.waitReason(task))] : [];
+    });
+    sendJson(res, 200, { tasks });
   });
 
   router.add('GET', '/api/tasks/:id', ({ res, params }) => {

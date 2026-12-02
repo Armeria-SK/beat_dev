@@ -11,19 +11,21 @@ import type { ChangesTarget } from './kanban.ts';
 import { PendingList, type PendingListProps } from './panes/PendingPane.tsx';
 import { PlanPane } from './panes/PlanPane.tsx';
 import { QuestionsList, type QuestionsListProps } from './panes/QuestionsPane.tsx';
+import { TasksPane, type TaskPaneLive } from './panes/TasksPane.tsx';
 import { TerminalPane } from './panes/TerminalPane.tsx';
 import {
-  closePane, fitLayout, keepHidden, KEY_STEP, openable, openView, PANE_MIN, paneDef, paneRange, panesWidth, parseLayout, resizePane, selectView, showSplit, singlePane, STORE_KEY, tabOrder, togglePanes, visiblePanes,
+  closePane, fitLayout, keepHidden, KEY_STEP, openable, openView, PANE_DEFAULT, PANE_MIN, paneDef, paneRange, panesWidth, parseLayout, resizePane, selectView, showSplit, singlePane, STORE_KEY, tabOrder, togglePanes, visiblePanes,
   type PaneLayout, type PaneView,
 } from './panes.ts';
 import { Button, CountBadge } from './parts.tsx';
+import type { TaskFocus } from './tasks-pane.ts';
 import type { TerminalFocus } from './terminal.ts';
 import './styles/panes.css';
 
 const NARROW = '(max-width: 760px)';
 const SIDEBAR = 248;
 
-export interface PanesToggle { open: boolean; onToggle: () => void; onOpenPlan?: ((reveal: boolean) => void) | undefined; onOpenPending?: (() => void) | undefined; onOpenTerminal?: ((jobId: string) => void) | undefined; onOpenChanges?: ((path: string) => void) | undefined }
+export interface PanesToggle { open: boolean; onToggle: () => void; onOpenPlan?: ((reveal: boolean) => void) | undefined; onOpenPending?: (() => void) | undefined; onOpenTerminal?: ((jobId: string) => void) | undefined; onOpenChanges?: ((path: string) => void) | undefined; onOpenTask?: ((taskId: string) => void) | undefined }
 
 export function PanesButton({ open, onToggle }: PanesToggle) {
   const t = useT();
@@ -74,12 +76,15 @@ export interface PanesState {
   changesBranch: BranchView | null;
   openBranch: (branch: BranchView) => void;
   closeBranch: () => void;
+  taskFocus: TaskFocus | null;
+  openTask: (taskId: string) => void;
+  taskUsed: () => void;
 }
 
 // beat 8-3: Changes の欄に出しているタスクのブランチ（カードの Open changes から）
 export interface BranchView { productId: string; worktreeId: string; branch: string }
 
-export function usePanes(productId: string | null): PanesState {
+export function usePanes(productId: string | null, scope: string | null = null, hasTasks = false): PanesState {
   const narrow = useMedia(NARROW);
   const room = useRoom();
   const [layout, setLayout] = useState<PaneLayout>(() => parseLayout(readStored()));
@@ -89,15 +94,23 @@ export function usePanes(productId: string | null): PanesState {
   const [changesFocus, setChangesFocus] = useState<ChangesFocus | null>(null);
   const changesUsed = useCallback(() => setChangesFocus(null), []);
   const [changesBranch, setChangesBranch] = useState<BranchView | null>(null);
-  const views = useMemo(() => openable({ productId, narrow }), [productId, narrow]);
+  const [taskFocus, setTaskFocus] = useState<TaskFocus | null>(null);
+  const taskUsed = useCallback(() => setTaskFocus(null), []);
+  const [plainLayouts, setPlainLayouts] = useState<ReadonlyMap<string, PaneLayout>>(() => new Map());
+  const conversation = scope !== null;
+  const views = useMemo(() => openable({ productId, narrow, conversation }), [productId, narrow, conversation]);
   const single = singlePane(narrow, room);
-  const visible = visiblePanes(layout, views);
+  const plain = productId === null && scope !== null;
+  const own: PaneLayout = !plain ? layout
+    : plainLayouts.get(scope) ?? (hasTasks ? [{ view: 'tasks', width: layout.find(p => p.view === 'tasks')?.width ?? PANE_DEFAULT }] : []);
+  const visible = visiblePanes(own, views);
   const shown: PaneLayout = single
     ? (singleView && views.includes(singleView) ? [{ view: singleView, width: 0 }] : [])
     : fitLayout(visible, room);
   const base = useRef<PaneLayout>(shown);
 
   const update = (next: PaneLayout) => {
+    if (plain && scope !== null) { setPlainLayouts(prev => new Map(prev).set(scope, next)); return; }
     const hidden = layout.filter(p => !views.includes(p.view));
     const merged = [...next, ...hidden];
     setLayout(merged);
@@ -152,6 +165,14 @@ export function usePanes(productId: string | null): PanesState {
       else if (!shown.some(p => p.view === 'changes')) keep(shown.length ? selectView(shown, shown.length - 1, 'changes') : openView(shown, views, 'changes'));
     },
     closeBranch: () => setChangesBranch(null),
+    taskFocus,
+    taskUsed,
+    openTask: taskId => {
+      if (!views.includes('tasks')) return;
+      setTaskFocus(prev => ({ id: taskId, n: (prev?.n ?? 0) + 1 }));
+      if (single) setSingleView('tasks');
+      else if (!shown.some(p => p.view === 'tasks')) keep(shown.length ? selectView(shown, shown.length - 1, 'tasks') : openView(shown, views, 'tasks'));
+    },
   };
 }
 
@@ -187,10 +208,12 @@ export type PaneQuestions = Omit<QuestionsListProps, 'projectId'> & { count: num
 
 export type PaneKanban = Omit<KanbanPaneProps, 'productId'> & { count: number };
 
-export function Panes({ panes, productId, scope, revision, taskRevision, backgroundRevision, isGit, inert, pending, questions, kanban, waits, productRoot, editRevision, onUndone, onOpenChanges }: { panes: PanesState; productId: string; scope: string; revision: string; taskRevision: string; backgroundRevision: string; isGit: boolean; inert: boolean; pending: PanePending; questions: PaneQuestions; kanban: PaneKanban; waits?: Record<string, WaitReason> | undefined; productRoot?: string | null | undefined; editRevision?: number | undefined; onUndone?: ((notice: UndoneNotice) => void) | undefined; onOpenChanges?: ((target: ChangesTarget) => void) | undefined }) {
+export function Panes({ panes, productId, scope, revision, taskRevision, backgroundRevision, isGit, inert, pending, questions, kanban, tasks, waits, productRoot, editRevision, onUndone, onOpenChanges }: { panes: PanesState; productId: string | null; scope: string; revision: string; taskRevision: string; backgroundRevision: string; isGit: boolean; inert: boolean; pending: PanePending; questions: PaneQuestions; kanban: PaneKanban; tasks: TaskPaneLive; waits?: Record<string, WaitReason> | undefined; productRoot?: string | null | undefined; editRevision?: number | undefined; onUndone?: ((notice: UndoneNotice) => void) | undefined; onOpenChanges?: ((target: ChangesTarget) => void) | undefined }) {
   const t = useT();
   const branch = panes.changesBranch?.productId === productId ? panes.changesBranch : null;
   const body = (view: PaneView, index: number): ReactNode => {
+    if (view === 'tasks') return <TasksPane key={scope} conversationId={scope} revision={taskRevision} focus={panes.taskFocus} onFocusUsed={panes.taskUsed} live={tasks} views={panes.views} onOpenPane={next => panes.select(index, next)} />;
+    if (productId === null) return null;
     switch (view) {
       case 'pending': {
         const { count: _count, ...list } = pending;

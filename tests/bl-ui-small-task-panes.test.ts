@@ -83,10 +83,13 @@ test('bl-ui-small/task-panes: 一覧に出ないタスクの会話でも、会�
   assert.ok(document.querySelector('.bt-app__bar .ui-bar__product')?.textContent === 'Shop', '会話の上の製品の名前も出る');
 });
 
-test('bl-ui-small/task-panes: 製品の無い会話には出さない。一覧にある会話は今までどおり出て、会話を読む回数は増えない', async () => {
+test('bl-ui-small/task-panes: 製品の無い会話には Tasks の欄だけ（task-pane P-3。Q-TP Q2「開ける」は仮の決め。questions.md の仮）。一覧にある会話は今までどおり出て、会話を読む回数は増えない', async () => {
   serve([row(LISTED_CHAT, PRODUCT, 'chat')]);
   await open(`#/c/${NO_PRODUCT_CHAT}`);
-  assert.equal(toggle(), null, '製品の無い会話に Panes は出ない');
+  assert.ok(toggle(), '製品の無い会話にも Panes が出る');
+  await click(toggle()!);
+  await settle();
+  assert.deepEqual([...document.querySelectorAll('.ui-panes .bt-tab')].map(tab => tab.textContent?.trim()), ['Tasks'], '開けるのは Tasks だけ');
   await cleanup();
   paths = [];
   await open(`#/c/${LISTED_CHAT}`);

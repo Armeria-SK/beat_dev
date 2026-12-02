@@ -1,13 +1,14 @@
 import type { PlainKey } from '../i18n/index.ts';
 
-export type PaneView = 'plan' | 'questions' | 'kanban' | 'pending' | 'changes' | 'files' | 'terminal' | 'browser';
+export type PaneView = 'plan' | 'tasks' | 'questions' | 'kanban' | 'pending' | 'changes' | 'files' | 'terminal' | 'browser';
 
-export interface PaneContext { productId: string | null; narrow?: boolean | undefined }
+export interface PaneContext { productId: string | null; narrow?: boolean | undefined; conversation?: boolean | undefined }
 
 export interface PaneDef { view: PaneView; label: PlainKey; counted: boolean; opens: (c: PaneContext) => boolean }
 
 export const PANES: readonly PaneDef[] = [
   { view: 'plan', label: 'ui.pane.plan', counted: false, opens: c => c.productId !== null },
+  { view: 'tasks', label: 'ui.pane.tasks', counted: false, opens: c => c.conversation === true },
   { view: 'questions', label: 'ui.pane.questions', counted: true, opens: c => c.productId !== null },
   { view: 'kanban', label: 'ui.pane.kanban', counted: true, opens: c => c.productId !== null },
   { view: 'pending', label: 'ui.pane.pending', counted: true, opens: c => c.productId !== null },
@@ -17,7 +18,7 @@ export const PANES: readonly PaneDef[] = [
   { view: 'browser', label: 'ui.pane.browser', counted: false, opens: c => c.productId !== null && c.narrow !== true },
 ];
 
-const VIEW_ORDER = ['plan', 'questions', 'kanban', 'pending', 'changes', 'files', 'terminal', 'browser'];
+const VIEW_ORDER = ['plan', 'tasks', 'questions', 'kanban', 'pending', 'changes', 'files', 'terminal', 'browser'];
 const NARROW_FIRST = ['questions', 'kanban', 'pending', 'notifications'];
 
 export interface OpenPane { view: PaneView; width: number }
