@@ -209,7 +209,7 @@ export function hostMatches(rule: PermissionRule, host: string): boolean {
 // strict（allow）: どの語も、ふつうの語（変数・ワイルドカード・~ なし）で、コマンドの名前は引用符も無いこと。名前は Windows では大文字小文字を問わない。語の位置で比べる（旗が挟まれば当てない）
 // 緩い（deny・ask）: 引用符を外した値で比べ、コマンドの名前はパスと拡張子を外して比べる。変数の語は「当たるかもしれない」ので当たりにする（聞く・断る側に倒す）。
 //   決まりの語のあいだに、旗（- で始まる語）と、旗のすぐあとの 1 語（旗の値）が挟まっていても飛ばして比べる（git -C . push・git --no-pager push・git -c k=v push が git push の deny を抜けない）
-function looseWords(rule: PermissionRule, words: readonly Word[], shell: ShellKind, windows: boolean): boolean {
+export function looseWords(rule: Pick<PermissionRule, 'words' | 'rest'>, words: readonly Word[], shell: ShellKind, windows: boolean): boolean {
   const head = words[0];
   const [program, ...args] = rule.words ?? [];
   if (!head || !program) return false;

@@ -16,6 +16,7 @@ import { containsGitDir, exists, expandGlob, isDirectory, listTree, protectedIns
 import { containsToolConfig, curlConfigFile, isToolConfigPath, npmProjectConfigFile, npmRcHarmless, wgetConfigFile, type Env } from './tool-config.ts';
 import { expandPath, inDependencies, isInside, isSecretPath, placePath, realish, windowsNames, writeApprovalKind, type Expanded, type Placement, type ProtectedKind, type ScopePolicy, type SecretScope } from './scope.ts';
 import { isPowerShell, type LexFail, type ShellKind, type Statement, type Word } from './shell-lex.ts';
+import { looseWords } from '../permission-rules.ts';
 
 export type Decision = 'allow' | 'ask' | 'deny';
 const RANK: Record<Decision, number> = { allow: 0, ask: 1, deny: 2 };
@@ -282,7 +283,8 @@ function isCriticalTarget(abs: string, policy: ScopePolicy): boolean {
 }
 
 // 持ち主が書いた tools.shell.deny / ask は、語の並びの頭が一致するかで見る（大文字小文字は問わない）
-function matchesPrefix(words: readonly Word[], prefixes: readonly string[] | undefined, shell: ShellKind): string | undefined {
+// loose（包んだコードの中の文）: 決まりの語のあいだに旗と旗の値が挟まっていても当てる（外側の文は、パイプラインの決まりの比べが同じ比べ方で見る。中の文にはこの見張りしか効かない）
+function matchesPrefix(words: readonly Word[], prefixes: readonly string[] | undefined, shell: ShellKind, loose = false): string | undefined {
   const head = words[0];
   if (!prefixes?.length || !head) return undefined;
   const original = words.map(w => w.text).join(' ').toLowerCase();
@@ -293,6 +295,7 @@ function matchesPrefix(words: readonly Word[], prefixes: readonly string[] | und
     if (original === lower || original.startsWith(`${lower} `)) return true;
     const parts = prefix.trim().split(/\s+/u);
     if (!parts[0]) return false;
+    if (loose && looseWords({ words: parts, rest: true }, words, shell, true)) return true;
     const wanted = restrictiveCommand(parts.map(text => ({ text })), shell, true);
     if (actual.program !== wanted.program) return false;
     // 旗を正規化して前へ寄せたコマンド（PowerShell のコマンドレット・rm）は、旗は位置を問わず、旗でない語は順に比べる。それ以外（git など）は今までどおり位置で比べる
@@ -825,7 +828,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
     if (hardReason) add('deny', hardReason);
     if (ELEVATE_NAMES.has(name)) add('deny', say('guard.elevate'));
     if (name === 'dd' && words.some(a => /^of=\/dev\//u.test(a) || (/^of=/u.test(a) && posix.normalize(a.slice(3)).startsWith('/dev/')))) add('deny', say('guard.device_write'));
-    const denied = matchesPrefix(st.words, opts.deny, shell);
+    const denied = matchesPrefix(st.words, opts.deny, shell, depth > 0);
     if (denied) add('deny', say('guard.config_denied', { prefix: denied }));
     if (result.fetch) fetched = true;
     else if (fetched && name && SHELL_SINKS.has(name)) add('deny', say('guard.download_exec'));
@@ -863,7 +866,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
       }
       if (wrapped) { fetched ||= wrapped.downloaded; pulled ||= wrapped.fetched; }
     }
-    const asked = matchesPrefix(st.words, opts.ask, shell);
+    const asked = matchesPrefix(st.words, opts.ask, shell, depth > 0);
     if (asked && !allowedByConfig) add('ask', say('guard.needs_approval', { reason: asked }), 'owner');
 
     for (const ref of result.paths) checkPath(ref, result.deletes);

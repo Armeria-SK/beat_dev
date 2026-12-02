@@ -137,3 +137,38 @@ test('Literal path deny still reaches shell reads and redirects', async t => {
   }
   assert.deepEqual(r.ran, []);
 });
+
+// 3 回目の審査 1: 包んだコードの中の文も、旗を挟んだ形で deny に当たる（判定役がオンでも、判定役に回さず断る）
+const WRAPPED_COMMIT: ReadonlyArray<readonly ['powershell' | 'bash', string]> = [
+  ['powershell', 'powershell -NoProfile -Command "git -C . commit -m x"'],
+  ['powershell', 'powershell -Command "git --no-pager commit -m x"'],
+  ['powershell', "Start-Process git -ArgumentList '-C','.','commit','-m','x'"],
+  ['powershell', "iex 'git -C . commit -m x'"],
+  ['powershell', "bash -c 'git -C . commit -m x'"],
+  ['bash', "bash -c 'git -C . commit -m x'"],
+  ['bash', "sh -c 'git -c core.pager=cat commit -m x'"],
+  ['bash', "eval 'git -C . commit -m x'"],
+];
+
+for (const rule of ['Bash(git commit *)', 'shell_run(git commit *)']) {
+  test(`包んだコードの中で git の旗を挟んでも deny ${rule} は勝つ（判定役オン・判定役は呼ばれない）`, async t => {
+    for (const [shell, command] of WRAPPED_COMMIT) {
+      const r = rig(t, { deny: [rule] }, 'on');
+      r.config.tools.shell.shell = shell;
+      r.judge.answer = '{"decision":"allow","reason":"fine"}';
+      const out = await r.call('shell_run', { command });
+      assert.equal(out.decision, 'deny', `${shell}: ${command}: ${out.decidedBy}: ${out.output.content}`);
+      assert.deepEqual(r.ran, [], command);
+      assert.equal(r.judge.calls, 0, command);
+      assert.equal(r.pending.list({ status: 'waiting' }).length, 0, command);
+    }
+  });
+}
+
+test('包んだコードの中の deny は、サブコマンドが違えば当てすぎない（git -C . status は deny git commit に当たらない）', async t => {
+  const r = rig(t, { deny: ['Bash(git commit *)'] }, 'on');
+  r.config.tools.shell.shell = 'powershell';
+  r.judge.answer = '{"decision":"allow","reason":"fine"}';
+  const out = await r.call('shell_run', { command: 'powershell -NoProfile -Command "git -C . status"' });
+  assert.notEqual(out.decision, 'deny', out.output.content);
+});
