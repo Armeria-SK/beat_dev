@@ -911,3 +911,38 @@ test('quiet-loss C3 間に別のコマンドが走ったあとの同じコマン
   const at = (id: string) => (s.evidence(p.id, id)[0] as { at: number }).at;
   assert.ok(at('A-3') >= at('A-2') && at('A-2') >= at('A-1'), '証拠の時刻は動かした順');
 });
+
+test('build-wait P4: コマンドの項目に not_done を渡すと、無視したことと直し方を返事に足す（失敗のときも通ったときも）。門の決まりは変わらない', async t => {
+  const s = await setup(t);
+  const p = s.product('shop', [{ result: 'Tests pass', check: command(FAIL) }, { result: 'Lists files', check: command(PASS) }]);
+  const task = s.task(p.id, ['A-1', 'A-2']);
+  await s.run(task.id, [done([{ id: 'A-1', not_done: 'the tests take too long here' }, { id: 'A-2', not_done: 'skip' }]), reply('stop')]);
+  const refused = lastText(s.toolTexts(task.id), 'task_complete');
+  assert.equal(refused.isError, true, refused.text);
+  assert.match(refused.text, /A-1: its command failed/u);
+  assert.match(refused.text, /not_done is not used for A-1, A-2: a command item is met only when beat runs its command and it passes/u);
+  assert.deepEqual(s.states(p.id), { 'A-1': 'open', 'A-2': 'met' }, 'not_done はコマンドの項目に効かない');
+
+  const q = s.product('blog', [{ result: 'Lists files', check: command(PASS) }]);
+  const passing = s.task(q.id, ['A-1']);
+  await s.run(passing.id, [done([{ id: 'A-1', not_done: 'skip' }])]);
+  const passed = lastText(s.toolTexts(passing.id), 'task_complete');
+  assert.equal(passed.isError, false, passed.text);
+  assert.match(passed.text, /A-1 met \(its command passed\)/u);
+  assert.match(passed.text, /not_done is not used for A-1/u);
+  assert.equal(s.app.tasks.get(passing.id)!.status, 'done');
+});
+
+test('build-wait P4: 項目のコマンドが 1 回の上限で切れたら「command failed」でなく、上限の秒数で切れたと名指しする', async t => {
+  const s = await setup(t, c => { c.tools.shell.timeoutSec = 1; });
+  const p = s.product('shop', [{ result: 'Tests pass', check: command('node slow.js') }, { result: 'Lists files', check: command(FAIL) }]);
+  writeFileSync(join(p.root, 'slow.js'), 'setTimeout(() => undefined, 20_000);');
+  const task = s.task(p.id, ['A-1', 'A-2']);
+  await s.run(task.id, [done(), reply('stop')]);
+  const refused = lastText(s.toolTexts(task.id), 'task_complete');
+  assert.equal(refused.isError, true, refused.text);
+  assert.match(refused.text, /A-1: its command was stopped at the 1 s limit for one command, before it finished\. Command: node slow\.js\./u);
+  assert.doesNotMatch(refused.text, /A-1: its command failed/u);
+  assert.match(refused.text, /A-2: its command failed \(it exited with an error\)/u, 'ほかの失敗は今までどおり');
+  assert.deepEqual(s.states(p.id), { 'A-1': 'open', 'A-2': 'open' });
+});

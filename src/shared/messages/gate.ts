@@ -29,6 +29,8 @@ const en = {
   'tag_line': '{tag} {tool} {input}',
   'command_failed': '{id}: its command failed ({outcome}). Command: {command}',
   'command_output': 'Output (end):\n{tail}',
+  'command_timed_out': '{id}: its command was stopped at the {seconds} s limit for one command, before it finished. Command: {command}. Make the command finish within the limit (for example, run the type check and the tests of the change rather than every test), or, if the item cannot be checked that way, record it with deviation_add and ask the owner with question_add.',
+  'not_done_command': 'not_done is not used for {ids}: a command item is met only when beat runs its command and it passes. Make the command pass, or, if the item cannot be met as written, record it with deviation_add and ask the owner with question_add to change the item.',
   'command_streak': 'The command of an acceptance item failed (failure {attempt} of {limit} in a row). Fix the cause and call task_complete again.',
   'gave_up': 'The command of an acceptance item failed {limit} times in a row. The task is closed as failed and the owner is asked in Questions.',
   'gave_up_reason': 'The command of acceptance item {ids} failed {limit} times in a row',

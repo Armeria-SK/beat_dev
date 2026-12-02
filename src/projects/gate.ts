@@ -262,13 +262,18 @@ export async function runGate(ctx: ToolContext, task: Task, input: readonly Gate
       const tail = tailOf(tainted && command ? run.output.content.split(command).join(t('command_hidden')) : run.output.content);
       marks.push({ id: entry.id, state: 'open', evidence: [{ tool: 'shell_run', command: shown, ok: false, output: tail, at }] });
       failedIds.push(entry.id);
-      failures.push(t('command_failed', { id: entry.id, outcome: run.decision === 'allow' ? 'it exited with an error' : `${run.decision} by ${run.decidedBy}`, command: tainted ? t('command_hidden') : shown }), ...(tail ? [t('command_output', { tail })] : []));
+      const commandShown = tainted ? t('command_hidden') : shown;
+      failures.push(run.output.timedOut === true
+        ? t('command_timed_out', { id: entry.id, seconds: Math.min(ctx.config.tools.shell.timeoutSec, ctx.config.tools.shell.maxTimeoutSec), command: commandShown })
+        : t('command_failed', { id: entry.id, outcome: run.decision === 'allow' ? 'it exited with an error' : `${run.decision} by ${run.decidedBy}`, command: commandShown }), ...(tail ? [t('command_output', { tail })] : []));
     }
   }
 
   const since = changedAt(acceptance, projectId);
   const given = new Map<string, GateItemInput>();
   for (const entry of input ?? []) if (entry && typeof entry.id === 'string' && !given.has(entry.id)) given.set(entry.id, entry);
+  const ignored = mine.filter(entry => entry.check?.kind === 'command' && typeof given.get(entry.id)?.not_done === 'string').map(entry => entry.id);
+  const notes = ignored.length ? [t('not_done_command', { ids: ignored.join(', ') })] : [];
   const missing: string[] = [];
   const badTags: string[] = [];
   for (const entry of mine) {
@@ -306,8 +311,8 @@ export async function runGate(ctx: ToolContext, task: Task, input: readonly Gate
     const attempt = streak.itemFailed + 1;
     tasks.event(task.id, 'item_check_failed', 'beat', [t('item_failed_event', { attempt, limit: GATE_LIMIT, ids: failedIds.join(', ') }), ...failures].join('\n').slice(0, 1500), ctx.runId);
     settleAwaiting(db, tasks, projectId);
-    if (attempt >= GATE_LIMIT) return { kind: 'failed', text: [t('gave_up', { limit: GATE_LIMIT }), ...failures].join('\n'), reason: t('gave_up_reason', { ids: failedIds.join(', '), limit: GATE_LIMIT }) };
-    return { kind: 'refuse', text: [t('command_streak', { attempt, limit: GATE_LIMIT }), ...failures, ...(missing.length ? [t('missing', { ids: missing.join(', '), first: missing[0]! }), ...badTags] : [])].join('\n') };
+    if (attempt >= GATE_LIMIT) return { kind: 'failed', text: [t('gave_up', { limit: GATE_LIMIT }), ...failures, ...notes].join('\n'), reason: t('gave_up_reason', { ids: failedIds.join(', '), limit: GATE_LIMIT }) };
+    return { kind: 'refuse', text: [t('command_streak', { attempt, limit: GATE_LIMIT }), ...failures, ...notes, ...(missing.length ? [t('missing', { ids: missing.join(', '), first: missing[0]! }), ...badTags] : [])].join('\n') };
   }
 
   const problems: string[] = [];
@@ -315,6 +320,7 @@ export async function runGate(ctx: ToolContext, task: Task, input: readonly Gate
   const free = task.spawned_by === null ? unowned(acceptance, tasks, projectId, list, owned).filter(id => !marks.some(mark => mark.id === id && mark.state !== 'open')) : [];
   if (free.length) problems.push(t('unowned', { ids: free.join(', ') }));
   if (problems.length) {
+    problems.push(...notes);
     try { return refuse(problems, marks, free); } catch (error) {
       if (error instanceof AcceptanceError && error.code === 'stale') return { kind: 'refuse', text: t('list_moved') };
       throw error;
@@ -323,7 +329,7 @@ export async function runGate(ctx: ToolContext, task: Task, input: readonly Gate
   if (!save(marks)) return { kind: 'refuse', text: t('list_moved') };
   tasks.event(task.id, 'gate_passed', 'beat', null, ctx.runId);
   settleAwaiting(db, tasks, projectId);
-  return { kind: 'pass', text: [t('summary_head'), ...lines].join('\n') };
+  return { kind: 'pass', text: [t('summary_head'), ...lines, ...notes].join('\n') };
 }
 
 export interface OwnerCheckDeps { db: DatabaseSync; tasks: TaskStore; acceptance: AcceptanceStore; language: Language }

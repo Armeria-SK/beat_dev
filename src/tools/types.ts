@@ -57,6 +57,7 @@ export interface ToolOutput {
   keepTail?: boolean;
   pushRefused?: boolean;
   pushCheckUnavailable?: boolean;
+  timedOut?: boolean;
 }
 
 export interface PreCheck {

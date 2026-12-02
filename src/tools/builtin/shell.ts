@@ -746,6 +746,7 @@ export const shellRun: ToolDef<ShellInput> = {
       ...(result.fullOutputPath ? { fullRef: result.fullOutputPath } : {}),
       ...(typeof result.exitCode === 'number' ? { exitCode: result.exitCode } : {}),
       ...(pushRefused ? { pushRefused } : {}),
+      ...(result.timedOut ? { timedOut: true } : {}),
     };
   },
 };
