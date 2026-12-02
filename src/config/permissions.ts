@@ -60,8 +60,8 @@ export function browserSitesOf(config: Pick<AppConfig, 'tools'>): string[] {
   return out;
 }
 
-export function restrictedHost(config: Pick<AppConfig, 'tools'>, tool: 'browser_act' | 'web_fetch'): (host: string) => boolean {
-  const rules = [...rulesIn(config.tools.permissions, 'deny'), ...rulesIn(config.tools.permissions, 'ask')].filter(rule => rule.tools.has(tool));
+export function restrictedHost(config: Pick<AppConfig, 'tools'>, tool: 'browser_act' | 'web_fetch', lists: readonly ('deny' | 'ask')[] = ['deny', 'ask']): (host: string) => boolean {
+  const rules = lists.flatMap(list => rulesIn(config.tools.permissions, list)).filter(rule => rule.tools.has(tool));
   return host => rules.some(rule => rule.kind === 'any' || (rule.kind === 'domain' && (!host || hostMatches(rule, host))));
 }
 

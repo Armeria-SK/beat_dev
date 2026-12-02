@@ -535,3 +535,27 @@ test('既定の検索先で、DuckDuckGo が止められ・Bing の頁が読め�
   assert.doesNotMatch(output.content, /no search results/iu);
   assert.deepEqual([research.budget.answered ?? 0, research.budget.failed], [0, 1]);
 });
+
+test('web_fetch follows a redirect inside the host the owner just approved (ask), refuses denied hosts, and does not say "research"', async () => {
+  const start = 'https://pay.example.com/docs';
+  const slash = 'https://pay.example.com/docs/';
+  const cfg = testConfig();
+  cfg.tools.permissions.ask.push('WebFetch(domain:pay.example.com)');
+  const net = fakeNetwork({}, { [start]: { status: 301, location: slash }, [slash]: { body: html('<p>hello docs</p>') } });
+  net.resolve = async () => ['93.184.216.34'];
+  const ctx = { config: cfg, signal: new AbortController().signal, services: { web: { network: net } } } as unknown as ToolContext;
+  const ok = await webFetch.execute({ url: start }, ctx);
+  assert.equal(ok.isError, undefined, ok.content);
+  assert.match(ok.content, /hello docs/u);
+  const other = 'https://docs.example.com/x';
+  const net2 = fakeNetwork({}, { [other]: { status: 302, location: 'https://pay.example.com/end' }, ['https://pay.example.com/end']: { body: html('x') } });
+  net2.resolve = async () => ['93.184.216.34'];
+  for (const list of ['deny', 'ask'] as const) {
+    const c = testConfig();
+    c.tools.permissions[list].push('WebFetch(domain:pay.example.com)');
+    const out = await webFetch.execute({ url: other }, { config: c, signal: new AbortController().signal, services: { web: { network: net2 } } } as unknown as ToolContext);
+    assert.equal(out.isError, true, list);
+    assert.doesNotMatch(out.content, /research/u, out.content);
+    assert.match(out.content, /pay\.example\.com/u);
+  }
+});

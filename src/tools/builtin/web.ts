@@ -78,8 +78,11 @@ export const webFetch: ToolDef<{ url: string; offset?: number }> = {
     if (ctx.scoutFetches) ctx.scoutFetches.n += 1;
     if (ctx.research) ctx.research.budget.fetches += 1;
     try {
-      const restricted = restrictedHost(ctx.config, 'web_fetch');
-      const page = await fetchPublic(target, ctx.signal, web(ctx).network, undefined, undefined, { has: host => !restricted(host) });
+      // 転送先: deny のホストへは必ず行かない。ask のホストへは、持ち主が今認めたホスト（最初の URL のホスト）の中の転送だけたどる
+      const denied = restrictedHost(ctx.config, 'web_fetch', ['deny']);
+      const asked = restrictedHost(ctx.config, 'web_fetch', ['ask']);
+      const first = new URL(target).hostname.toLowerCase();
+      const page = await fetchPublic(target, ctx.signal, web(ctx).network, undefined, undefined, { has: host => !denied(host) && (!asked(host) || host === first), key: 'fetch.redirect_restricted' });
       const raw = decodeText(page.body, page.contentType).replace(page.truncated ? /�$/u : /(?!)/u, '');
       const html = /^(text\/html|application\/xhtml\+xml)(;|$)/iu.test(page.contentType);
       const extracted = html ? htmlText(raw, page.url) : undefined;
