@@ -8,7 +8,7 @@ import type { StopReason, ToolCall } from '../src/engine/types.ts';
 import { resolvePaths } from '../src/paths.ts';
 import { languageOf } from '../src/shared/language.ts';
 import { taskText } from '../src/shared/messages/tasks.ts';
-import { FakeAdapter, reply, tempDir, type Script, testConfig, withLoad } from './helpers.ts';
+import { FakeAdapter, reply, tempDir, type Script, testConfig, withLoad, withoutChatReserve } from './helpers.ts';
 
 async function waitFor(condition: () => boolean, label: string, timeoutMs = 4000): Promise<void> {
   const until = Date.now() + timeoutMs;
@@ -102,8 +102,8 @@ async function setup(t: { after: (fn: () => void) => void }, options: { provider
   return { app, adapter: () => adapter, clock, userTask };
 }
 
-test('ワーカーに同時の数の上限は無い: 提供元に空きがあれば、5 件のタスクが同時に動く（前の設定の上限 4 を越える）', async t => {
-  const s = await setup(t, { providerMax: 5 });
+test('ワーカーに同時の数の上限は無い: 提供元に空きがあれば、5 件のタスクが同時に動く（前の設定の上限 4 を越える。提供元の枠の 1 つは会話のために空ける）', async t => {
+  const s = await setup(t, { providerMax: 6 });
   const tasks = ['A', 'B', 'C', 'D', 'E'].map(title => s.userTask(title));
   const gates = tasks.map(() => gated());
   s.adapter().scripts.push(...gates.map(g => g.script));
@@ -136,14 +136,14 @@ test('提供元の maxParallel が 1 なら、ワーカーの枠が空いてい�
 });
 
 test('自動で動くとき、枠が残っていれば続けて始め、1 件終わると空いた枠で次が始まる', async t => {
-  const s = await setup(t, { providerMax: 2, timers: true });
+  const s = await setup(t, { providerMax: 3, timers: true });
   s.userTask('A'); s.userTask('B'); s.userTask('C');
   const g = [gated(), gated(), gated()];
   s.adapter().scripts.push(...g.map(x => x.script));
   s.app.worker.start();
   await waitFor(() => s.adapter().calls.length === 2, '手で tick しなくても 2 件が始まる');
   await new Promise(r => setTimeout(r, 150));
-  assert.equal(s.adapter().calls.length, 2, '提供元の枠は 2 つまで');
+  assert.equal(s.adapter().calls.length, 2, '裏の実行は 2 つまで（提供元の枠 3 のうち 1 つは会話のために空ける）');
   g[0]!.release();
   await waitFor(() => s.adapter().calls.length === 3, '終わった枠に 3 件目が入る');
   g[1]!.release(); g[2]!.release();
@@ -188,7 +188,7 @@ test('「今すぐ実行」は、提供元が満杯のあいだ待ち、空い�
 });
 
 test('stopTask は、止めると言われたタスクの実行だけを止める', async t => {
-  const s = await setup(t, { providerMax: 2 });
+  const s = await setup(t, { providerMax: 3 });
   const a = s.userTask('A');
   const b = s.userTask('B');
   s.adapter().scripts.push(hang(), hang());
@@ -230,7 +230,7 @@ async function chat(s: Rig, conversationId: string, text: string): Promise<void>
 const jobOf = (s: Rig, id: number) => s.app.reviews.get(id)!;
 
 test('並列 2 でも、同じ会話の振り返りは同時に 2 本動かさない。別の会話の分は飛ばされずに先へ進む', async t => {
-  const s = await setup(t, { providerMax: 2, edit: reviewOn });
+  const s = await setup(t, { providerMax: 3, edit: reviewOn });
   await chat(s, 'c1', '来週から大阪に出張です');
   await chat(s, 'c2', '犬を飼い始めました');
   s.app.engine.lastUserActivity = 0;
@@ -321,12 +321,14 @@ test('会話の送信で動いている 2 本の振り返りが止められた�
   const j2 = s.app.reviews.enqueue('manual', 'manual:c2', { conversationId: 'c2', kind: 'skill' })!;
   const base = s.adapter().calls.length;
   s.adapter().scripts.push(hang(), hang());
+  const restore = withoutChatReserve(s.app);
   const t1 = s.app.worker.tick();
   await waitFor(() => s.adapter().calls.length === base + 1, '1 本目が始まる');
   const t2 = s.app.worker.tick();
   await waitFor(() => s.adapter().calls.length === base + 2, '2 本目が始まる');
   const runs = s.app.worker.status().runningAll;
   assert.equal(runs.length, 2);
+  restore();
   s.adapter().scripts.push(reply('はい'), reply('はい'));
   // 提供元が満杯のとき、会話の送信 1 回が止めるのは足りない 1 本だけ（beat self-fix S1）。2 本とも止めるので、送るのも 2 回
   const sent = s.app.engine.send('c3', 'こんにちは');
@@ -361,12 +363,14 @@ test('会話の送信は、同じ提供元で動いているタスクと振り�
   const job = s.app.reviews.enqueue('manual', 'manual:c1', { conversationId: 'c1', kind: 'skill' })!;
   const base = s.adapter().calls.length;
   s.adapter().scripts.push(hang(), hang());
+  const restore = withoutChatReserve(s.app);
   const t1 = s.app.worker.tick();
   await waitFor(() => s.adapter().calls.length === base + 1, 'タスクが始まる');
   const t2 = s.app.worker.tick();
   await waitFor(() => s.adapter().calls.length === base + 2, '振り返りが始まる');
   assert.deepEqual(s.app.worker.status().runningAll.map(r => r.kind), ['task', 'review']);
   const runIds = s.app.worker.status().runningAll.map(r => r.runId);
+  restore();
   s.adapter().scripts.push(reply('はい'), reply('はい'));
   // 提供元が満杯のとき、会話の送信 1 回が止めるのは足りない 1 本だけ（beat self-fix S1）。両方を止めるので、送るのも 2 回
   const sent = s.app.engine.send('c3', 'こんにちは');

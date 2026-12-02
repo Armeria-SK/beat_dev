@@ -439,11 +439,12 @@ test('scout: an owner task that can start now stops the scout run, one held by t
   assert.equal(s.scoutRows()[0]!.status, 'running', 'held by the hourly cap: the scout keeps going');
   assert.equal(s.app.worker.status().runningAll.some(run => run.kind === 'scout'), true);
   s.app.worker.requestRun(task.id);
-  s.adapter().scripts.push(toolCall('task_complete', { summary: 'ok', notify: false }));
-  assert.equal(await s.app.worker.tick(), 'ran', 'no worker cap: the owner task starts while the scout is being stopped');
+  await s.app.worker.tick();
   await running;
   assert.equal(s.scoutRows()[0]!.status, 'cancelled');
   assert.match(s.scoutRows()[0]!.result_summary ?? '', /owner approved or asked for/u);
+  s.adapter().scripts.push(toolCall('task_complete', { summary: 'ok', notify: false }));
+  await s.app.worker.tick();
   assert.equal(s.app.tasks.get(task.id)!.status, 'done');
 });
 

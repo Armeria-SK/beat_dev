@@ -1867,6 +1867,7 @@ export const en = {
   'ui.wait.copy.cap': 'all working copies of this product are in use · merge or discard one to run this in its own copy',
   'ui.wait.copy.not_git': "the product folder is not a git repository, so this can't run in its own working copy",
   'ui.wait.copy.off': 'running in separate working copies is turned off (worker.worktrees)',
+  'ui.wait.copy.runtime': 'this task runs on the external runtime, which works only in the product folder',
   'ui.wait.copy.ran_main': 'this task already started in the product folder, so it continues there',
   'ui.wait.slots': 'waiting for running work to finish',
   'ui.set.skills.grow': 'Grow skills',

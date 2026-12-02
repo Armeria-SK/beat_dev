@@ -547,6 +547,7 @@ export const EXPLAIN_KEYS = [
   'ui.wait.copy.cap',
   'ui.wait.copy.not_git',
   'ui.wait.copy.off',
+  'ui.wait.copy.runtime',
   'ui.wait.copy.ran_main',
   'ui.wait.slots',
   'ui.set.skills.growOn',

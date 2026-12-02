@@ -6,7 +6,7 @@ import { buildTail, nextTail } from '../src/engine/workspace.ts';
 import type { ModelRequest } from '../src/providers/types.ts';
 import { buildSection, type BuildLine } from '../src/tasks/build-status.ts';
 import { waitFor } from './app-setup.ts';
-import { reply } from './helpers.ts';
+import { reply, withoutChatReserve } from './helpers.ts';
 import { MIN, taskApp, toolCall } from './helpers/task-app.ts';
 
 // S1（beat self-fix）: 会話のモデルに伝える、この会話の Build の様子の節（tail の節 build）
@@ -199,6 +199,7 @@ test('節 build: 止めた Build が同じ返事のあいだに動き直した�
     await new Promise<void>((resolve, reject) => { if (req.signal.aborted) reject(req.signal.reason); req.signal.addEventListener('abort', () => reject(req.signal.reason), { once: true }); void otherGate.then(resolve); });
     yield* toolCall('task_complete', { summary: 'done', notify: false })(req);
   });
+  const restore = withoutChatReserve(s.app);
   const tickOther = s.app.worker.tick();
   await waitFor(() => s.app.tasks.get(other.id)!.status === 'running', 'other が始まる');
   s.adapter().scripts.push(async function* (req) {
@@ -207,6 +208,7 @@ test('節 build: 止めた Build が同じ返事のあいだに動き直した�
   });
   const tickBuild = s.app.worker.tick();
   await waitFor(() => s.app.tasks.get(build.id)!.status === 'running', 'Build が始まる');
+  restore();
   // 会話の返事は、道具を 1 回呼ぶ前に待つ（その間に Build が動き直す）
   let startChat!: () => void;
   const chatGate = new Promise<void>(resolve => { startChat = resolve; });

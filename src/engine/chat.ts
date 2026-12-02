@@ -916,8 +916,20 @@ export class ChatEngine {
     const first = this.#chain('background').usable[0];
     if (!first) return true;
     let running = 0;
-    for (const active of this.#active.values()) if (active.primary === first.provider.id) running += 1;
-    return running < first.provider.maxParallel;
+    let background = 0;
+    for (const active of this.#active.values()) {
+      if (active.primary !== first.provider.id) continue;
+      running += 1;
+      if (active.kind !== 'chat' && active.kind !== 'agent') background += 1;
+    }
+    return running < first.provider.maxParallel && background < this.#backgroundLimit(first.provider);
+  }
+
+  // 裏の実行（会話・子の担当以外。#preemptFor が止める候補と同じ）が使ってよい枠の数。会話が最初に使う提供元と同じで、枠が 2 つ以上なら、1 つを会話のために空けておく
+  // （ワーカーに数の上限が無いので、空けておかないと会話を送るたびに裏の実行を止める〔#preemptFor〕ことになる）。枠が 1 つなら今までどおり会話が止める
+  #backgroundLimit(provider: ProviderConfig): number {
+    if (provider.maxParallel < 2 || firstChatRuntimeModel(this.#d.config())) return provider.maxParallel;
+    return this.#chain('chat').usable[0]?.provider.id === provider.id ? provider.maxParallel - 1 : provider.maxParallel;
   }
 
   // 裏の実行が最初に使う提供元が、会話の実行がいるせいで満杯か（ワーカーの待つ理由を「会話の返事」と言うか「枠」と言うかの区別。
@@ -1225,19 +1237,10 @@ export class ChatEngine {
     const config = d.config();
     const language = languageOf(config);
     const refused = (key: EngineMessageKey, params?: MessageParams) => ({ refused: engineText(language, key, params) });
-    const bound = d.conversations.runtimeOf(conversationId).runtimeId;
-    const background = candidateModelIds(config, 'background');
-    let model: RuntimeModelConfig | undefined;
-    if (bound !== null) {
-      const own = config.models.filter((m): m is RuntimeModelConfig => isRuntimeModel(m) && m.runtime === bound);
-      model = own.find(m => background.includes(m.id)) ?? own[0];
-      if (!model) return refused('runtime.no_model', { id: bound });
-    } else {
-      const head = config.models.find(m => m.id === background[0]);
-      if (!head || !isRuntimeModel(head) || !enabledRuntimeModels(config).some(m => m.id === head.id)) return undefined;
-      if (d.conversations.messages(conversationId, 500).some(row => row.message.role === 'assistant')) return undefined;
-      model = head;
-    }
+    const picked = this.#taskRuntimeModel(config, conversationId);
+    if (!picked) return undefined;
+    const { bound, model } = picked;
+    if (!model) return refused('runtime.no_model', { id: bound ?? '' });
     const productId = d.conversations.projectOf(conversationId);
     if (productId === null) return bound !== null ? refused('runtime.no_project') : undefined;
     if (typeof options.place === 'string' || d.places?.runPlace(task.id)) return bound !== null ? refused('runtime.build_worktree', { id: model.runtime }) : undefined;
@@ -1249,6 +1252,34 @@ export class ChatEngine {
     const refusal = runtimePreflight(bridge, config, model.runtime);
     if (refusal) return refused(refusal.key, refusal.params);
     return { runtimeId: model.runtime, model };
+  }
+
+  // #taskRuntimeRoute が選ぶ実行役のモデル。結んだ会話はその実行役（モデルが無ければ model なし）、結んでいない会話は Background の先頭が使える実行役のモデルで、提供元の返事がまだ無いときだけ
+  #taskRuntimeModel(config: AppConfig, conversationId: string | null): { bound: string | null; model: RuntimeModelConfig | undefined } | undefined {
+    const d = this.#d;
+    const bound = conversationId === null ? null : d.conversations.runtimeOf(conversationId).runtimeId;
+    const background = candidateModelIds(config, 'background');
+    if (bound !== null) {
+      const own = config.models.filter((m): m is RuntimeModelConfig => isRuntimeModel(m) && m.runtime === bound);
+      return { bound, model: own.find(m => background.includes(m.id)) ?? own[0] };
+    }
+    const head = config.models.find(m => m.id === background[0]);
+    if (!head || !isRuntimeModel(head) || !enabledRuntimeModels(config).some(m => m.id === head.id)) return undefined;
+    if (conversationId !== null && d.conversations.messages(conversationId, 500).some(row => row.message.role === 'assistant')) return undefined;
+    return { bound: null, model: head };
+  }
+
+  // このタスクが実行役の道へ行くか（place.ts: 行くなら作業コピーで並べず本体を待つ。作業コピーでは runtime.build_worktree で断られるか、黙って提供元へ移るため）。決め方は #taskRuntimeRoute と同じ
+  taskWantsRuntime(task: Task): boolean {
+    const d = this.#d;
+    if (!d.runtimes || !d.tools) return false;
+    const config = d.config();
+    const picked = this.#taskRuntimeModel(config, task.conversation_id);
+    if (!picked) return false;
+    const { bound, model } = picked;
+    if (bound !== null || !model) return true;
+    const kind = config.runtimes?.find(runtime => runtime.id === model.runtime)?.kind;
+    return kind === undefined || kind === 'claude-code';
   }
 
   #beginRuntimeTask(task: Task, conversationId: string, prompt: string, route: { runtimeId: string; model: RuntimeModelConfig }): { ok: true; runId: string; control: { value: TaskControl }; done: Promise<EngineResult> } | { ok: false; errorMessage: string } {

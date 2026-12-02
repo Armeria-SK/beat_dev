@@ -278,7 +278,7 @@ export class App {
     this.fixes = new FixCopies({ db: this.db, paths: this.paths, config: () => this.config(), projects: this.projects, worktrees: this.worktrees, now, log: this.log, secrets: () => this.registry.secrets() });
     void this.fixes.sweepFixCopies().then(() => dropUnrecordedFixes({ db: this.db, kv: this.kv, worktrees: this.worktrees, log: this.log }))
       .catch(error => this.log(`[WARN] Could not check beat fix copies: ${(error as Error).message}`));
-    this.places = new TaskPlaces({ db: this.db, tasks: this.tasks, projects: this.projects, worktrees: this.worktrees, config: () => this.config() });
+    this.places = new TaskPlaces({ db: this.db, tasks: this.tasks, projects: this.projects, worktrees: this.worktrees, config: () => this.config(), wantsRuntime: task => this.engine.taskWantsRuntime(task) });
     this.plans = new PlanStore(this.kv, { projects: this.paths.projects, backups: this.paths.backups }, now, { archived: id => (this.projects.get(id)?.archived_at ?? null) !== null });
     this.acceptance = new AcceptanceStore(this.db, this.paths.projects, {
       archived: id => (this.projects.get(id)?.archived_at ?? null) !== null, log: this.log, now, languages: this.projects,

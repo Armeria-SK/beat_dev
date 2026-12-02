@@ -297,7 +297,7 @@ export interface TaskEvent { id: number; kind: string; actor: string; content: s
 export interface WorkerRun { kind: 'task' | 'review' | 'scout'; reviewKind?: 'memory' | 'skill'; taskId: string | null; runId: string; title: string }
 export type WaitReason = { kind: 'owner' } | { kind: 'off' } | { kind: 'paused' } | { kind: 'chat' } | { kind: 'budget'; at: number }
   | { kind: 'children'; ids: string[]; title: string; at: number | null }
-  | { kind: 'product'; by: string; title: string; pending: number[]; hold?: 'build' | 'changes'; at?: number; question?: true; copy?: 'off' | 'ran_main' | 'not_git' | 'cap' } | { kind: 'slots' } | { kind: 'no_provider' };
+  | { kind: 'product'; by: string; title: string; pending: number[]; hold?: 'build' | 'changes'; at?: number; question?: true; copy?: 'off' | 'runtime' | 'ran_main' | 'not_git' | 'cap' } | { kind: 'slots' } | { kind: 'no_provider' };
 // task-pane P-1: GET /api/conversations/:id/tasks の 1 行（src/tasks/glance.ts の TaskGlance）
 export interface ConversationTask {
   id: string; title: string; status: TaskStatus; waiting_kind: 'question' | 'approval' | null; check_state: 'awaiting' | 'checked' | null;

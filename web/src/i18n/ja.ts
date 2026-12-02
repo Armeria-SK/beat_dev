@@ -548,6 +548,7 @@ export const ja = {
   'ui.wait.copy.cap': 'この製品の作業コピーがいっぱいです · どれかを取り込むか捨てると、別の作業コピーで動けます',
   'ui.wait.copy.not_git': '製品のフォルダが git のリポジトリではないので、別の作業コピーで動けません',
   'ui.wait.copy.off': '別の作業コピーで動かす設定がオフです（worker.worktrees）',
+  'ui.wait.copy.runtime': 'このタスクは外の実行役で動き、実行役は製品のフォルダでしか動かせません',
   'ui.wait.copy.ran_main': 'このタスクは製品のフォルダで動き始めたので、そのフォルダで続けます',
   'ui.wait.slots': '動いている作業が終わるのを待っています',
   'ui.set.skills.growOn': 'beat が終わったタスクや道具を多く使った会話を振り返り、スキルを下書きします · Work on its own がオンのときだけ',

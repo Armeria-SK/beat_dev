@@ -219,3 +219,10 @@ export const PS_WRITER_ALLOW: readonly string[] = [
   // ファイルに保存するダウンロードも、保存先の調べだけを確かめるテストでは、持ち主が書いたものとして渡す
   'Invoke-WebRequest', 'iwr', 'Invoke-RestMethod', 'irm', 'curl.exe',
 ];
+
+// 会話の枠の取り置き（chat.ts #backgroundLimit）を外して、裏の実行だけで提供元を埋めた形を作る（会話の鎖を、いったん無いモデルへ向ける）。返す関数で元に戻す
+export function withoutChatReserve(app: { config: () => AppConfig }): () => void {
+  const read = app.config.bind(app);
+  app.config = () => { const config = read(); return { ...config, routing: { ...config.routing, chat: ['no-chat-model'] } }; };
+  return () => { app.config = read; };
+}

@@ -8,7 +8,7 @@ import { resolvePaths } from '../src/paths.ts';
 import { engineText } from '../src/shared/messages/engine.ts';
 import { taskText } from '../src/shared/messages/tasks.ts';
 import { warningText } from '../web/src/server-text.ts';
-import { FakeAdapter, reply, tempDir, testConfig, type Script } from './helpers.ts';
+import { FakeAdapter, reply, tempDir, testConfig, withoutChatReserve, type Script } from './helpers.ts';
 
 // S1（beat self-fix）: 会話が裏の実行を止めるのは、会話が最初に使う提供元に空きが無いときだけ
 
@@ -163,8 +163,10 @@ test('maxParallel 2・裏 2 本のときに会話へ送ると、あとから始�
   const a = s.userTask('A');
   const b = s.userTask('B');
   const ga = gated();
+  const restore = withoutChatReserve(s.app);
   const first = await startTask(s, ga.script);
   const second = await startTask(s, hang());
+  restore();
   assert.equal(first.run.taskId, a.id, '前提: A が先に始まった');
   assert.equal(second.run.taskId, b.id, '前提: B があとから始まった');
   s.adapter().scripts.push(reply('はい'));
@@ -292,6 +294,24 @@ test('空きの数には会話の実行も入る（maxParallel 2・会話 1 本�
   await s.app.engine.wait(one.runId);
 });
 
+test('no-max-parallel: 会話と同じ提供元（枠 2）なら、裏の実行は 1 本までで 1 つを会話に空けておき、会話を送っても何も止めない', async t => {
+  const s = await setup(t, { providerMax: 2 });
+  const tasks = ['A', 'B', 'C'].map(title => s.userTask(title));
+  const g = gated();
+  const { ticking, run } = await startTask(s, g.script);
+  assert.equal(await within(s.app.worker.tick(), '2 本目は始めずに返る'), 'busy');
+  assert.equal(s.app.worker.status().runningAll.length, 1, '裏の実行は 1 本だけ');
+  assert.deepEqual(s.app.worker.waitReason(s.app.tasks.get(tasks[1]!.id)!), { kind: 'slots' });
+  s.adapter().scripts.push(reply('はい'));
+  const sent = s.app.engine.send('c1', 'こんにちは');
+  assert.ok(sent.ok, JSON.stringify(sent));
+  await s.app.engine.wait(sent.runId);
+  assert.equal(s.app.engine.wasPreempted(run.runId), false, '会話の枠が空いているので止めない');
+  assert.deepEqual(s.pausedWarnings(sent.runId), [], '止めていないので知らせない');
+  g.release();
+  assert.equal(await within(ticking, 'タスクが終わる'), 'ran');
+});
+
 test('止める候補が無ければ、何も止めない（会話の実行は止めない。枠の待ち行列に任せる）', async t => {
   const s = await setup(t, { providerMax: 1 });
   s.adapter().scripts.push(hang(), reply('はい'));
@@ -371,7 +391,9 @@ test('止めかけの実行は、空きの数にも止める候補にも入れ�
   const t2 = s.userTask('T2');
   const t4 = s.userTask('T4');
   const slow = lingering();
+  const restore = withoutChatReserve(s.app);
   const first = await startTask(s, slow.script);
+  restore();
   assert.equal(first.run.taskId, t2.id, '前提: T2 が先に始まった');
   // 会話 X が動いているところへ会話 A が送られ、数が maxParallel に届いて T2 が止められる（止められても、台本が終わるまで残る）
   s.adapter().scripts.push(hang());
@@ -386,7 +408,9 @@ test('止めかけの実行は、空きの数にも止める候補にも入れ�
   await Promise.all([s.app.engine.wait(x.runId), s.app.engine.wait(a.runId)]);
   // T2 は止めかけのまま残り、あとから T4 が始まる（数は 2 のうち T2 と T4）
   const g4 = gated();
+  const again = withoutChatReserve(s.app);
   const second = await startTask(s, g4.script);
+  again();
   assert.equal(second.run.taskId, t4.id, '前提: T4 があとから始まった');
   s.adapter().scripts.push(reply('はい'));
   const c = s.app.engine.send('cC', 'C');
