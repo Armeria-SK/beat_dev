@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
-import { cpSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { App } from '../src/app.ts';
 import { ConfigStore } from '../src/config/store.ts';
 import { Notifications } from '../src/notify/notifications.ts';
 import { openDatabase } from '../src/db/database.ts';
 import { MIGRATIONS } from '../src/db/migrations.ts';
-import { APP_ROOT } from '../src/paths.ts';
+import { APP_ROOT, resolvePaths } from '../src/paths.ts';
 import { judgeOff } from '../src/tools/pipeline.ts';
 import { startApp } from './app-setup.ts';
+import { FakeAdapter, tempDir, testConfig } from './helpers.ts';
 
 // J-4: 設定ファイルを外から書き換えて読み直しても、判定役は切にはなるがオンにはならない（厳しくなる方は通し、緩む方は断る）。オンにできるのは画面の設定（applyConfig）と、起動し直したときだけ。
 // 許可の刷新 第 1 弾: 判定役の既定は切（judgeMode が 'on' のときだけオン）。切は「コードで決め、決められなければ持ち主へ」なので、beat 自身のフォルダのデータでも切にできる
@@ -93,6 +95,35 @@ test('許可の刷新: judgeMode の書かれていない設定で起動する�
   assert.equal(s.logs.filter(line => line.startsWith('[INFO] The judge is off (the default')).length, 1, s.logs.join('\n'));
   assert.equal(s.logs.some(line => line.startsWith('[INFO] Started with the judge off')), false, '既定の切と、書いた切は分けて知らせる');
   assert.equal(s.app.notifications.list().filter(n => n.dedup_key === `judge-default-off:${s.app.bus.bootId}`).length, 1);
+});
+
+test('許可の刷新: 既定で切になったことの知らせ（health_alert）は、同じデータでの 2 回目以降の起動では出さない（ログは毎回）', async t => {
+  const dir = tempDir(t);
+  const paths = resolvePaths(dir);
+  mkdirSync(paths.data, { recursive: true });
+  const config = testConfig();
+  config.providers = [{ id: 'fake', kind: 'openai_compatible', baseUrl: 'http://127.0.0.1:1/v1', maxParallel: 1, timeoutMs: 10_000 }];
+  config.models = [{ id: 'm', provider: 'fake', model: 'x', contextLength: 65536, maxOutputTokens: 1024, vision: false }];
+  config.routing = { chat: ['m'], background: [], retriesPerModel: 0 };
+  writeFileSync(paths.config, JSON.stringify(config));
+  const databasePath = join(dir, 'beat.db');
+  const open = () => {
+    const logs: string[] = [];
+    const app = new App({ paths, databasePath, log: line => { logs.push(line); }, workerTimers: false, env: {}, adapterOverride: p => new FakeAdapter(p) });
+    return { app, logs };
+  };
+  const keyOf = (app: App): string[] => app.notifications.list().map(n => n.dedup_key ?? '').filter(key => key.startsWith('judge-default-off'));
+  const first = open();
+  first.app.config();
+  assert.equal(keyOf(first.app).length, 1, '最初の起動では知らせる');
+  const firstKey = keyOf(first.app)[0];
+  first.app.close();
+  const second = open();
+  try {
+    second.app.config();
+    assert.deepEqual(keyOf(second.app), [firstKey], '2 回目の起動では、新しい知らせを足さない');
+    assert.equal(second.logs.filter(line => line.startsWith('[INFO] The judge is off (the default')).length, 1, 'ログは毎回 1 行');
+  } finally { second.app.close(); }
 });
 
 test('J-4 読み直し: 起動し直すと、ファイルのオンに従う（起動の読み込みは持ち主が起動したときだけ）', async t => {

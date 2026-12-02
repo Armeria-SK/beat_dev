@@ -514,7 +514,10 @@ export class App {
     if (this.notifications && this.configStore.takeJudgeDefaultOff()) {
       const language = languageOf(config);
       this.log('[INFO] The judge is off (the default since the permissions update): actions the code cannot decide are checked with you, and no judge model is called. To use the judge, turn it on in Settings › Models (routing.judgeMode: on)');
-      this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.judge_default_off.title'), body: taskText(language, 'notify.judge_default_off.body'), link: '#/settings', dedupKey: `judge-default-off:${this.bus.bootId}` });
+      if (!this.kv.get(JUDGE_DEFAULT_OFF_NOTIFIED)) {
+        this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.judge_default_off.title'), body: taskText(language, 'notify.judge_default_off.body'), link: '#/settings', dedupKey: `judge-default-off:${this.bus.bootId}` });
+        this.kv.set(JUDGE_DEFAULT_OFF_NOTIFIED, String(Date.now()));
+      }
     }
     if (this.notifications && this.configStore.takeStartedOff()) {
       const language = languageOf(config);
@@ -743,6 +746,7 @@ export class App {
 }
 
 const LEGACY_WAITS_COPIED = 'questions:legacy-waits-copied';
+const JUDGE_DEFAULT_OFF_NOTIFIED = 'permissions:judge-default-off-notified';
 const TASK_ENDED: ReadonlySet<string> = new Set(['done', 'failed', 'cancelled']);
 
 const questionKey = (row: Pick<QuestionRow, 'id' | 'blocking'>): string => `${row.blocking === 1 ? BLOCKING_QUESTION_KEY : 'question:'}${row.id}`;
