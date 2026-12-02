@@ -416,7 +416,7 @@ test('V5: スキルのフォルダと .git への書き込みは、シェルな�
 // 審査の指摘: PATH の空・'.'・相対の項目は、シェルでは「いまいる場所」（cd のあとはその先）を指す。許可の一覧は最初の場所で実体を調べるので、cd で動いた先に置いたものを見逃していた
 test('scrubEnv: 子の PATH から、空・.・相対の項目を除く。絶対パスの項目は順序のまま残す', () => {
   const win = process.platform === 'win32';
-  const abs = win ? ['C:\\Windows\\system32', 'C:\\Program Files\\Git\\cmd', '\\\\server\\share\\bin'] : ['/usr/bin', '/opt/my bin', '/usr/local/bin'];
+  const abs = win ? ['C:\\Windows\\system32', 'C:\\Program Files\\No Such Tool\\cmd', '\\\\server\\share\\bin'] : ['/usr/bin', '/opt/my bin', '/usr/local/bin'];
   const raw = ['', '.', 'bin', `.${win ? '\\' : '/'}bin`, '..', abs[0], '~/bin', win ? 'C:rel' : 'a/b', abs[1], '', abs[2], '..\\x'].join(delimiter);
   const want = abs.join(delimiter);
   assert.equal(scrubEnv([], { PATH: raw, HOME: '/h', USERPROFILE: 'C:\\Users\\u' }).PATH, want);
