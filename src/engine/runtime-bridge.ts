@@ -5,6 +5,7 @@ import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { GIT_ALERT_PARTS } from '../changes/git-print.ts';
 import { beginWatch, endWatch, saveRunChanges, type RunWatch, type RuntimeRunChanges } from '../changes/runtime.ts';
+import { readRulePaths } from '../config/permissions.ts';
 import type { AppConfig } from '../config/schema.ts';
 import type { Conversations } from '../db/conversations.ts';
 import { transaction } from '../db/database.ts';
@@ -517,7 +518,7 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
       held.session = await deps.runtimes.registry.start(config, runtimeId, {
         conversationId, cwd: folder.root, model: input.model, signal, beatPort: config.server.port,
         ...(effort !== undefined ? { effort } : {}), ...(cautious ? { cautious: true as const } : {}),
-        ...(instructions !== undefined ? { instructions } : {}), ...(planChannel === 'tools' && planSurface ? { planTools: planSurface } : {}), ...(building ? { build: building.run.tools } : {}), ...(previous !== null ? { resume: previous } : {}),
+        ...(instructions !== undefined ? { instructions } : {}), ...(planChannel === 'tools' && planSurface ? { planTools: planSurface } : {}), ...(building ? { build: building.run.tools, readDeny: readRulePaths(config, folder.root) } : {}), ...(previous !== null ? { resume: previous } : {}),
       });
     } catch (error) {
       if (signal.aborted) return cancelled();
@@ -654,6 +655,8 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
         writeTool(entry, shownOutput(finished.text), finished.isError);
       }
     } catch (error) { log(`[WARN] Could not run the task_complete of run ${runId} after the reply: ${clean((error as Error).message)}`); }
+    // 関門のあいだに止められた回は、止めた回として終える
+    if (signal.aborted && outcome.ok) outcome = cancelled();
   }
   try {
     // 続きに使う会話の ID（beat が付けたもの・実行役が付けたもの）は、記録に残さない（起動の引数・thread の ID に入っていても伏せる）。一覧の API はこの記録をそのまま返す

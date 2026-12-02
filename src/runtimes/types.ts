@@ -80,6 +80,8 @@ export interface RuntimeRequest {
   // Build のタスクの回だけ（AR-11b）: 書く・コマンドに使える beat 自身の道具。実行役自身の道具は読むだけに絞り、許可のモードは会話の設定を見ずにいちばん慎重なもので起こす。
   // Claude Code に MCP の道具として見せる（Codex には、まだ渡さない）
   build?: BeatTaskTools;
+  // Build の回だけ: 持ち主の許可の決まりで読むのを断る・聞くパス（絶対パス）と、パスを決めない読む道具の決まりがあるか。Claude Code は自分の読む道具の deny の決まりにする
+  readDeny?: { all: boolean; paths: readonly string[] };
   // 続きの会話の ID（実行役が持つもの）
   resume?: string;
   // beat 自身の待ち受けのポート。Claude Code には、このポートへの接続を含むシェルの命令を、使う人の許す決まりより先に断る決まりとして渡す（実行役のシェルから beat の API を呼ばせない）。無ければ決まりを足さない

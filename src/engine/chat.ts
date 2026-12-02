@@ -1241,8 +1241,8 @@ export class ChatEngine {
     const productId = d.conversations.projectOf(conversationId);
     if (productId === null) return bound !== null ? refused('runtime.no_project') : undefined;
     if (typeof options.place === 'string' || d.places?.runPlace(task.id)) return bound !== null ? refused('runtime.build_worktree', { id: model.runtime }) : undefined;
-    const found = d.runtimes.registry.find(config, model.runtime);
-    if (found.ok && found.runtime.kind !== 'claude-code') return bound !== null ? refused('runtime.build_unsupported', { id: model.runtime }) : undefined;
+    const kind = config.runtimes?.find(runtime => runtime.id === model.runtime)?.kind;
+    if (kind !== undefined && kind !== 'claude-code') return bound !== null ? refused('runtime.build_unsupported', { id: model.runtime }) : undefined;
     const bridge = this.#bridge();
     const folder = runtimeFolder(bridge, productId);
     if (!folder.ok) return refused(folder.refusal.key, folder.refusal.params);
@@ -1300,12 +1300,17 @@ export class ChatEngine {
     const defs = runtimeBuildTools(this.#toolsFor('task', undefined, config, 'auto', project !== undefined, this.#frozen(project?.id)));
     const run = runtimeTaskRun({ defs, describe: def => (def.describe ? def.describe(config) : def.description), control, call });
     const result = await runRuntimeTurn(this.#bridge(), { runId, conversationId, projectId: productId, runtimeId: route.runtimeId, modelId: route.model.id, model: route.model.model, signal, task: { id: task.id, run, instructions: runtimeTaskText(d.paths) } });
+    // 止められた回は、動いている beat の道具の呼び出しが終わるのを待ってから返す（片付け〔#track〕と競らない）。断りの文は次の回へ渡さない
+    if (signal.aborted) {
+      await run.idle();
+      return result;
+    }
     // 関門が task_complete を断ったら、その文を次の回の頼みの文へ入れる（実行役の回はもう閉じているので、同じ回の中では返せない。A7）
     if (control.value.outcome === 'none' && completion?.isError) {
       const saved = d.conversations.append(conversationId, { role: 'user', content: `beat ran your task_complete after your reply ended, and it was not accepted:\n\n${completion.text}\n\nFix what it names, then call task_complete again.`, generated: true }, runId);
       d.bus.publish({ type: 'message.saved', runId, conversationId, messageId: saved.id, role: 'user' });
     }
-    if (control.value.outcome === 'none' && !signal.aborted) {
+    if (control.value.outcome === 'none') {
       const left = openPendingIds(d.conversations.db, task.id);
       if (left.length) control.value = { outcome: 'await_pending', ids: left };
     }

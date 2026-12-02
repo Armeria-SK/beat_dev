@@ -19,7 +19,7 @@ import {
 } from '../types.ts';
 import { BEAT_SERVER, beatToolName, buildBeatServer, buildBeatTaskServer } from './beat-tools.ts';
 import { findClaudeExecutable } from './executable.ts';
-import { answerFor, BUILD_TOOLS, claudeMode, disallowedTools, isCodexPermission, KEPT_TOOLS, sessionOnlyUpdates, STOPPED_ANSWER, toolHooks, type ClaudePermissionMode } from './permissions.ts';
+import { answerFor, BUILD_TOOLS, claudeMode, disallowedTools, isCodexPermission, KEPT_TOOLS, ownerReadDenyRules, sessionOnlyUpdates, STOPPED_ANSWER, toolHooks, type ClaudePermissionMode } from './permissions.ts';
 import { apiKeyInUse, EventTranslator, MIN_CLAUDE_CODE_VERSION, safeText, VERIFIED_CLAUDE_CODE_VERSION, versionAtLeast, versionParts } from './protocol.ts';
 
 export interface ClaudeCodeSdk {
@@ -298,7 +298,7 @@ class ClaudeCodeRuntime implements AgentRuntime {
           systemPrompt: { type: 'preset', preset: 'claude_code', ...(request.instructions !== undefined && request.instructions !== '' ? { append: request.instructions } : {}) },
           tools: build ? [...BUILD_TOOLS] : [...KEPT_TOOLS],
           ...(build ? { strictMcpConfig: true } : {}),
-          disallowedTools: disallowedTools(request.beatPort),
+          disallowedTools: [...disallowedTools(request.beatPort), ...(build && request.readDeny ? ownerReadDenyRules(request.readDeny) : [])],
           ...(beatServer ? { mcpServers: { [BEAT_SERVER]: beatServer } } : {}),
           hooks: toolHooks(),
           canUseTool,

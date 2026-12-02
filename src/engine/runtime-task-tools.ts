@@ -40,6 +40,8 @@ export interface RuntimeTaskRun {
   onEnded(listener: () => void): void;
   // 返事が終わったあと、受け取っていた task_complete を beat が本物の道具で動かす。受け取っていなければ undefined
   finish(): Promise<{ name: string; input: unknown; text: string; isError: boolean } | undefined>;
+  // 動いている・待っている呼び出しが無くなるまで待つ（止めた回の片付けが、まだ動いている呼び出しと競らないように）
+  idle(): Promise<void>;
 }
 
 export function runtimeTaskRun(input: {
@@ -86,6 +88,7 @@ export function runtimeTaskRun(input: {
     },
     ended,
     onEnded: listener => { if (endedOnce) listener(); else listeners.push(listener); },
+    idle: () => queue.then(() => undefined),
     finish: () => serial(async () => {
       if (!deferred) return undefined;
       const args = deferred.input;

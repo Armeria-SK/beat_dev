@@ -1036,13 +1036,14 @@ const buildTools = (calls: Array<[string, unknown]> = []) => ({
   ],
   call: async (name: string, input: unknown) => { calls.push([name, input]); return name === 'file_write' ? { text: 'written\n[E-1]', isError: false } : { text: 'refused', isError: true }; },
 });
-const BUILD_INIT = { tools: ['Read', 'Glob', 'Grep', 'TodoWrite', 'mcp__beat__file_write', 'mcp__beat__task_complete'], mcp_servers: [{ name: 'beat', status: 'connected', source: 'sdk' }] };
+const BUILD_INIT = { tools: ['Glob', 'TodoWrite', 'mcp__beat__file_write', 'mcp__beat__task_complete'], mcp_servers: [{ name: 'beat', status: 'connected', source: 'sdk' }] };
 
-test('a Build turn gets only Read, Glob, Grep and TodoWrite as built-in tools, beat\'s server only (strict MCP config), no user settings, and the default mode whatever the chat permission is', async t => {
+test('a Build turn gets only Glob and TodoWrite as built-in tools (contents go through beat, which masks keys), the owner read rules as deny rules, beat\'s server only (strict MCP config), no user settings, and the default mode whatever the chat permission is', async t => {
   const s = setup(t);
-  const session = await s.start({ build: buildTools(), permission: 'acceptEdits', planTools: planTools() });
+  const session = await s.start({ build: buildTools(), permission: 'acceptEdits', planTools: planTools(), readDeny: { all: false, paths: ['C:\\Users\\o\\.ssh', '/home/o/private/*.key'] } });
   const options = s.sdk.last.ctx.options;
-  assert.deepEqual(options.tools, ['Read', 'Glob', 'Grep', 'TodoWrite']);
+  assert.deepEqual(options.tools, ['Glob', 'TodoWrite']);
+  for (const rule of ['Read(//c/Users/o/.ssh)', 'Read(//c/Users/o/.ssh/**)', 'Read(//home/o/private/*.key)']) assert.ok(options.disallowedTools?.includes(rule), `the owner read rule ${rule} is a Claude Code deny rule (it also covers Glob)`);
   assert.equal(options.strictMcpConfig, true);
   assert.deepEqual(options.settingSources, [], 'no user hooks, allow rules, agents, skills or MCP servers');
   assert.equal(options.permissionMode, 'default', 'the chat permission (acceptEdits) is not used for a Build');
@@ -1051,9 +1052,13 @@ test('a Build turn gets only Read, Glob, Grep and TodoWrite as built-in tools, b
   assert.ok(options.disallowedTools?.some(rule => rule.startsWith('Read(')), 'the secret-path deny rules stay');
   assert.deepEqual(s.runtime.launchOf(session.id)?.settingSources, []);
   const toolsArg = (s.runtime.launchOf(session.id)?.record?.args ?? []).filter(arg => arg.startsWith('--tools='));
-  assert.deepEqual(toolsArg, ['--tools=Read,Glob,Grep,TodoWrite'], 'the child command line carries the Build list');
+  assert.deepEqual(toolsArg, ['--tools=Glob,TodoWrite'], 'the child command line carries the Build list');
+  const all = setup(t);
+  await all.start({ build: buildTools(), readDeny: { all: true, paths: [] } });
+  assert.ok(all.sdk.last.ctx.options.disallowedTools?.includes('Read'), 'a read rule with no path denies the read tools outright');
   const chat = setup(t);
-  await chat.start({ permission: 'acceptEdits' });
+  await chat.start({ permission: 'acceptEdits', readDeny: { all: true, paths: ['C:\\x'] } });
+  assert.ok(!chat.sdk.last.ctx.options.disallowedTools?.includes('Read'), 'a chat turn does not take the Build read rules');
   assert.equal('strictMcpConfig' in chat.sdk.last.ctx.options, false, 'a chat turn is unchanged');
   assert.deepEqual(chat.sdk.last.ctx.options.settingSources, ['user']);
 });
@@ -1063,6 +1068,11 @@ test('a Build turn stops before the model works when the init message lists a bu
     [BUILD_INIT, null],
     [{ ...BUILD_INIT, tools: [...BUILD_INIT.tools, 'Bash'] }, /tools beat does not allow in a Build \(Bash\)/u],
     [{ ...BUILD_INIT, tools: [...BUILD_INIT.tools, 'Monitor'] }, /\(Monitor\)/u],
+    [{ ...BUILD_INIT, tools: [...BUILD_INIT.tools, 'Read'] }, /\(Read\)/u],
+    [{ ...BUILD_INIT, tools: [...BUILD_INIT.tools, 'Grep'] }, /\(Grep\)/u],
+    [{ ...BUILD_INIT, mcp_servers: [{ name: 'beat', status: 'pending', source: 'sdk' }] }, /beat's tool server is not connected in Claude Code \(pending\)/u],
+    [{ ...BUILD_INIT, mcp_servers: [] }, /not connected in Claude Code \(missing\)/u],
+    [{ ...BUILD_INIT, tools: BUILD_INIT.tools.filter(name => name !== 'mcp__beat__task_complete') }, /did not list beat's task_complete tool/u],
     [{ ...BUILD_INIT, tools: [...BUILD_INIT.tools, 'WebFetch', 'Agent', 'Task', 'LSP'] }, /WebFetch, Agent, Task, LSP/u],
     [{ ...BUILD_INIT, tools: [...BUILD_INIT.tools, 'mcp__github__create_issue'] }, /mcp__github__create_issue/u],
     [{ ...BUILD_INIT, mcp_servers: [...BUILD_INIT.mcp_servers, { name: 'node_repl', status: 'pending' }] }, /MCP servers other than beat's \(node_repl\)/u],

@@ -23,6 +23,12 @@ const judgeStub: ToolDef<Record<string, never>> = {
   preCheck: () => ({ decision: 'ask', reasons: ['check'], askKinds: ['risky_command'], sends: false, removes: false }),
   execute: async () => ({ content: 'read' }),
 };
+// a call that does not listen to the stop signal (it finishes on its own after a while)
+let stubbornDone = false;
+const stubborn: ToolDef<Record<string, never>> = {
+  name: 'stubborn_step', description: 'a step that ignores stop (test)', input: Type.Object({}), effect: 'read', allowedIn: ['chat', 'task'],
+  execute: async () => { await new Promise(resolve => setTimeout(resolve, 600)); stubbornDone = true; return { content: 'done' }; },
+};
 let slowOpen = 0;
 let slowMax = 0;
 const slow: ToolDef<{ n: number }> = {
@@ -42,7 +48,7 @@ async function setup(t: Parameters<typeof startApp>[0], o: Options = {}) {
   const holder: { current?: ScriptedRuntime } = {};
   const s = await startApp(t, {
     models: [{ id: 'cc', runtime: 'claude-code', model: 'sonnet', vision: false }, fakeModel('m1')],
-    tools: [judgeStub, slow, ...builtinTools()],
+    tools: [judgeStub, slow, stubborn, ...builtinTools()],
     judge: ASK,
     configure: config => {
       config.runtimes = [{ id: 'claude-code', kind: 'claude-code', enabled: true }];
@@ -315,3 +321,96 @@ test('runtime task tools: the Build set leaves out agent_run, tool_search and br
   assert.deepEqual(seen, ['task_complete']);
 });
 
+
+test('routing: worktree tasks, runtime-bound conversations whose runtime is gone, and a Codex head', async t => {
+  // (i) a worktree task with a runtime at the head of Background stays on the provider path
+  const worktree = await setup(t, { runtime: true });
+  worktree.s.adapter().scripts = [toolCall('task_complete', { summary: 'ok' })];
+  const onProvider = worktree.s.app.engine.runTask(worktree.task, worktree.conversation.id, 'Task', { place: 'wt-1' });
+  assert.ok(onProvider.ok, JSON.stringify(onProvider));
+  const providerResult = await onProvider.done;
+  assert.equal(worktree.runtime().starts.length, 0, 'the runtime is not started for a worktree task');
+  assert.equal((providerResult as { errorCode?: string }).errorCode, 'engine.run.internal', 'the provider path ran (and refused the changed place itself)');
+  assert.equal(worktree.s.app.conversations.runtimeOf(worktree.conversation.id).runtimeId, null);
+
+  // (ii) the same task in a runtime-bound conversation waits with the reason, and nothing is saved
+  const boundWorktree = await setup(t, { runtime: true });
+  assert.ok(boundWorktree.s.app.conversations.bindRuntime(boundWorktree.conversation.id, 'claude-code'));
+  const refusedWorktree = boundWorktree.s.app.engine.runTask(boundWorktree.task, boundWorktree.conversation.id, 'Task', { place: 'wt-1' });
+  assert.equal(refusedWorktree.ok, false);
+  assert.match((refusedWorktree as { errorMessage: string }).errorMessage, /cannot run a Build in a separate working copy yet/u);
+  assert.equal(boundWorktree.s.app.conversations.messages(boundWorktree.conversation.id).length, 0, 'nothing is saved');
+  assert.equal(boundWorktree.runtime().starts.length, 0);
+
+  // (iii) a runtime-bound conversation whose runtime is switched off or gone waits; it is not moved to the provider
+  for (const change of [(c: AppConfig) => ({ ...c, runtimes: (c.runtimes ?? []).map(rt => ({ ...rt, enabled: false })) }), (c: AppConfig) => ({ ...c, runtimes: [] })]) {
+    const gone = await setup(t, { runtime: true });
+    assert.ok(gone.s.app.conversations.bindRuntime(gone.conversation.id, 'claude-code'));
+    const read = gone.s.app.config.bind(gone.s.app);
+    gone.s.app.config = () => change(read());
+    gone.s.adapter().scripts = [toolCall('task_complete', { summary: 'ok' })];
+    const waiting = gone.s.app.engine.runTask(gone.task, gone.conversation.id, 'Task');
+    assert.equal(waiting.ok, false, 'the bound task waits');
+    assert.match((waiting as { errorMessage: string }).errorMessage, /claude-code/u);
+    assert.equal(gone.s.adapter().scripts.length, 1, 'no provider model was asked');
+    assert.equal(gone.s.app.conversations.messages(gone.conversation.id).length, 0, 'nothing is saved');
+  }
+
+  // (iv) a Codex model at the head of Background takes the provider path
+  const codex = await setup(t, { runtime: true });
+  const read = codex.s.app.config.bind(codex.s.app);
+  codex.s.app.config = () => {
+    const c = read();
+    return { ...c, models: [...c.models, { id: 'cx', runtime: 'codex', model: 'gpt-5', vision: false }], runtimes: [...(c.runtimes ?? []), { id: 'codex', kind: 'codex', enabled: true }], routing: { ...c.routing, background: ['cx', 'm1'] } } as AppConfig;
+  };
+  codex.s.adapter().scripts = [toolCall('task_complete', { summary: 'ok' })];
+  const viaProvider = await codex.run();
+  assert.ok(viaProvider.result.ok, JSON.stringify(viaProvider.result));
+  assert.equal(codex.s.adapter().scripts.length, 0, 'the provider model did the work');
+  assert.equal(codex.runtime().starts.length, 0);
+  assert.equal(codex.s.app.conversations.runtimeOf(codex.conversation.id).runtimeId, null);
+});
+
+test('a stop while beat runs the gate after the turn ends the run as stopped, saves no refusal note, and waits for a beat call still running', async t => {
+  const r = await setup(t, { runtime: true, checkCommand: 'node -e "setTimeout(() => {}, 20000)"' });
+  let turnEnded = false;
+  r.runtime().script = async feed => {
+    await r.build().call('task_complete', { summary: 'done' });
+    turnEnded = true;
+    feed.done();
+  };
+  const started = r.s.app.engine.runTask(r.task, r.conversation.id, 'Task');
+  assert.ok(started.ok);
+  while (!turnEnded) await new Promise(resolve => setTimeout(resolve, 20));
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal(r.s.app.engine.stop(started.runId), true);
+  const result = await started.done;
+  assert.equal(result.ok, false, JSON.stringify(result));
+  assert.equal((result as { errorCode?: string }).errorCode, 'provider.cancelled');
+  assert.ok(!r.s.app.conversations.messages(r.conversation.id).some(row => row.message.role === 'user' && /not accepted/u.test((row.message as { content: string }).content)), 'no refusal note after a stop');
+  assert.equal(started.control.value.outcome, 'none');
+
+  const busy = await setup(t, { runtime: true });
+  stubbornDone = false;
+  busy.runtime().script = async feed => { void busy.build().call('stubborn_step', {}); await feed.stopped; feed.done(); };
+  const running = busy.s.app.engine.runTask(busy.task, busy.conversation.id, 'Task');
+  assert.ok(running.ok);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  busy.s.app.engine.stop(running.runId);
+  const stopped = await running.done;
+  assert.equal(stopped.ok, false);
+  assert.equal(stubbornDone, true, 'the run ends only after the beat call that was still running has finished');
+});
+
+test('the owner read rules (file_read deny and ask, the migrated defaults too) reach the runtime as its read deny list', async t => {
+  const r = await setup(t, { runtime: true });
+  const read = r.s.app.config.bind(r.s.app);
+  r.s.app.config = () => { const c = read(); return { ...c, tools: { ...c.tools, permissions: { ...c.tools.permissions, ask: ['file_read(./private)', 'shell_run(git push:*)'] } } }; };
+  r.runtime().script = async feed => feed.done();
+  await r.run();
+  const deny = r.runtime().starts[0]!.readDeny!;
+  assert.equal(deny.all, false);
+  assert.ok(deny.paths.some(path => /[\\/]\.ssh$/u.test(path)), 'the default ~/.ssh rule');
+  assert.ok(deny.paths.some(path => path.toLowerCase() === join(r.root, 'private').toLowerCase()), 'an ask rule, from the product folder');
+  assert.equal(deny.paths.length, 4, '~/.ssh, ~/.aws, ~/.gnupg and ./private; the shell rule is not a read rule');
+});
