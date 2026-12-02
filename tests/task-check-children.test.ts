@@ -692,3 +692,14 @@ test('build-wait P1: 本体を別のタスクが使っている Build の待ち�
   park('rejected');
   assert.deepEqual(s.app.worker.status().waiting[build.id], { kind: 'product', by: holder.id, title: 'Fix the cache', pending: [open] });
 });
+
+test('build-wait P1b: 本体を使うタスクの開いた Pending の番号ごとに、それのせいで待っているタスク（Build かどうか）が status().blocking に入る', async t => {
+  const s = await setup(t, c => { c.worker.maxParallel = 2; });
+  const { row } = s.product('shop', null);
+  const holder = s.app.tasks.create({ title: 'Fix the cache', origin: 'user', projectId: row.id, actor: 'user' });
+  const build = s.app.tasks.create({ title: 'Build: shop', origin: 'user', projectId: row.id, actor: 'user', acceptanceItems: ['A-1'] });
+  assert.ok(s.app.tasks.claim(holder.id, 60_000, 'conv-h'));
+  assert.deepEqual(s.app.worker.status().blocking, {});
+  const open = Number(s.app.db.prepare("INSERT INTO pending_actions (tool, input, shown, kind, reason, run_id, run_kind, conversation_id, task_id, status, created_at) VALUES ('shell_run', '{}', 'x', 'policy', 'r', 'r1', 'task', 'conv-h', ?, 'waiting', 1)").run(holder.id).lastInsertRowid);
+  assert.deepEqual(s.app.worker.status().blocking, { [open]: [{ id: build.id, title: 'Build: shop', build: true }] });
+});

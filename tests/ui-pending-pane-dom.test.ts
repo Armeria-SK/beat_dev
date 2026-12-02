@@ -166,3 +166,15 @@ test('ui/PendingPane（DOM）: beat が英語で書いた決まった理由（�
   const texts = [...container.querySelectorAll('section.ui-pending__decided li')].map(li => li.textContent ?? '');
   assert.ok(texts.some(text => text.includes('closed · これを求めた返事が、答えを待たずに終わりました')), texts.join(' | '));
 });
+
+test('ui/PendingPane（DOM）: 本体を使うタスクの Pending の行に、それのせいで待っている Build を「Holding up Build: X」と出す（Build の題は Build: で始まる）。待たせていない行には出さない（build-wait P1b）', async () => {
+  globalThis.fetch = (async () => new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+  const held = row({ id: 24, task_id: 'h1', task_title: 'Fix the cache' });
+  const other = row({ id: 25 });
+  const props = { projectId: 'prod01', waiting: [held, other], counts: null, projects: [], conversations: [], revision: '0', onOpenPlan: () => undefined, blocking: { 24: [{ id: 'b1', title: 'Build: shop', build: true }, { id: 't2', title: 'Tidy docs', build: false }] } };
+  const { container } = await render(createElement(PendingList as ComponentType<ListProps & { blocking: Record<string, Array<{ id: string; title: string; build: boolean }>> }>, props));
+  await update(() => new Promise(resolve => setTimeout(resolve, 0)));
+  const line = container.querySelector('[data-pending="24"] [data-blocking]');
+  assert.equal(line?.textContent, 'Holding up Build: shop (it waits until the task that asked this is done) · Holding up the task: Tidy docs (it waits until the task that asked this is done)');
+  assert.equal(container.querySelector('[data-pending="25"] [data-blocking]'), null);
+});

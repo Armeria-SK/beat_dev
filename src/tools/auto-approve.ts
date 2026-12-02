@@ -283,6 +283,7 @@ export function judgeErrorKind(error: unknown): JudgeErrorKind {
   switch (error.kind) {
     case 'rate_limit': return 'rate_limit';
     case 'auth': return 'auth';
+    case 'billing': return 'provider';
     case 'timeout': return 'provider_timeout';
     case 'context_overflow': return 'context';
     case 'provider_error': return error.code !== undefined && CONNECT_CODES.has(error.code) ? 'connect' : 'provider';

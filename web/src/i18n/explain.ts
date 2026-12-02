@@ -502,6 +502,8 @@ export const EXPLAIN_KEYS = [
   'ui.pending.previewCut',
   'ui.pending.previewCutAny',
   'ui.pending.heldKey',
+  'ui.pending.blockingBuild',
+  'ui.pending.blockingTask',
   'ui.pending.oldPreview',
   'ui.pending.literalMark',
   'ui.pending.stale',

@@ -137,3 +137,25 @@ test('タスクの失敗: 再試行の理由・結果・失敗の知らせに本
   assert.ok(s.app.notifications.list().some(n => n.kind === 'task_failed'));
   assert.doesNotMatch(JSON.stringify(s.app.notifications.list()), LEAK, '知らせ');
 });
+
+const CREDIT = 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.';
+
+test('build-wait P2: クレジット切れの 400・402（billing_error）は billing の種類と http.credit の文になり、再試行しない。本文は upstream にだけ残る。ほかの 400 は今までどおり', () => {
+  const signal = new AbortController().signal;
+  const viaHttp = classifyHttpFailure(400, CREDIT);
+  const viaSdk = classifyAnthropicError(new Anthropic.APIError(400, { type: 'error', error: { type: 'invalid_request_error', message: CREDIT } }, CREDIT, new Headers()), signal);
+  const viaStream = classifyAnthropicError(new Anthropic.APIError(undefined, { type: 'error', error: { type: 'billing_error', message: 'Billing problem' } }, 'Billing problem', undefined), signal);
+  const viaStatus = classifyHttpFailure(402, 'Payment required');
+  for (const [error, status] of [[viaHttp, 400], [viaSdk, 400], [viaStream, 402], [viaStatus, 402]] as const) {
+    assert.equal(error.kind, 'billing');
+    assert.equal(error.code, 'http.credit');
+    assert.equal(error.retryable, false);
+    assert.equal(error.text('en'), `The provider account has run out of credit (HTTP ${status}). Check the account with the provider; the model is in Settings › Models`);
+  }
+  assert.match(viaHttp.upstream ?? '', /credit balance is too low/u);
+  const other = classifyHttpFailure(400, 'messages: field required');
+  assert.deepEqual([other.kind, other.code], ['provider_error', 'http.rejected']);
+  // 依頼の中身をそのまま返す 400（FastAPI / pydantic。vLLM など）に「billing」が入っていても、クレジット切れにしない
+  const echoed = classifyHttpFailure(400, '{"detail":[{"type":"missing","loc":["body","model"],"msg":"Field required","input":{"messages":[{"role":"user","content":"fix the billing page"}]}}]}');
+  assert.deepEqual([echoed.kind, echoed.code], ['provider_error', 'http.rejected']);
+});

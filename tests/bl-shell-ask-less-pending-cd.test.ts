@@ -88,17 +88,13 @@ test('L94 の対照: 行き先の中の git の状態（commit・送り先）が
   }
 });
 
-test('L94 の対照: cd のあとの文が自分のパスで読むファイルは、今も束縛に残り、積んだあとで書き換えられたら止まる', { skip: !gitAvailable && 'git が無い' }, async t => {
+test('L94 の対照（build-wait 段 3）: cd のあとに cd 以外の文を挟んだ push は、承認しても確かめられないので Pending に積まずにモデルへ返す', { skip: !gitAvailable && 'git が無い' }, async t => {
   const r = rig(t);
-  const notes = join(r.ctx.workspace, 'notes.txt');
-  writeFileSync(notes, 'before');
-  await r.call('cd sub && cat ../notes.txt && git push origin main');
-  const [row] = r.pending.list({ status: 'waiting' });
-  assert.ok(row);
-  writeFileSync(notes, 'edited after parking');
-  const res = await replayAction(r.pending.claim(row.id), r.deps);
-  assert.equal(res.status, 'stale', res.output);
-  assert.match(res.output ?? '', /notes\.txt/u);
+  writeFileSync(join(r.ctx.workspace, 'notes.txt'), 'before');
+  const out = await r.call('cd sub && cat ../notes.txt && git push origin main');
+  assert.equal(out.decision, 'deny', out.output.content);
+  assert.match(out.output.content, /^Not run and not parked: .*Send `git push` on its own as one command/su);
+  assert.equal(r.pending.list({ status: 'waiting' }).length, 0);
 });
 
 test('L94: 読むパスの一覧 — 外れるのは「行き先が 1 つの素直な語」の cd・pushd・chdir の行き先だけ。別の文が読む分・行き先が決められない cd・approval の paths は変わらない', { skip: !gitAvailable && 'git が無い' }, t => {

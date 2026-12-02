@@ -6,6 +6,7 @@ export type EngineErrorKind =
   | 'timeout'
   | 'rate_limit'
   | 'auth'
+  | 'billing'
   | 'context_overflow'
   | 'provider_error'
   | 'cancelled'
@@ -98,7 +99,7 @@ export type EngineResult =
 
 export type RunEvent =
   | { type: 'run.start'; runId: string; conversationId: string; modelId: string }
-  | { type: 'model.switch'; runId: string; conversationId: string; from: string; to: string; reason: string }
+  | { type: 'model.switch'; runId: string; conversationId: string; from: string; to: string; reason: string; kind?: EngineErrorKind }
   | { type: 'text.delta'; runId: string; conversationId: string; text: string }
   | { type: 'warning'; runId: string; conversationId: string; code: string; message: string; params?: Record<string, string | number | MessageParams> }
   | { type: 'message.saved'; runId: string; conversationId: string; messageId: number; role: ChatMessage['role'] }

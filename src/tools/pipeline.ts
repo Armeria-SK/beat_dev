@@ -467,6 +467,8 @@ export async function runToolCall(call: ToolCall, ctx: ToolContext, deps: Pipeli
     if (cannotPark(ctx)) return refuse('deny', 'pending',toolText(language, 'pipeline.denied', { reasons: parkReasons.join('\n- ') }));
     if (tool.replayable === false) return finish({ output: { content: pendingText('en', 'not_parked', { tool: tool.name, reason }), isError: true }, decision: 'ask', decidedBy: 'not-parked', invalidArguments: false });
     if (!deps.pending) return refuse('deny', 'pending', pendingText('en', 'no_pending', { reason }));
+    const unsure = first?.pushes?.filter(p => p.dir === null) ?? [];
+    if (unsure.length) return refuse('deny', 'pending', pendingText('en', unsure.every(p => p.parsed) ? 'push_not_parked' : 'send_not_parked'));
     const parkCwd = callCwd();
     if (/^[\\/]{2}/u.test(parkCwd) || /^[\\/]{2}/u.test(ctx.workspace)) return refuse('deny', 'pending', pendingText('en', 'network_cwd', { path: parkCwd }));
     let parkedId: number;

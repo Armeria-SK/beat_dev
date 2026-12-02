@@ -576,3 +576,12 @@ test('M4: 空白（タブ・改行）を消す今の動きは変わらない', (
   assert.equal(cleanReason(`a${tab}b${lf}c`), 'abc');
   assert.equal(cleanReason(`a${String.fromCharCode(0)}b${String.fromCharCode(0x200b)}c`), 'abc');
 });
+
+test('build-wait P3: 宛先が決まらない push（dir が null）を積む口でも断り、unconfirmed の行を作らない。宛先の決まった push は今までどおり積む', async t => {
+  const s = setup(t);
+  await assert.rejects(s.park({ input: { command: 'git push origin main; echo ok' }, pushes: [{ dir: null, parsed: true }] }), (e: unknown) => e instanceof PendingError && e.code === 'push_not_parked');
+  await assert.rejects(s.park({ input: { command: 'git push origin main; git send-email x' }, pushes: [{ dir: s.dir, parsed: true }, { dir: null }] }), (e: unknown) => e instanceof PendingError && e.code === 'send_not_parked', 'push でない送りは別の文');
+  assert.equal(s.store.list({ status: 'waiting' }).length, 0);
+  const row = await s.park({ input: { command: 'git push origin main' }, pushes: [{ dir: s.dir, parsed: true }] });
+  assert.equal(row.status, 'waiting');
+});

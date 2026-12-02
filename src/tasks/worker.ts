@@ -20,9 +20,10 @@ import { denyPathsResolved } from '../config/permissions.ts';
 import type { TaskControl } from '../tools/types.ts';
 import { OWNER_FIX, OWNER_RUN_KV, SCOUT_RUN, TASK_EVENTS_WINDOW, type Task, type TaskEvent, type TaskStore } from './store.ts';
 import type { ScoutRoute } from '../engine/chat.ts';
+import { CREDIT_ERROR } from '../providers/http.ts';
 import type { PlanStore } from '../projects/plan.ts';
 import type { ProjectRow } from '../projects/store.ts';
-import { CREDIT_ERROR, nextMidnight, noteCloudRun, cloudRunsLastHour, pickScoutProject, restScout, restUntil, saveScoutState, scoutBusy, scoutFailed, scoutMaterials, scoutProjects, scoutsOn, scoutState, SCOUT_SHORT_WAIT_MS } from '../scout/run.ts';
+import { nextMidnight, noteCloudRun, cloudRunsLastHour, pickScoutProject, restScout, restUntil, saveScoutState, scoutBusy, scoutFailed, scoutMaterials, scoutProjects, scoutsOn, scoutState, SCOUT_SHORT_WAIT_MS } from '../scout/run.ts';
 import { dropUnrecordedFixes, fixCandidate, markFixTried, recordFix } from '../scout/fix.ts';
 import { runFix } from '../scout/fix-run.ts';
 import type { FixCopies } from '../scout/fix-copy.ts';
@@ -47,6 +48,8 @@ const IDLE_POLL_MS = 5 * 60_000;
 const mayBranch = (c: AppConfig): boolean => c.worker.worktrees !== false && c.worker.maxParallel >= 2;
 const LEASE_MS = 30 * 60_000;
 const RETRY_DELAYS_MIN = [1, 5, 15];
+// 提供元のクレジット切れで断られたタスクは、試行に数えずこの間待つ
+const CREDIT_WAIT_MIN = 30;
 const STAGNATION_LIMIT = 3;
 // 区切り（人のいない実行の回数の上限）が続いたとき、持ち主に 1 回だけ知らせる数。止めはしない
 // 終わり方を決めずに区切りで終わった回がこの数だけ続いたら、1 回だけ知らせる
@@ -93,6 +96,9 @@ export type WaitReason = { kind: 'owner' } | { kind: 'off' } | { kind: 'paused' 
   | { kind: 'children'; ids: string[]; title: string; at: number | null }
   | { kind: 'product'; by: string; title: string; pending: number[] } | { kind: 'slots' } | { kind: 'no_provider' };
 
+// 開いた Pending のせいで置き場が空かず待っているタスク（Pending の番号ごとに status() の blocking へ）
+export interface PendingBlock { id: string; title: string; build: boolean }
+
 // 自分が作ったタスクの終わり待ち。子が動いている間は、部品を進めているので理由を出さない。どれも後の時刻に置かれているときだけ、いちばん早い時刻を at に入れる
 function childWait(children: readonly Task[], now: number): WaitReason | null {
   if (children.some(child => child.status === 'running')) return null;
@@ -111,6 +117,7 @@ export type ScoutView = { state: 'off' | 'idle' | 'thinking' | 'asleep' | 'resti
 export type ScoutAsk = { ok: true; view: ScoutView } | { ok: false; code: 'scout_off' | 'scout_no_provider' | 'scout_no_model' | 'scout_cloud_zero' | 'scout_resting' | 'scout_busy' };
 
 const NOT_SCOUT_RUN = `conversation_id NOT IN (SELECT conversation_id FROM tasks WHERE proposed_by = '${SCOUT_RUN}' AND conversation_id IS NOT NULL)`;
+const NOT_CREDIT_RUN = "error_kind IS NOT 'billing'";
 
 interface TaskText {
   intro: string;
@@ -286,7 +293,7 @@ export class Worker {
 
   runsLastHour(): number {
     // タスクと振り返り（どちらも裏で動く実行）を数える。会話は数えない
-    return (this.#d.db.prepare(`SELECT COUNT(*) AS n FROM engine_runs WHERE kind IN ('task', 'review') AND started_at > ? AND ${NOT_SCOUT_RUN}`).get(this.#now() - 3_600_000) as { n: number }).n;
+    return (this.#d.db.prepare(`SELECT COUNT(*) AS n FROM engine_runs WHERE kind IN ('task', 'review') AND started_at > ? AND ${NOT_SCOUT_RUN} AND ${NOT_CREDIT_RUN}`).get(this.#now() - 3_600_000) as { n: number }).n;
   }
 
   skillReviewsOn(c: AppConfig = this.#d.config()): boolean { return c.worker.enabled && c.memory.review && growSkills(c); }
@@ -356,7 +363,7 @@ export class Worker {
   #budgetFreeAt(c: AppConfig, now: number): number | undefined {
     const over = this.runsLastHour() - c.worker.maxRunsPerHour;
     if (over < 0) return undefined;
-    const row = this.#d.db.prepare(`SELECT started_at FROM engine_runs WHERE kind IN ('task', 'review') AND started_at > ? AND ${NOT_SCOUT_RUN} ORDER BY started_at LIMIT 1 OFFSET ?`).get(now - 3_600_000, over) as { started_at: number } | undefined;
+    const row = this.#d.db.prepare(`SELECT started_at FROM engine_runs WHERE kind IN ('task', 'review') AND started_at > ? AND ${NOT_SCOUT_RUN} AND ${NOT_CREDIT_RUN} ORDER BY started_at LIMIT 1 OFFSET ?`).get(now - 3_600_000, over) as { started_at: number } | undefined;
     return (row?.started_at ?? now) + 3_600_000;
   }
 
@@ -407,14 +414,16 @@ export class Worker {
     const budgetAt = this.#budgetFreeAt(c, now);
     const room = this.#d.engine.backgroundHasRoom();
     const waiting: Record<string, WaitReason> = {};
+    const blocking: Record<number, PendingBlock[]> = {};
     for (const task of this.#d.tasks.list({ statuses: ['ready'] })) {
       const reason = this.#waitReason(task, c, now, hold, budgetAt, room);
       if (reason) waiting[task.id] = reason;
+      if (reason?.kind === 'product') for (const id of reason.pending) (blocking[id] ??= []).push({ id: task.id, title: task.title, build: task.spawned_by === null && task.acceptance_items !== null });
     }
     return {
       enabled: c.worker.enabled, paused: this.paused,
       running: [...this.#running.values()][0] ?? null, runningAll: [...this.#running.values()], maxParallel: c.worker.maxParallel, nextWakeAt: this.#nextWakeAt ?? null,
-      runsLastHour: this.runsLastHour(), maxRunsPerHour: c.worker.maxRunsPerHour, waiting,
+      runsLastHour: this.runsLastHour(), maxRunsPerHour: c.worker.maxRunsPerHour, waiting, blocking,
     };
   }
 
@@ -876,7 +885,7 @@ export class Worker {
       }
       markFixTried(kv, proposalId, head);
       const upstream = result.ok || !result.runId ? '' : new Runs(this.#d.db).get(result.runId)?.error_message ?? '';
-      if (!result.ok && (result.errorKind === 'rate_limit' || CREDIT_ERROR.test(upstream) || CREDIT_ERROR.test(result.detail))) {
+      if (!result.ok && (result.errorKind === 'rate_limit' || result.errorKind === 'billing' || CREDIT_ERROR.test(upstream) || CREDIT_ERROR.test(result.detail))) {
         const until = nextMidnight(now, c.timezone);
         restScout(kv, route.providerId, until);
         this.#d.notifications.notify({ kind: 'health_alert', title: scoutText(language, 'rest.title'), body: scoutText(language, 'rest.body', { model: route.modelId }), link: '#/settings', dedupKey: `scout-rest:${route.providerId}:${until}` });
@@ -1051,7 +1060,7 @@ export class Worker {
     }
     tasks.finish(task.id, 'failed', result.errorMessage, 'worker', runId);
     const upstream = new Runs(this.#d.db).get(runId)?.error_message ?? '';
-    if (result.errorKind === 'rate_limit' || CREDIT_ERROR.test(upstream) || CREDIT_ERROR.test(result.errorMessage)) {
+    if (result.errorKind === 'rate_limit' || result.errorKind === 'billing' || CREDIT_ERROR.test(upstream) || CREDIT_ERROR.test(result.errorMessage)) {
       const until = nextMidnight(now, this.#d.config().timezone);
       restScout(kv, plan.route.providerId, until);
       this.#d.notifications.notify({ kind: 'health_alert', title: scoutText(language, 'rest.title'), body: scoutText(language, 'rest.body', { model: plan.route.modelId }), link: '#/settings', dedupKey: `scout-rest:${plan.route.providerId}:${until}` });
@@ -1362,6 +1371,14 @@ export class Worker {
     }
     if (result.errorKind === 'cancelled') {
       tasks.setReady(task.id, { runAt: now + STOPPED_RESUME_MS, reason: taskText(language, 'reason.stopped') });
+      return;
+    }
+    if (result.errorKind === 'billing') {
+      const reason = taskText(language, 'reason.credit', { detail: result.errorMessage.split('\n')[0]!, delay: CREDIT_WAIT_MIN });
+      const last = tasks.events(task.id).find(e => e.kind === 'requeued');
+      tasks.setReady(task.id, { runAt: now + CREDIT_WAIT_MIN * 60_000, ...(last?.content === reason ? {} : { reason }) });
+      const model = new Runs(this.#d.db).get(runId)?.model_id ?? '';
+      notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.credit', { model }), body: result.errorMessage, link: '#/settings', dedupKey: `credit:${model}` });
       return;
     }
     const attempts = task.attempts + 1;
