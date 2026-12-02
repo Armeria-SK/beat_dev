@@ -31,10 +31,15 @@ export interface PlanMeta { hash: string; updatedAt: number; by: PlanAuthor; tai
 
 export interface PlanView { content: string | null; hash: string | null; updated_at: number | null; updated_by: PlanAuthor | 'outside' | null; tainted: boolean }
 
+export interface PlanHistoryEntry { n: number; title: string; hash: string; updated_at: number | null; updated_by: PlanAuthor | 'outside'; tainted: boolean; built_hash: string; build_task_id: string | null; ended_at: number }
+
+interface Sealing { n: number; builtHash: string; taskId: string | null }
+
 export interface PlanIo {
   writeFileSync?: (path: string, data: string) => void;
   renameSync?: (from: string, to: string) => void;
   archived?: (projectId: string) => boolean;
+  buildOpen?: (projectId: string, taskId: string | null) => boolean;
 }
 
 export class PlanError extends LocalizedError<PlanMessageKey> {
@@ -42,6 +47,11 @@ export class PlanError extends LocalizedError<PlanMessageKey> {
 }
 
 export const planHash = (content: string): string => createHash('sha256').update(content).digest('hex');
+
+export function planTitle(content: string): string {
+  const line = /^#{1,6}[ \t]+(.+)$/mu.exec(content)?.[1] ?? content.split(/\r?\n/u).find(text => text.trim()) ?? '';
+  return [...line.trim()].slice(0, 80).join('');
+}
 
 export function cleanPlan(raw: string): string {
   const content = stripHidden(raw).replace(CONTROLS, '');
@@ -167,6 +177,7 @@ export class PlanStore {
   readonly #write: (path: string, data: string) => void;
   readonly #rename: (from: string, to: string) => void;
   readonly #archived: (projectId: string) => boolean;
+  readonly #buildOpen: (projectId: string, taskId: string | null) => boolean;
 
   constructor(kv: KV, dirs: { projects: string; backups: string }, now: () => number = Date.now, io: PlanIo = {}) {
     this.#kv = kv;
@@ -175,6 +186,7 @@ export class PlanStore {
     this.#write = io.writeFileSync ?? ((path, data) => writeFileSync(path, data));
     this.#rename = io.renameSync ?? renameSync;
     this.#archived = io.archived ?? (() => false);
+    this.#buildOpen = io.buildOpen ?? (() => true);
   }
 
   #file(projectId: string, conversationId: string): string { return conversationPlanFile(this.#dirs.projects, projectId, conversationId); }
@@ -213,7 +225,29 @@ export class PlanStore {
 
   builtHash(projectId: string, conversationId: string): string | null { return this.#kv.get(`plan-built:${projectId}:${conversationId}`) ?? null; }
 
-  markBuilt(projectId: string, conversationId: string, hash: string): void { this.#kv.set(`plan-built:${projectId}:${conversationId}`, hash); }
+  markBuilt(projectId: string, conversationId: string, hash: string, taskId?: string): void {
+    this.#kv.set(`plan-built:${projectId}:${conversationId}`, hash);
+    if (taskId !== undefined) this.#kv.set(`plan-build-task:${projectId}:${conversationId}`, taskId);
+  }
+
+  buildTask(projectId: string, conversationId: string): string | null { return this.#kv.get(`plan-build-task:${projectId}:${conversationId}`) ?? null; }
+
+  history(projectId: string, conversationId: string): PlanHistoryEntry[] {
+    const list = this.#kv.getJson<unknown>(`plan-history:${projectId}:${conversationId}`);
+    return Array.isArray(list) ? list as PlanHistoryEntry[] : [];
+  }
+
+  planNumber(projectId: string, conversationId: string): number { return this.history(projectId, conversationId).length + 1; }
+
+  viewAt(projectId: string, conversationId: string, n: number): (PlanView & { content: string; hash: string; entry: PlanHistoryEntry }) | undefined {
+    if (!CONVERSATION_ID.test(conversationId)) return undefined;
+    const entry = this.history(projectId, conversationId).find(row => row.n === n);
+    const file = join(this.#historyDir(projectId, conversationId), `${n}.md`);
+    if (!entry || !this.#stat(file)) return undefined;
+    const content = readFileSync(file, 'utf8');
+    const hash = planHash(content);
+    return { content, hash, updated_at: entry.updated_at, updated_by: hash === entry.hash ? entry.updated_by : 'outside', tainted: entry.tainted, entry };
+  }
 
   view(projectId: string, conversationId: string | null): PlanView {
     const empty: PlanView = { content: null, hash: null, updated_at: null, updated_by: null, tainted: false };
@@ -228,7 +262,7 @@ export class PlanStore {
     return { content, hash, updated_at: Math.floor(stat.mtimeMs), updated_by: 'outside', tainted: meta?.tainted === true };
   }
 
-  write(projectId: string, conversationId: string, raw: string, by: Omit<PlanMeta, 'hash' | 'updatedAt'>, baseHash?: string | null): PlanView & { content: string; hash: string; changed: boolean } {
+  write(projectId: string, conversationId: string, raw: string, by: Omit<PlanMeta, 'hash' | 'updatedAt'>, baseHash?: string | null): PlanView & { content: string; hash: string; changed: boolean; started?: number } {
     if (this.#archived(projectId)) throw new PlanError('archived');
     this.#own(projectId, conversationId);
     const content = cleanPlan(raw);
@@ -250,12 +284,32 @@ export class PlanStore {
     if (previous !== undefined && previous !== content && !(by.by === 'ai' && author?.by === 'ai' && author.runId !== null && author.runId === by.runId)) {
       this.#backup(projectId, conversationId, previous, author?.by ?? 'outside', now);
     }
+    const sealing = previous !== undefined && previous !== content ? this.#sealing(projectId, conversationId) : null;
+    if (sealing) this.#replace(join(this.#historyDir(projectId, conversationId), `${sealing.n}.md`), previous!, true);
     if (previous !== content) this.#replace(file, content);
+    if (sealing) this.#seal(projectId, conversationId, sealing, previous!, author, known, now);
     const meta: PlanMeta = by.by === 'owner' && !by.tainted && known?.tainted === true
       ? { hash, updatedAt: now, by: by.by, tainted: true, conversationId: known.conversationId, runId: known.runId }
       : { hash, updatedAt: now, ...by };
     this.#kv.setJson(key, meta);
-    return { content, hash, updated_at: now, updated_by: by.by, tainted: meta.tainted, changed: true };
+    return { content, hash, updated_at: now, updated_by: by.by, tainted: meta.tainted, changed: true, ...(sealing ? { started: sealing.n + 1 } : {}) };
+  }
+
+  #sealing(projectId: string, conversationId: string): Sealing | null {
+    const builtHash = this.builtHash(projectId, conversationId);
+    if (builtHash === null) return null;
+    const taskId = this.buildTask(projectId, conversationId);
+    return this.#buildOpen(projectId, taskId) ? null : { n: this.planNumber(projectId, conversationId), builtHash, taskId };
+  }
+
+  #seal(projectId: string, conversationId: string, sealing: Sealing, previous: string, author: PlanMeta | undefined, known: PlanMeta | undefined, now: number): void {
+    const entry: PlanHistoryEntry = {
+      n: sealing.n, title: planTitle(previous), hash: planHash(previous), updated_at: author?.updatedAt ?? null, updated_by: author?.by ?? 'outside',
+      tainted: known?.tainted === true, built_hash: sealing.builtHash, build_task_id: sealing.taskId, ended_at: now,
+    };
+    this.#kv.setJson(`plan-history:${projectId}:${conversationId}`, [...this.history(projectId, conversationId), entry]);
+    this.#kv.delete(`plan-built:${projectId}:${conversationId}`);
+    this.#kv.delete(`plan-build-task:${projectId}:${conversationId}`);
   }
 
   review(projectId: string, conversationId: string, baseHash: string): PlanView & { content: string; hash: string } {
@@ -275,13 +329,14 @@ export class PlanStore {
   forget(projectId: string, conversationId: string): string[] {
     if (!CONVERSATION_ID.test(conversationId)) return [];
     const failed: string[] = [];
-    for (const target of [this.#file(projectId, conversationId), conversationDraftFile(this.#dirs.projects, projectId, conversationId), this.#backupDir(projectId, conversationId)]) {
+    for (const target of [this.#file(projectId, conversationId), conversationDraftFile(this.#dirs.projects, projectId, conversationId), this.#historyDir(projectId, conversationId), this.#backupDir(projectId, conversationId)]) {
       try { rmSync(target, { recursive: true, force: true }); } catch { failed.push(target); }
     }
     return failed;
   }
 
-  #replace(file: string, content: string): void {
+  #replace(file: string, content: string, makeDir = false): void {
+    if (makeDir) mkdirSync(join(file, '..'), { recursive: true });
     const temp = `${file}.tmp-${randomBytes(6).toString('hex')}`;
     try {
       this.#write(temp, content);
@@ -296,6 +351,8 @@ export class PlanStore {
       throw error;
     }
   }
+
+  #historyDir(projectId: string, conversationId: string): string { return join(projectDir(this.#dirs.projects, projectId), CONVERSATION_PLANS, `${conversationId}.history`); }
 
   #backupDir(projectId: string, conversationId: string): string { return join(this.#dirs.backups, 'mesh', projectId, 'plans', conversationId); }
 

@@ -229,7 +229,8 @@ function seedProducts(app: App): void {
   memo.save(shop.id, { title: 'Payment provider docs', content: 'Unverified: the provider docs say refunds take 5 to 10 days.', summary: 'Noted from the provider docs' }, { actor: 'beat', tainted: true });
 }
 
-// build-wait 8: a built acceptance list (v1) with a change (v1 → v2) awaiting approval, so the Plan pane shows "Approve changes and Start"
+// build-wait 8: a built acceptance list (v1) with a change (v1 → v2) awaiting approval, so the Plan pane shows "Approve changes and Start".
+// S-C2: the plan written after that Build ended is plan 2, so the Plan pane offers "Plan 2 (current)" and "Plan 1 · built · Done"
 function seedPendingChange(app: App, projectId: string, conversationId: string): void {
   const plan = app.plans.write(projectId, conversationId, '# Checkout page\n\n## Steps\n1. Ask for the shipping address and the payment.\n', { by: 'owner', tainted: false, conversationId, runId: null });
   const item = (id: string, result: string, check: AcceptanceItem['check']): AcceptanceItem => ({ id, result, source: { kind: 'ai_added' }, check, state: 'open', evidence: [], changedIn: null, removedIn: null });
@@ -237,6 +238,7 @@ function seedPendingChange(app: App, projectId: string, conversationId: string):
   app.acceptance.writeDraft(projectId, conversationId, draft);
   const built = startBuild({ projects: app.projects, plans: app.plans, acceptance: app.acceptance, tasks: app.tasks, language: () => 'en' }, projectId, { planHash: plan.hash, acceptanceHash: frozenHash(draft), conversationId });
   app.tasks.finish(built.task.id, 'done', 'Built the checkout page.', 'preview');
+  app.plans.write(projectId, conversationId, '# Checkout page, part 2\n\n## Steps\n1. Offer bank transfer as well as cards.\n', { by: 'owner', tainted: false, conversationId, runId: null });
   app.acceptance.propose(projectId, [{ op: 'add', item: { result: 'The page also offers bank transfer', check: { kind: 'look' } }, source: { kind: 'ai_added' } }], { language: 'en', conversationId, tainted: false });
 }
 
