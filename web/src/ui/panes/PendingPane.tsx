@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { api, type Conversation, type PendingAction, type PendingCounts, type Project } from '../../api.ts';
+import { api, type Conversation, type PendingAction, type PendingBlock, type PendingCounts, type Project } from '../../api.ts';
 import { formatDateTime, formatRelative, getExplainLanguage, useT } from '../../i18n/index.ts';
 import { useNow } from '../hooks.ts';
 import { latestOnly } from '../latest.ts';
@@ -84,11 +84,11 @@ function ActionBody({ row, view }: { row: PendingAction; view: ActionView }) {
 }
 
 interface ItemProps {
-  row: PendingAction; index: number; now: number; withProduct: boolean; titles: ReadonlyMap<string, string | null>; busy: boolean; leaving: boolean;
+  row: PendingAction; index: number; now: number; withProduct: boolean; titles: ReadonlyMap<string, string | null>; busy: boolean; leaving: boolean; blocks: readonly PendingBlock[];
   onApprove: (row: PendingAction, remember?: boolean, reply?: boolean) => void; onReject: (row: PendingAction, reason: string) => void;
 }
 
-function PendingItem({ row, index, now, withProduct, titles, busy, leaving, onApprove, onReject }: ItemProps) {
+function PendingItem({ row, index, now, withProduct, titles, busy, leaving, blocks, onApprove, onReject }: ItemProps) {
   const t = useT();
   const id = useId();
   const [asking, setAsking] = useState(false);
@@ -106,6 +106,7 @@ function PendingItem({ row, index, now, withProduct, titles, busy, leaving, onAp
         <span className="bt-label">{t(kindLabel(row.kind))}</span>{view.title && <> {view.title}</>}
         {files !== null && <> {files.more ? t('ui.pending.effectMore', files.files) : t('ui.pending.effect', files.files)}</>}
       </p>
+      {blocks.length > 0 && <p className="bt-meta ui-pending__why" data-blocking>{blocks.map(b => t(b.build ? 'ui.pending.blockingBuild' : 'ui.pending.blockingTask', b.title)).join(' · ')}</p>}
       {!asking && !remembering && (
         <div className="bt-pending__actions">
           <Button small disabled={locked} onClick={() => onApprove(row)}>{t('ui.pending.approve')}</Button>
@@ -171,10 +172,11 @@ export interface PendingListProps {
   projects: readonly Project[];
   conversations: readonly Conversation[];
   revision: string;
+  blocking?: Record<string, PendingBlock[]> | undefined;
   onOpenPlan: (projectId: string) => void;
 }
 
-export function PendingList({ projectId, waiting, counts, projects, conversations, revision, onOpenPlan }: PendingListProps) {
+export function PendingList({ projectId, waiting, counts, projects, conversations, revision, blocking, onOpenPlan }: PendingListProps) {
   const t = useT();
   const now = useNow(30_000);
   const all = projectId === null;
@@ -253,7 +255,7 @@ export function PendingList({ projectId, waiting, counts, projects, conversation
         <div className="bt-pane__stack ui-pending__stack">
           {changes.map((row, i) => <AcceptanceItem key={`a:${row.projectId}`} row={row} index={i} withProduct={all} onOpenPlan={onOpenPlan} />)}
           {rows.map((row, i) => (
-            <PendingItem key={row.id} row={row} index={changes.length + i} now={now} withProduct={all} titles={titles} busy={busy.has(row.id)} leaving={leaving.has(row.id)} onApprove={approve} onReject={reject} />
+            <PendingItem key={row.id} row={row} index={changes.length + i} now={now} withProduct={all} titles={titles} busy={busy.has(row.id)} leaving={leaving.has(row.id)} blocks={blocking?.[row.id] ?? []} onApprove={approve} onReject={reject} />
           ))}
         </div>
       )}

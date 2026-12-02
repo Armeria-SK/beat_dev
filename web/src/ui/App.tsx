@@ -479,7 +479,7 @@ export function App() {
             ) : behind.view === 'archived' ? (
               <Archived revision={live.libraryRevision + live.epoch} projects={projects} projectsLoaded={live.projectsLoaded} />
             ) : behind.view === 'pending' ? (
-              behind.productId ? <div className="bt-screen__inner" /> : <PendingScreen waiting={live.pendingWaiting} counts={live.pendingCounts} projects={projects} conversations={conversations} revision={pendingRevision} onOpenPlan={openPlanOf} />
+              behind.productId ? <div className="bt-screen__inner" /> : <PendingScreen waiting={live.pendingWaiting} counts={live.pendingCounts} projects={projects} conversations={conversations} revision={pendingRevision} blocking={worker?.blocking} onOpenPlan={openPlanOf} />
             ) : behind.view === 'questions' ? (
               behind.productId ? <div className="bt-screen__inner" /> : <QuestionsScreen counts={live.questionCounts} revision={questionRevision} fixRevision={fixRevision} />
             ) : behind.view === 'newProduct' ? (
@@ -497,7 +497,7 @@ export function App() {
         {paneProduct && paneCount > 0 && (
           <Panes panes={panes} productId={paneProduct} scope={chatId ?? 'new'} inert={drawer} isGit={convoProduct?.is_git ?? true} taskRevision={`${live.taskRevision}:${live.epoch}`} backgroundRevision={`${live.backgroundRevision}:${live.epoch}`} waits={worker?.waiting} productRoot={convoProduct?.root ?? null} editRevision={paneEdits} onUndone={undone} onOpenChanges={openChangesOf}
             revision={`${live.planRevisions.get(paneProduct) ?? 0}:${live.epoch}:${runningIn(drafts, conversations, paneProduct)}`}
-            pending={{ waiting: live.pendingWaiting, counts: live.pendingCounts, projects, conversations, revision: pendingRevision, count: live.pendingCounts ? pendingFor(live.pendingCounts, paneProduct) : 0 }}
+            pending={{ waiting: live.pendingWaiting, counts: live.pendingCounts, projects, conversations, revision: pendingRevision, blocking: worker?.blocking, count: live.pendingCounts ? pendingFor(live.pendingCounts, paneProduct) : 0 }}
             questions={{ counts: live.questionCounts, revision: questionRevision, fixRevision, count: questionsFor(live.questionCounts, paneProduct) }}
             kanban={{ conversations, drafts, checklists, revision: live.taskRevision + live.epoch, projects, pendingByTask, questionsByTask, waits: worker?.waiting, count: kanbanPaneCount(live.tasks.values(), paneProduct) }} />
         )}

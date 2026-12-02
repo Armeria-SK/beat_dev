@@ -304,7 +304,10 @@ export interface WorkerStatus {
   // 提供元のモデルが 1 つも無い（実行役のモデルだけ・何も無い）。無いと、Build・定期の仕事・考える役・調べもの・裏の作業は動かない
   noProvider?: boolean;
   waiting?: Record<string, WaitReason>;
+  // 開いた Pending の番号ごとに、それのせいで待っているタスク
+  blocking?: Record<string, PendingBlock[]>;
 }
+export interface PendingBlock { id: string; title: string; build: boolean }
 export interface NotificationItem { id: number; kind: string; title: string; body: string | null; link: string | null; read_at: number | null; created_at: number; project_id?: string | null; action?: string | null }
 export type Motion = 'auto' | 'none' | 'float' | 'sway' | 'pulse';
 export interface Profile { name: string; shape: string; color: string; motion: Motion; shapes: string[]; motions: Motion[] }

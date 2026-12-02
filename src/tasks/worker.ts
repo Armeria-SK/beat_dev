@@ -93,6 +93,9 @@ export type WaitReason = { kind: 'owner' } | { kind: 'off' } | { kind: 'paused' 
   | { kind: 'children'; ids: string[]; title: string; at: number | null }
   | { kind: 'product'; by: string; title: string; pending: number[] } | { kind: 'slots' } | { kind: 'no_provider' };
 
+// 開いた Pending のせいで置き場が空かず待っているタスク（Pending の番号ごとに status() の blocking へ）
+export interface PendingBlock { id: string; title: string; build: boolean }
+
 // 自分が作ったタスクの終わり待ち。子が動いている間は、部品を進めているので理由を出さない。どれも後の時刻に置かれているときだけ、いちばん早い時刻を at に入れる
 function childWait(children: readonly Task[], now: number): WaitReason | null {
   if (children.some(child => child.status === 'running')) return null;
@@ -407,14 +410,16 @@ export class Worker {
     const budgetAt = this.#budgetFreeAt(c, now);
     const room = this.#d.engine.backgroundHasRoom();
     const waiting: Record<string, WaitReason> = {};
+    const blocking: Record<number, PendingBlock[]> = {};
     for (const task of this.#d.tasks.list({ statuses: ['ready'] })) {
       const reason = this.#waitReason(task, c, now, hold, budgetAt, room);
       if (reason) waiting[task.id] = reason;
+      if (reason?.kind === 'product') for (const id of reason.pending) (blocking[id] ??= []).push({ id: task.id, title: task.title, build: task.spawned_by === null && task.acceptance_items !== null });
     }
     return {
       enabled: c.worker.enabled, paused: this.paused,
       running: [...this.#running.values()][0] ?? null, runningAll: [...this.#running.values()], maxParallel: c.worker.maxParallel, nextWakeAt: this.#nextWakeAt ?? null,
-      runsLastHour: this.runsLastHour(), maxRunsPerHour: c.worker.maxRunsPerHour, waiting,
+      runsLastHour: this.runsLastHour(), maxRunsPerHour: c.worker.maxRunsPerHour, waiting, blocking,
     };
   }
 
