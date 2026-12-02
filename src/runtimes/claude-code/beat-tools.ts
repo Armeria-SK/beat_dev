@@ -2,7 +2,7 @@
 // SDK の createSdkMcpServer で作る、beat の中で動く（子のプロセスにならない）サーバー。道具の中身は beat の道具の登録の側（RuntimeRequest.planTools.call）が動かし、ここは引数を渡して結果の文を返すだけ。
 // 承認の求め（canUseTool）に来たときに beat 自身の道具だと見分ける印は、SDK が付ける mcpServer.source が 'sdk'（beat が登録した、中で動くサーバー）のときだけ。名前や接頭辞だけでは見分けない（設定にある同名のサーバーに化けられないように）。
 import type { McpSdkServerConfigWithInstance, SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk';
-import type { BeatPlanTools } from '../types.ts';
+import type { BeatPlanTools, BeatTaskTools } from '../types.ts';
 
 // MCP のサーバー名。道具の名前は mcp__<サーバー名>__<道具>
 export const BEAT_SERVER = 'beat';
@@ -45,4 +45,22 @@ export async function buildBeatServer(tools: BeatPlanTools): Promise<McpSdkServe
     }, { alwaysLoad: true }) as unknown as SdkMcpToolDefinition];
   });
   return createSdkMcpServer({ name: BEAT_SERVER, version: '1.0.0', tools: defs, alwaysLoad: true });
+}
+
+// Build のタスクの道具（AR-11b）を見せるサーバー。道具の形は渡された JSON Schema（beat の道具の TypeBox）のまま並べ、手で写さない（SDK の tool() は zod の形しか取らないので、MCP の部品の低い層で一覧と呼び出しに答える）。
+// どの道具も、呼ぶたびに承認の求め（canUseTool）を通す（always_ask。使う人の allow の決まりが当たっても聞く）。beat の橋が、その求めと、呼び出しの中の両方で断れるように
+export async function buildBeatTaskServer(tools: BeatTaskTools): Promise<McpSdkServerConfigWithInstance> {
+  const [{ McpServer }, { CallToolRequestSchema, ListToolsRequestSchema }] = await Promise.all([import('@modelcontextprotocol/sdk/server/mcp.js'), import('@modelcontextprotocol/sdk/types.js')]);
+  const specs = new Map(tools.specs.map(spec => [spec.name, spec] as const));
+  const server = new McpServer({ name: BEAT_SERVER, version: '1.0.0' }, { capabilities: { tools: {} } });
+  server.server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: [...specs.values()].map(spec => ({ name: spec.name, description: spec.description, inputSchema: spec.inputSchema as { type: 'object' }, _meta: { 'anthropic/alwaysLoad': true } })),
+  }));
+  server.server.setRequestHandler(CallToolRequestSchema, async request => {
+    const spec = specs.get(request.params.name);
+    if (!spec) return { content: [{ type: 'text' as const, text: `beat has no tool named ${request.params.name.slice(0, 80)}` }], isError: true };
+    const result = await tools.call(spec.name, request.params.arguments ?? {});
+    return { content: [{ type: 'text' as const, text: result.text }], ...(result.isError ? { isError: true } : {}) };
+  });
+  return { type: 'sdk', name: BEAT_SERVER, instance: server, tools: [...specs.keys()].map(name => ({ name, permission_policy: 'always_ask' as const })) };
 }

@@ -2,6 +2,7 @@
 import type { HookCallback, HookCallbackMatcher, HookEvent, PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import { SECRET_GLOBS } from '../../tools/hooks/scope.ts';
 import { PERMISSIONS, permissionFor, type ApprovalDecision } from '../types.ts';
+import { BEAT_SERVER } from './beat-tools.ts';
 
 export type ClaudePermissionMode = (typeof PERMISSIONS)['claude-code'][number];
 
@@ -51,6 +52,30 @@ export const KEPT_TOOLS = [
   'ShowOnboardingRolePicker', 'Skill', 'SubagentHandback', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskStop', 'TaskUpdate', 'TodoWrite', 'ToolSearch', 'WaitForMcpServers', 'WebFetch', 'WebSearch', 'Write',
 ] as const;
 
+// Build のタスクの回（AR-11b）に許す組み込みの道具（許す一覧）。ファイルの名前を探す Glob と、害の無い TodoWrite だけ。
+// 中身を読む・探すのも beat の道具（file_read・file_search）にする: beat は道具の結果の鍵らしい文字を伏せ（Read・Grep は生のまま返す）、読んだ証拠に札 E-N が付き、file_edit の「先に読む」も効く（A5）。
+// 書く・コマンド（Monitor・Agent・LSP を含む）・Web・Skill も渡さない。どれも beat の道具（mcp__beat__*）で、beat の道具の道（判定役・Pending・守り）を通る
+export const BUILD_TOOLS = ['Glob', 'TodoWrite'] as const;
+
+// Build の子に足す環境。@ファイル名の展開を切る: 展開は Claude Code が中身を生のまま会話に入れ、beat の伏せ・札・持ち主の読む禁止を通らない
+export const BUILD_ENV: Readonly<Record<string, string>> = { CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1' };
+
+// Build の回の起動の知らせが、許す一覧と beat のサーバーの外のものを言ってきたときの理由（無ければ undefined）。tools・mcp_servers が読めないときも確かめられないので理由にする。
+// beat のサーバーがつながっていない・task_complete が並んでいない回は終えられないので、それも理由にする
+export function buildInitProblem(tools: unknown, servers: unknown): string | undefined {
+  if (!Array.isArray(tools)) return 'Claude Code did not report its list of tools';
+  if (!Array.isArray(servers)) return 'Claude Code did not report its list of MCP servers';
+  const beat = servers.find(server => (server as { name?: unknown } | null)?.name === BEAT_SERVER) as { status?: unknown } | undefined;
+  if (beat?.status !== 'connected') return `beat's tool server is not connected in Claude Code (${beat === undefined ? 'missing' : String(beat.status).slice(0, 40)})`;
+  if (!tools.includes(`mcp__${BEAT_SERVER}__task_complete`)) return "Claude Code did not list beat's task_complete tool";
+  const allowed = new Set<string>(BUILD_TOOLS);
+  const extra = tools.map(name => String(name)).filter(name => !allowed.has(name) && !name.startsWith(`mcp__${BEAT_SERVER}__`));
+  const others = servers.map(server => String((server as { name?: unknown } | null)?.name)).filter(name => name !== BEAT_SERVER);
+  if (extra.length) return `Claude Code offered tools beat does not allow in a Build (${extra.slice(0, 5).join(', ')}${extra.length > 5 ? ', ...' : ''})`;
+  if (others.length) return `Claude Code started MCP servers other than beat's (${others.slice(0, 5).join(', ')}${others.length > 5 ? ', ...' : ''})`;
+  return undefined;
+}
+
 // 本物の Claude Code 2.1.331 は、起動の知らせの tools で Agent を旧い名前 Task で言う（呼び出しの名前は Agent。本物で見た）。その別名は見直し済みの Agent として数える。tools には渡さない（Agent で足りる）
 export const REPORTED_ALIASES = ['Task'] as const;
 
@@ -91,6 +116,19 @@ export function toolHooks(): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
 // beat の秘密の道の名前（scope.ts の SECRET_GLOBS）から作る、読む道具・書く道具の deny の決まり。deny の決まりは、許可のモードや使う人の allow の決まりより先に効く
 export function secretDenyRules(): string[] {
   return SECRET_GLOBS.flatMap(glob => [`Read(${glob})`, `Edit(${glob})`]);
+}
+
+// 持ち主の許可の決まりで読むのを断る・聞くパス（file_read などの deny・ask。tools.deny から移したものも）を、Build の回の Claude Code の Read の deny の決まりにする（Glob にも効く）。
+// Build では実行役自身の求めは聞かずに断るので、ask も deny にする。all は読む道具そのものの決まり（パスの指定なし）。
+// 絶対パスは Claude Code の比べ方の形（POSIX。C:\x は //c/x）にする
+export function ownerReadDenyRules(read: { all: boolean; paths: readonly string[] }): string[] {
+  if (read.all) return ['Read'];
+  return read.paths.flatMap(path => {
+    const drive = /^([A-Za-z]):[\\/]?(.*)$/u.exec(path);
+    const posix = (drive ? `/${drive[1]!.toLowerCase()}/${drive[2]}` : path).replace(/\\/gu, '/').replace(/\/+$/u, '');
+    const rule = posix.startsWith('/') ? `/${posix}` : `//${posix}`;
+    return [`Read(${rule})`, `Read(${rule}/**)`];
+  });
 }
 
 // beat 自身のポートへの接続を含む、シェルの命令（Bash・PowerShell・Monitor）の deny の決まり。使う人の設定の allow（Bash(curl:*) など）に通される形でも、beat の API（承認の答えなど）を実行役が自分で呼べないようにする。

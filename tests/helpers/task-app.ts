@@ -5,6 +5,7 @@ import { App } from '../../src/app.ts';
 import type { AppConfig } from '../../src/config/schema.ts';
 import type { RunEvent, StopReason, ToolCall } from '../../src/engine/types.ts';
 import { resolvePaths } from '../../src/paths.ts';
+import type { PageNetwork } from '../../src/tools/web/public-page.ts';
 import { createWebServer } from '../../src/web/server.ts';
 import { FakeAdapter, tempDir, type Script, testConfig, withLoad } from '../helpers.ts';
 
@@ -21,7 +22,7 @@ export function toolCall(name: string, args: unknown): Script {
 }
 
 // 偽の時計・偽のモデル・メモリの中の DB で App と Web サーバーを立てる（タスクの API のテスト用）
-export async function taskApp(t: { after: (fn: () => void) => void }, edit: (config: AppConfig) => void = () => undefined) {
+export async function taskApp(t: { after: (fn: () => void) => void }, edit: (config: AppConfig) => void = () => undefined, options: { webNetwork?: PageNetwork } = {}) {
   const dir = tempDir(t);
   // .env は、本物の置き場所（製品のフォルダ）ではなく、この試験の一時フォルダに置く
   const paths = { ...resolvePaths(dir), env: join(dir, '.env') };
@@ -38,7 +39,7 @@ export async function taskApp(t: { after: (fn: () => void) => void }, edit: (con
   const logs: string[] = [];
   const app = new App({
     paths, databasePath: ':memory:', log: line => { logs.push(line); }, now: () => clock.now, workerTimers: false,
-    adapterOverride: p => (adapter = new FakeAdapter(p)),
+    adapterOverride: p => (adapter = new FakeAdapter(p)), ...(options.webNetwork ? { webNetwork: options.webNetwork } : {}),
   });
   await app.status.probeAll(app.config());
   const events: RunEvent[] = [];

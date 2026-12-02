@@ -143,6 +143,22 @@ test('process-manager: a per-run value reaches the child by environment only, un
   await scope.finish();
 });
 
+test('process-manager: besides BEAT_RUN_ names, a per-run value may only be the fixed switch CLAUDE_CODE_DISABLE_FILE_MENTIONS; PATH, API-key and look-alike names are refused before anything starts', async t => {
+  const processes = new ProcessManager();
+  t.after(() => processes.closeAll());
+  const scope = await processes.open();
+  const dir = tempDir(t);
+  for (const name of ['PATH', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_GIT_BASH_PATH', 'claude_code_disable_file_mentions', 'CLAUDE_CODE_DISABLE_FILE_MENTIONS_X', 'NODE_OPTIONS']) {
+    assert.throws(() => scope.spawn({ file: process.execPath, args: ['-e', ''], cwd: dir, runEnv: { [name]: 'x' } }), (error: unknown) => error instanceof ProcessRefused && error.reason === 'args', `${name} is refused`);
+  }
+  const proc = scope.spawn({ file: process.execPath, args: ['-e', `process.stdout.write(process.env.CLAUDE_CODE_DISABLE_FILE_MENTIONS ?? 'none')`], cwd: dir, runEnv: { CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1' } });
+  const out: string[] = [];
+  for await (const line of proc.lines()) out.push(line);
+  assert.deepEqual(out, ['1']);
+  assert.ok(proc.record.keptEnv.includes('CLAUDE_CODE_DISABLE_FILE_MENTIONS'));
+  await scope.finish();
+});
+
 function buildRig(t: { after: (fn: () => void | Promise<void>) => void }, scenario: string, extra: string[] = []) {
   const lines: string[] = [];
   const processes = new ProcessManager({ log: line => lines.push(line), graceMs: 3000 });

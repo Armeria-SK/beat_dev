@@ -125,6 +125,7 @@ const en = {
   'judge_failed_file_big': 'a file this runs is too long for the judge to read in one round ({path}), so it waits for you',
   'judge_failed_rounds': 'the files this runs are too long for the judge to read in {max} rounds, so it waits for you',
   'owner_protected': 'it changes something beat protects: {reasons}',
+  'owner_send_marked': 'this task got instructions from a conversation that had read outside text (task_send), so its file writes, commands and sends wait for you',
   'owner_no_judge_request': 'there is no request from you that this run comes from (it was started by beat itself, or it came from outside content), so it waits for you even with the judge off',
   'owner_no_judge_mcp': 'it is a writing tool of the MCP server "{server}" ({tool}) and the judge is off, so it waits for you',
   'owner_no_judge_opaque': 'beat cannot read inside a PowerShell control form here and the judge is off, so it waits for you: {reasons}',
