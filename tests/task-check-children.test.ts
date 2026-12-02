@@ -300,7 +300,7 @@ test('5-3a: 1 つの製品で同時に動くタスクは 1 つ（ほかの製品
   const b = s.app.tasks.create({ title: 'b', origin: 'user', projectId: shop.id, actor: 'user' });
   assert.ok(s.app.tasks.claim(a.id, 60_000, 'conv-a'));
   assert.equal(s.app.tasks.pickNext(), undefined);
-  assert.equal(s.app.tasks.productBusy(s.app.tasks.get(b.id)!), true);
+  assert.equal(s.app.tasks.productHolder(s.app.tasks.get(b.id)!)?.id, a.id);
   const c = s.app.tasks.create({ title: 'c', origin: 'user', projectId: blog.id, actor: 'user' });
   const d = s.app.tasks.create({ title: 'd', origin: 'user', actor: 'user' });
   assert.deepEqual([c.id, d.id].includes(s.app.tasks.pickNext()!.id), true);
@@ -677,7 +677,7 @@ test('build-wait P1: 子を待つ Build の待ちの理由は children（子の 
   assert.deepEqual(s.app.worker.status().waiting[parent.id], { kind: 'children', ids: [late.id, soon.id], title: 'Check at 23:30', at: soon.run_at });
   s.clock.now += 1;
   const now = s.app.tasks.create({ title: 'Run now', origin: 'user', actor: 'beat', spawnedBy: parent.id, projectId: row.id });
-  assert.deepEqual(s.app.worker.status().waiting[parent.id], { kind: 'children', ids: [late.id, soon.id, now.id], title: 'Resume later', at: null });
+  assert.deepEqual(s.app.worker.status().waiting[parent.id], { kind: 'children', ids: [late.id, soon.id, now.id], title: 'Run now', at: null });
 });
 
 test('build-wait P1: 本体を別のタスクが使っている Build の待ちの理由は product で、そのタスク（by・題）とそのタスクの開いた Pending の番号が入る', async t => {

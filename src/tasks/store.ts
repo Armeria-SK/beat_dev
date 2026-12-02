@@ -832,10 +832,6 @@ export class TaskStore {
     return this.#db.prepare(`SELECT * FROM tasks WHERE project_id = ? AND status = 'running' AND ${NOT_SCOUT} AND id != ? LIMIT 1`).get(task.project_id, task.id) as Task | undefined;
   }
 
-  productBusy(task: Task): boolean {
-    return this.productHolder(task) !== undefined;
-  }
-
   setCheckState(id: string, state: 'awaiting' | 'checked'): Task {
     this.#db.prepare('UPDATE tasks SET check_state = ?, updated_at = ? WHERE id = ?').run(state, this.#now(), id);
     return this.#changed(id);

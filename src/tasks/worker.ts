@@ -98,7 +98,8 @@ function childWait(children: readonly Task[], now: number): WaitReason | null {
   if (children.some(child => child.status === 'running')) return null;
   const later = children.filter(child => child.status === 'ready' && child.run_at !== null && child.run_at > now).sort((a, b) => a.run_at! - b.run_at!);
   const next = later.length === children.length ? later[0] : undefined;
-  return { kind: 'children', ids: children.map(child => child.id), title: (next ?? children[0]!).title, at: next?.run_at ?? null };
+  const startable = children.find(child => child.status === 'ready' && (child.run_at === null || child.run_at <= now));
+  return { kind: 'children', ids: children.map(child => child.id), title: (next ?? startable ?? children[0]!).title, at: next?.run_at ?? null };
 }
 
 // fix: 考える番に動かした直す実行（beat 8-6b）

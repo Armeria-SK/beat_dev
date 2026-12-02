@@ -127,11 +127,6 @@ export class TaskPlaces {
     return main && !this.branchable(task) ? main : undefined;
   }
 
-  // 選べないか（置き場が埋まっている）
-  busy(task: Task): boolean {
-    return this.holder(task) !== undefined;
-  }
-
   // 動かす直前（claim のあと）に置き場を決める。作業コピーが要れば作る
   async decide(task: Task): Promise<Placement> {
     const row = this.rowOf(task.id);
