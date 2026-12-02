@@ -388,6 +388,7 @@ const en = {
   'browser.blocked_navigation': 'This page cannot be opened: only public http / https pages (standard ports) can be opened',
   'browser.blocked_downgrade': 'This page cannot be opened: moving from an https page to http was stopped',
   'browser.blocked_listed': 'This page cannot be opened: it tried to move to a site on the operation list without a confirmation, so it was stopped (to visit that site, ask to open its address directly)',
+  'browser.blocked_rule': 'This page cannot be opened: it tried to move to a site that a permission rule (web_fetch / WebFetch) denies or asks about, so it was stopped (if the rule asks about that site, ask to open its address directly)',
   'browser.disabled': 'The browser tools are turned off in the settings (tools.browser.enabled)',
   'browser.no_browser': 'Google Chrome was not found. Install it, or set the browser location (executablePath) in the settings to a Chromium-based browser',
   'browser.edge_refused': 'beat does not drive Microsoft Edge. Set the browser location (executablePath) in the settings to Google Chrome or another Chromium-based browser',

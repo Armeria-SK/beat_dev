@@ -83,6 +83,10 @@ function assertTabUrl(browser: BrowserSession, api: BrowserApi, tab: BrowserTab,
     if (thrown instanceof RetrievalFailure) throw new BrowserFailure('blocked', 'browser.blocked_navigation');
     throw thrown;
   }
+  // web_fetch の deny・ask の決まり（リダイレクトで着いたページも）。ask のホストは、持ち主が確かめた browser_open の入口のホストだけ
+  const host = new URL(url).hostname.toLowerCase();
+  const rules = browser.webRules();
+  if (rules.denied(host) || (rules.asked(host) && tab.askedHost !== host)) throw new BrowserFailure('blocked', 'browser.blocked_rule');
 }
 
 // replay: Pending の承認のあとの再実行。結果はそのままモデルに届かない（末尾だけが知らせになる）ので、番号を「見せた」にしない
@@ -474,8 +478,11 @@ export const browserOpen: ToolDef<{ url: string; tab?: string; width?: number }>
         if (tab.kind !== want) throw new BrowserFailure('blocked', 'browser.tab_kind', { tab: tab.id });
         try {
           if (input.width !== undefined) await until(api.setViewportWidth(tab, input.width), api.signal);
+          tab.askedHost = undefined;
           await until(tab.page.goto(url.href, api.config.limits.navigationTimeoutSec * 1000), api.signal);
           tab.table = undefined;
+          // 入口が ask の決まりに当たる（pipeline が持ち主に確かめた）ときだけ、そのホストを読める印にする
+          tab.askedHost = browser.webRules().asked(url.hostname.toLowerCase()) ? url.hostname.toLowerCase() : undefined;
           const refusal = tab.page.lastRefusal();
           if (refusal !== undefined) throw new BrowserFailure('blocked', REFUSAL_KEYS[refusal]);
           assertTabUrl(browser, api, tab, tab.page.url());

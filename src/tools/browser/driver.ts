@@ -9,7 +9,7 @@ import { isEdgeExecutable } from '../../shared/browser-path.ts';
 import { guardText, type GuardMessageKey } from '../../shared/messages/guard.ts';
 import { toolText, type ToolMessageKey } from '../../shared/messages/tools.ts';
 import { isLoopbackUrl } from './loopback.ts';
-import { listedNavigationVerdict, loopbackVerdict, navigationMethodVerdict, routeVerdict, type RouteRefusal, type RouteVerdict, type SendGuard, type SubmitPermit } from './route.ts';
+import { listedNavigationVerdict, loopbackVerdict, navigationMethodVerdict, routeVerdict, webRuleVerdict, type RouteRefusal, type RouteVerdict, type SendGuard, type SubmitPermit, type WebRules } from './route.ts';
 
 export type BrowserFailureCode =
   | 'disabled' | 'no_browser' | 'launch_failed' | 'profile_busy' | 'paused' | 'tab_limit' | 'no_tab'
@@ -52,6 +52,7 @@ export const REFUSAL_KEYS: Record<RouteRefusal, BrowserMessageKey> = {
   listed: 'browser.blocked_listed',
   loopback: 'browser.blocked_loopback',
   submit: 'browser.blocked_submit',
+  rule: 'browser.blocked_rule',
 };
 
 export interface LaunchOptions {
@@ -67,6 +68,9 @@ export interface LaunchOptions {
   // 操作の一覧（tools.browser.sites）を、遷移のたびに読む関数。一覧のサイトへの確かめを出せない遷移（リダイレクトなど）を断るのに使う。
   // 省くと（ログイン用の窓など）この守りは働かない
   sites?: (() => readonly string[]) | undefined;
+  // web_fetch（WebFetch）の deny・ask の決まりを、遷移のたびに読む関数。タブの中の遷移（リダイレクト・その後の移動）にも決まりを当てる（route.ts の webRuleVerdict）。
+  // 省くと（ログイン用の窓など）この守りは働かない
+  webRules?: (() => WebRules) | undefined;
   // 送信の守り（9-1b の D-8）。attended: 持ち主が見ている実行（送信の許しの無い GET 以外の遷移を断る）/ unattended: 人のいない実行（加えて、公開のホストへの GET・HEAD・OPTIONS 以外の要求を全部断る）。
   // 省くと（ログイン用の窓。持ち主が自分で操作する）この守りは働かない
   sendGuard?: SendGuard | undefined;
@@ -76,7 +80,7 @@ export interface LaunchOptions {
 export type WorkLaunchOptions = Pick<LaunchOptions, 'channel' | 'executablePath' | 'headless' | 'proxy'>;
 
 // 作業用の文脈（会話ごと）。proxy はその文脈だけの中継。loopback は「許されたループバックの URL か」（許しが無ければ undefined = ループバックは全部断る）
-export interface WorkContextOptions extends Pick<LaunchOptions, 'proxy' | 'viewport' | 'locale' | 'actionTimeoutMs' | 'sites'> {
+export interface WorkContextOptions extends Pick<LaunchOptions, 'proxy' | 'viewport' | 'locale' | 'actionTimeoutMs' | 'sites' | 'webRules'> {
   loopback?: ((url: string) => boolean) | undefined;
   sendGuard: SendGuard;
 }
@@ -679,9 +683,11 @@ export class PlaywrightBrowser implements BrowserHandle {
   readonly #loopback: (url: string) => boolean;
   // 送信の守り（D-8）。undefined なら働かない（ログイン用の窓）
   readonly #sendGuard: SendGuard | undefined;
+  // web_fetch の決まり（遷移のたびに読む）。undefined なら働かない（ログイン用の窓）
+  readonly #webRules: (() => WebRules) | undefined;
 
-  constructor(context: BrowserContext, sites: () => readonly string[] = () => [], loopback?: ((url: string) => boolean) | undefined, sendGuard?: SendGuard | undefined) {
-    this.#context = context; this.#sites = sites; this.#loopback = loopback ?? (() => false); this.#sendGuard = sendGuard;
+  constructor(context: BrowserContext, sites: () => readonly string[] = () => [], loopback?: ((url: string) => boolean) | undefined, sendGuard?: SendGuard | undefined, webRules?: (() => WebRules) | undefined) {
+    this.#context = context; this.#sites = sites; this.#loopback = loopback ?? (() => false); this.#sendGuard = sendGuard; this.#webRules = webRules;
   }
 
   wrap(page: Page): PlaywrightPage {
@@ -717,6 +723,7 @@ export class PlaywrightBrowser implements BrowserHandle {
       const mainNavigation = request.isNavigationRequest() && frame.parentFrame() === null;
       let final: RouteVerdict = verdict;
       if (final.allow && isLoopbackUrl(request.url())) final = await this.#loopbackVerdict(request, frame, mainNavigation ? owner : undefined);
+      if (final.allow && request.isNavigationRequest() && this.#webRules !== undefined) final = webRuleVerdict({ url: request.url(), mainFrame: mainNavigation, entryUrl: mainNavigation ? owner?.entry : undefined, rules: this.#webRules() });
       if (final.allow && mainNavigation) final = await this.#listedVerdict(request, frame.page(), owner);
       if (final.allow && this.#sendGuard !== undefined) {
         final = navigationMethodVerdict({ method: request.method(), navigation: request.isNavigationRequest(), url: request.url(), permit: owner?.permit, guard: this.#sendGuard, allowed: this.#loopback });
@@ -799,7 +806,7 @@ export class PlaywrightDriver implements BrowserDriver {
       try {
         const context = await chromium.launchPersistentContext(options.profileDir, playwrightOptions({ ...options, channel }));
         context.setDefaultTimeout(options.actionTimeoutMs);
-        const browser = new PlaywrightBrowser(context, options.sites, undefined, options.sendGuard);
+        const browser = new PlaywrightBrowser(context, options.sites, undefined, options.sendGuard, options.webRules);
         try { await browser.install(); } catch (e) { await context.close().catch(() => undefined); throw e; }
         return browser;
       } catch (e) {
@@ -837,7 +844,7 @@ class PlaywrightWorkBrowser implements WorkBrowserHandle {
     const context = await this.#browser.newContext(workContextOptions(options));
     try {
       context.setDefaultTimeout(options.actionTimeoutMs);
-      const handle = new PlaywrightBrowser(context, options.sites, options.loopback, options.sendGuard);
+      const handle = new PlaywrightBrowser(context, options.sites, options.loopback, options.sendGuard, options.webRules);
       await handle.install();
       return handle;
     } catch (e) {

@@ -18,8 +18,9 @@ export interface RouteRequest {
 // scheme: 許さない種類の URL / navigation: ページの遷移として許さない / downgrade: https のページから http への遷移 /
 // listed: 操作の一覧のサイトの（クエリ付き・根ページでない）URL への、確かめを出せない遷移（リダイレクト・一覧外のページからの移動） /
 // loopback: 許されていないループバック、または公開のページから来たループバックへの要求 /
-// submit: 送信の許しの無い GET 以外の遷移・人のいない実行の公開のホストへの GET 以外の要求（D-8）
-export type RouteRefusal = 'scheme' | 'navigation' | 'downgrade' | 'listed' | 'loopback' | 'submit';
+// submit: 送信の許しの無い GET 以外の遷移・人のいない実行の公開のホストへの GET 以外の要求（D-8） /
+// rule: web_fetch（WebFetch）の deny・ask の決まりに当たるホストへの、確かめを出せない遷移
+export type RouteRefusal = 'scheme' | 'navigation' | 'downgrade' | 'listed' | 'loopback' | 'submit' | 'rule';
 export type RouteVerdict = { allow: true } | { allow: false; reason: RouteRefusal };
 
 const PARTS = new Set(['http:', 'https:', 'ws:', 'wss:', 'data:', 'blob:']);
@@ -97,6 +98,33 @@ export function listedNavigationVerdict(nav: ListedNavigation): RouteVerdict {
   if (source === undefined || source === '' || !/^https?:/iu.test(source)) return refuse;
   if (sameSite(nav.sites, source, nav.url) || siteAllows(nav.sites, source)) return { allow: true };
   return refuse;
+}
+
+// web_fetch（WebFetch）の deny・ask の決まりに当たるホストか（config/permissions.ts の restrictedHost）
+export interface WebRules { denied: (host: string) => boolean; asked: (host: string) => boolean }
+
+export interface RuledNavigation {
+  // 遷移の行き先（枠の遷移の要求の URL。リダイレクトの 1 歩ごとに来る）
+  url: string;
+  mainFrame: boolean;
+  // browser_open が確かめを済ませた入口の URL。goto の最中の main frame だけ入る
+  entryUrl: string | undefined;
+  rules: WebRules;
+}
+
+// browser_open の決まりの確かめは入口の URL しか見ないので、タブの中の遷移（リダイレクト・リンク・location 代入）にも web_fetch と同じ決まりを当てる。
+// deny のホストへは、どの枠の遷移も断る。ask のホストへは、goto の最中の main frame で、入口と同じホスト（持ち主が今確かめたホスト）の中だけ通す（web_fetch の転送と同じ）。
+// ループバックの行き先は見ない（web_fetch はループバックを読めない。許しは loopbackVerdict が決める）
+export function webRuleVerdict(nav: RuledNavigation): RouteVerdict {
+  let url: URL;
+  try { url = new URL(nav.url); } catch { return { allow: true }; }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || isLoopbackUrl(nav.url)) return { allow: true };
+  const host = url.hostname.toLowerCase();
+  const refuse: RouteVerdict = { allow: false, reason: 'rule' };
+  if (nav.rules.denied(host)) return refuse;
+  if (!nav.rules.asked(host)) return { allow: true };
+  if (!nav.mainFrame || nav.entryUrl === undefined) return refuse;
+  try { return new URL(nav.entryUrl).hostname.toLowerCase() === host ? { allow: true } : refuse; } catch { return refuse; }
 }
 
 export interface LoopbackRequest {
