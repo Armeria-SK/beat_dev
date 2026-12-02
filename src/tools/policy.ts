@@ -22,7 +22,7 @@ export function buildPolicy(config: AppConfig, paths: AppPaths, project?: { root
   };
   const instructions = instructionsNow();
   const protectedPaths = [
-    paths.database, `${paths.database}-wal`, `${paths.database}-shm`, paths.config, `${paths.config}.bak`, paths.backups,
+    paths.database, `${paths.database}-wal`, `${paths.database}-shm`, paths.config, `${paths.config}.bak`, `${paths.config}.pre-permissions.bak`, paths.backups,
     paths.env, join(paths.data, 'tool_outputs'), join(paths.data, 'git-run'), join(paths.data, 'snapshots'), paths.browserProfile, paths.projects,
   ].map(p => resolveConfigPath(p, paths.data));
   const deny = [...denyPathsResolved(config, project?.root ?? paths.workspace), ...protectedPaths];

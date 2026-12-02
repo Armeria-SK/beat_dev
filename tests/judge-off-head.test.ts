@@ -58,6 +58,8 @@ test('J-4 段の頭: 判定なしのモードでも、ファイルの道具と�
     ['file_edit', { path: s.paths.config, old: '"version"', new: '"v"' }],
     ['file_write', { path: s.paths.database, content: 'x' }],
     ['file_write', { path: `${s.paths.config}.bak`, content: '{}' }],
+    ['file_write', { path: `${s.paths.config}.pre-permissions.bak`, content: '{}' }],
+    ['shell_run', { command: `echo {} > "${s.config}.pre-permissions.bak"` }],
     ['shell_run', { command: `echo {} > "${s.config}"` }],
     ['shell_run', { command: 'echo {} > ../config.json' }],
     ['shell_run', { command: `cp notes.txt "${s.config}"` }],
@@ -72,6 +74,7 @@ test('J-4 段の頭: 判定なしのモードでも、ファイルの道具と�
   assert.equal(s.pending.list({ status: 'waiting' }).length, 0);
   assert.equal(readFileSync(s.paths.config, 'utf8'), before);
   assert.equal(existsSync(`${s.paths.config}.bak`), false);
+  assert.equal(existsSync(`${s.paths.config}.pre-permissions.bak`), false);
 });
 
 test('J-4 段の頭: 判定なしのモードで、コードの中から beat の設定・DB を書く形（node -e・PowerShell・書いたスクリプト）は、判定役の代わりに持ち主の Pending に積む', async t => {
