@@ -1272,7 +1272,7 @@ export const en = {
   'ui.set.models.judgeDesc': 'On: a judge model decides what is safe to run, instead of asking you. A model at another provider sees your last message and each action',
   'ui.set.models.judgeSame': 'Same as the conversation',
   'ui.set.models.judgeModel': 'Judge model',
-  'ui.set.models.judgeOffDesc': 'Off (the default): no judge model is called. beat decides on its own only what it can read completely, such as commands that stay inside the product, send nothing out and delete only files beat changed. Everything else waits for you in Pending',
+  'ui.set.models.judgeOffDesc': 'Off (the default): no judge model is called. beat decides on its own only what it can read completely, such as commands that stay inside the product, send nothing out and delete only files changed by beat. Everything else waits for you in Pending',
   'ui.set.models.judgeBackups': (names: string) => `Then, in this order (set in the config file): ${names}`,
   'ui.set.models.fallback': 'Fallback',
   'ui.set.models.fallbackDesc': 'Used in this order when the model is unreachable',
