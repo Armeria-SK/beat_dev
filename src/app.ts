@@ -521,10 +521,10 @@ export class App {
       this.log('[INFO] Started with the judge off (routing.judgeMode: off in the settings file). Actions the code cannot decide are checked with you, and no judge model is called');
       this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.judge_off_start.title'), body: taskText(language, 'notify.judge_off_start.body'), link: '#/settings', dedupKey: `judge-off-start:${this.bus.bootId}` });
     }
-    if (this.notifications && this.configStore.takeJudgeOffRefused()) {
+    if (this.notifications && this.configStore.takeJudgeOnRefused()) {
       const language = languageOf(config);
-      this.log('[WARN] The settings file was changed to run without the judge (routing.judgeMode: off), but the change did not come from beat. Kept the judge on. Turn it off in Settings, or restart beat to use the file as written');
-      this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.judge_off_file.title'), body: taskText(language, 'notify.judge_off_file.body'), link: '#/settings', dedupKey: `judge-off-file:${this.bus.bootId}` });
+      this.log('[WARN] The settings file was changed to run with the judge (routing.judgeMode: on), but the change did not come from beat. Kept the judge off. Turn it on in Settings, or restart beat to use the file as written');
+      this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.judge_on_file.title'), body: taskText(language, 'notify.judge_on_file.body'), link: '#/settings', dedupKey: `judge-on-file:${this.bus.bootId}` });
     }
     return config;
   }

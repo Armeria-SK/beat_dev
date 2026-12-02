@@ -295,7 +295,7 @@ export class ConfigStore {
   #lastError: ConfigError | undefined;
   #dropped: readonly string[] = [];
   #rewritten: readonly string[] = [];
-  #judgeOffRefused = false;
+  #judgeOnRefused = false;
   #startedOff = false;
   #defaultOff = false;
   readonly path: string;
@@ -323,9 +323,9 @@ export class ConfigStore {
     return defaultOff;
   }
 
-  takeJudgeOffRefused(): boolean {
-    const refused = this.#judgeOffRefused;
-    this.#judgeOffRefused = false;
+  takeJudgeOnRefused(): boolean {
+    const refused = this.#judgeOnRefused;
+    this.#judgeOnRefused = false;
     return refused;
   }
 
@@ -367,10 +367,11 @@ export class ConfigStore {
       if (config.routing.judgeMode === undefined) this.#defaultOff = true;
       else this.#startedOff = true;
     }
-    // 動いている間に、beat の外から設定ファイルでオンを切にした変更は使わない（画面から切るか、起動し直す）
-    if (this.#cache && !off(this.#cache) && off(config)) {
-      config.routing.judgeMode = 'on';
-      this.#judgeOffRefused = true;
+    // 動いている間に、beat の外から設定ファイルで切をオンにした変更は使わない（画面でオンにするか、起動し直す）。オンを切にする変更は厳しくなる方なので通す
+    if (this.#cache && off(this.#cache) && !off(config)) {
+      if (this.#cache.routing.judgeMode === undefined) delete config.routing.judgeMode;
+      else config.routing.judgeMode = this.#cache.routing.judgeMode;
+      this.#judgeOnRefused = true;
     }
     ({ dropped: this.#dropped, rewritten: this.#rewritten } = dropLegacy(raw, legacy));
     this.#cache = config;

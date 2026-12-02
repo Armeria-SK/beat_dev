@@ -10,7 +10,7 @@ import { APP_ROOT } from '../src/paths.ts';
 import { judgeOff } from '../src/tools/pipeline.ts';
 import { startApp } from './app-setup.ts';
 
-// J-4: 設定ファイルを外から書き換えて読み直しても、判定役はオンにはなるが切にはならない。切にできるのは画面の設定（applyConfig）と、起動し直したときだけ。
+// J-4: 設定ファイルを外から書き換えて読み直しても、判定役は切にはなるがオンにはならない（厳しくなる方は通し、緩む方は断る）。オンにできるのは画面の設定（applyConfig）と、起動し直したときだけ。
 // 許可の刷新 第 1 弾: 判定役の既定は切（judgeMode が 'on' のときだけオン）。切は「コードで決め、決められなければ持ち主へ」なので、beat 自身のフォルダのデータでも切にできる
 
 function editFile(path: string, edit: (raw: any) => void): void {
@@ -22,42 +22,57 @@ function editFile(path: string, edit: (raw: any) => void): void {
 }
 
 const on = { configure: (c: { routing: { judgeMode?: 'on' | 'off' } }) => { c.routing.judgeMode = 'on'; } };
+const off = { configure: (c: { routing: { judgeMode?: 'on' | 'off' } }) => { c.routing.judgeMode = 'off'; } };
+const unset = { configure: (c: { routing: { judgeMode?: 'on' | 'off' } }) => { delete c.routing.judgeMode; } };
 
-test('J-4 読み直し: 設定ファイルを外から切に書き換えてもオンのまま。警告を記録し、持ち主に知らせる。同じ書き換えのほかの項目は効く', async t => {
-  const s = await startApp(t, on);
-  assert.equal(judgeOff(s.app.config()), false);
-  assert.equal(s.app.notifications.list().some(n => n.dedup_key?.startsWith('judge-off-start')), false, 'オンで起動したときは知らせない');
-  editFile(s.paths.config, raw => { raw.routing.judgeMode = 'off'; raw.routing.retriesPerModel = 2; });
+test('J-4 読み直し: 切で動いているとき、設定ファイルを外からオンに書き換えても切のまま。警告を記録し、持ち主に知らせる。同じ書き換えのほかの項目は効く', async t => {
+  const s = await startApp(t, off);
+  assert.equal(judgeOff(s.app.config()), true);
+  assert.equal(s.app.notifications.list().some(n => n.dedup_key?.startsWith('judge-on-file')), false, '切で起動したときは知らせない');
+  editFile(s.paths.config, raw => { raw.routing.judgeMode = 'on'; raw.routing.retriesPerModel = 2; });
   const config = s.app.config();
   assert.equal(config.routing.retriesPerModel, 2, 'ほかの項目は読み直される');
-  assert.equal(judgeOff(config), false, '切にはならない');
-  assert.equal(judgeOff(s.app.config()), false, 'もう一度読んでもオンのまま');
+  assert.equal(judgeOff(config), true, 'オンにはならない');
+  assert.equal(judgeOff(s.app.config()), true, 'もう一度読んでも切のまま');
   assert.ok(s.logs.some(line => line.startsWith('[WARN]') && /judge/iu.test(line)), s.logs.join('\n'));
-  assert.equal(s.logs.some(line => line.startsWith('[INFO] Started with the judge off')), false, '断った書き換えは「切で起動」とは知らせない');
-  assert.equal(s.app.notifications.list().some(n => n.dedup_key?.startsWith('judge-off-start')), false);
-  const notes = s.app.notifications.list().filter(n => n.dedup_key === `judge-off-file:${s.app.bus.bootId}`);
+  const notes = s.app.notifications.list().filter(n => n.dedup_key === `judge-on-file:${s.app.bus.bootId}`);
   assert.equal(notes.length, 1, JSON.stringify(s.app.notifications.list()));
   assert.equal(notes[0]!.kind, 'health_alert');
   assert.equal(notes[0]!.link, '#/settings');
 });
 
-test('J-4 読み直し: オンのとき、鍵を消す書き換え（= 既定の切）もファイルからは効かない', async t => {
-  const s = await startApp(t, on);
-  editFile(s.paths.config, raw => { delete raw.routing.judgeMode; });
-  assert.equal(judgeOff(s.app.config()), false);
+test('J-4 読み直し: 鍵が無い（既定の切）ときも、ファイルを外からオンに書き換えても切のまま', async t => {
+  const s = await startApp(t, unset);
+  assert.equal(judgeOff(s.app.config()), true);
+  editFile(s.paths.config, raw => { raw.routing.judgeMode = 'on'; });
+  assert.equal(judgeOff(s.app.config()), true);
+  assert.equal(s.app.notifications.list().filter(n => n.dedup_key === `judge-on-file:${s.app.bus.bootId}`).length, 1);
 });
 
-test('J-4 読み直し: 画面の設定（PUT /api/settings）からは切にできる。そのあとファイルをオンに書き換えると、その場でオン', async t => {
+test('J-4 読み直し: オンで動いているとき、ファイルを外から切（鍵を消すのも含む）に書き換えると、厳しくなる方なので通る。断らず、「断った」知らせも出さない', async t => {
   const s = await startApp(t, on);
-  const config = s.app.config();
-  const put = await s.json('/api/settings', 'PUT', { config: { ...config, routing: { ...config.routing, judgeMode: 'off' } } });
-  assert.equal(put.status, 200, JSON.stringify(put.body).slice(0, 300));
-  assert.equal(judgeOff(s.app.config()), true);
-  assert.equal(s.app.notifications.list().some(n => n.dedup_key?.startsWith('judge-off-file')), false, '画面からの切は知らせない');
-  editFile(s.paths.config, raw => { raw.routing.judgeMode = 'on'; });
   assert.equal(judgeOff(s.app.config()), false);
+  editFile(s.paths.config, raw => { raw.routing.judgeMode = 'off'; raw.routing.retriesPerModel = 2; });
+  assert.equal(judgeOff(s.app.config()), true, '切になる');
+  assert.equal(s.app.config().routing.retriesPerModel, 2);
+  assert.equal(s.app.notifications.list().some(n => n.dedup_key?.startsWith('judge-on-file')), false);
+  assert.equal(s.logs.some(line => line.startsWith('[WARN]') && /judge/iu.test(line)), false, s.logs.join('\n'));
+  const other = await startApp(t, on);
+  editFile(other.paths.config, raw => { delete raw.routing.judgeMode; });
+  assert.equal(judgeOff(other.app.config()), true, '鍵を消す書き換え（= 既定の切）も通る');
+});
+
+test('J-4 読み直し: 画面の設定（PUT /api/settings）からはオンにできる。そのあとファイルを切に書き換えると切になり、もう一度オンに書き換えても切のまま', async t => {
+  const s = await startApp(t, off);
+  const config = s.app.config();
+  const put = await s.json('/api/settings', 'PUT', { config: { ...config, routing: { ...config.routing, judgeMode: 'on' } } });
+  assert.equal(put.status, 200, JSON.stringify(put.body).slice(0, 300));
+  assert.equal(judgeOff(s.app.config()), false);
+  assert.equal(s.app.notifications.list().some(n => n.dedup_key?.startsWith('judge-on-file')), false, '画面からのオンは知らせない');
   editFile(s.paths.config, raw => { raw.routing.judgeMode = 'off'; });
-  assert.equal(judgeOff(s.app.config()), false, 'ファイルからは切に戻せない');
+  assert.equal(judgeOff(s.app.config()), true);
+  editFile(s.paths.config, raw => { raw.routing.judgeMode = 'on'; });
+  assert.equal(judgeOff(s.app.config()), true, 'ファイルからはオンに戻せない');
 });
 
 test('J-4 読み直し: judgeMode: off で起動すると、ログに 1 行書いて持ち主に知らせる（知らせの鍵は起動ごとに違う）。鍵を消しても切のまま（鍵が無い = 切）', async t => {
@@ -80,15 +95,14 @@ test('許可の刷新: judgeMode の書かれていない設定で起動する�
   assert.equal(s.app.notifications.list().filter(n => n.dedup_key === `judge-default-off:${s.app.bus.bootId}`).length, 1);
 });
 
-test('J-4 読み直し: 起動し直すと、ファイルの切に従う（起動の読み込みは持ち主が起動したときだけ）', async t => {
-  const s = await startApp(t, on);
-  editFile(s.paths.config, raw => { raw.routing.judgeMode = 'off'; });
-  assert.equal(judgeOff(s.app.config()), false);
+test('J-4 読み直し: 起動し直すと、ファイルのオンに従う（起動の読み込みは持ち主が起動したときだけ）', async t => {
+  const s = await startApp(t, off);
+  editFile(s.paths.config, raw => { raw.routing.judgeMode = 'on'; });
+  assert.equal(judgeOff(s.app.config()), true);
   const fresh = new ConfigStore(s.paths.config);
-  assert.equal(judgeOff(fresh.current()), true);
-  assert.equal(fresh.takeStartedOff(), true, '起動の読み込みが切なら、印が立つ');
-  assert.equal(fresh.takeStartedOff(), false, '印は 1 回だけ');
-  assert.equal(fresh.takeJudgeDefaultOff(), false, '書いた切は「既定の切」ではない');
+  assert.equal(judgeOff(fresh.current()), false);
+  assert.equal(fresh.takeStartedOff(), false, 'オンで起動したときは「切で起動」の印は立たない');
+  assert.equal(fresh.takeJudgeDefaultOff(), false);
 });
 
 test('J-4 読み直し: 起動ごとの知らせは、前の起動の同じ知らせ（24 時間の重複よけ）に飲まれない', () => {
