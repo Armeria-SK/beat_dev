@@ -29,13 +29,13 @@ export class HealthMonitor {
   failures(modelId: string): number { return this.#failures.get(modelId)?.count ?? 0; }
 
   observe(event: RunEvent): void {
-    if (event.type === 'model.switch') { this.#fail(event.from, event.reason, false); return; }
+    if (event.type === 'model.switch') { if (event.kind !== 'billing') this.#fail(event.from, event.reason, false); return; }
     if (event.type !== 'run.end') return;
     const modelId = this.#runs.get(event.runId)?.model_id;
     if (!modelId) return;
     if (event.ok) { this.#succeed(modelId); return; }
-    // 中止・コンテキスト不足は、モデルやサーバーの不調ではない（コンテキストは送る前の確認で知らせている）
-    if (event.errorKind === 'cancelled' || event.errorKind === 'context_overflow') return;
+    // 中止・コンテキスト不足・クレジット切れは、モデルやサーバーの不調ではない（コンテキストは送る前の確認で、クレジット切れはワーカーが 1 回知らせる）
+    if (event.errorKind === 'cancelled' || event.errorKind === 'context_overflow' || event.errorKind === 'billing') return;
     this.#fail(modelId, event.errorMessage ?? event.errorKind ?? taskText(this.#language(), 'health.default_reason'), event.errorKind === 'auth');
   }
 

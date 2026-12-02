@@ -1728,7 +1728,7 @@ export class ChatEngine {
       const route = p.chain[index]!;
       const { model, provider } = route;
       if (index > p.start) {
-        d.bus.publish({ type: 'model.switch', runId: p.runId, conversationId: p.conversationId, from: p.chain[index - 1]!.model.id, to: model.id, reason: last.message });
+        d.bus.publish({ type: 'model.switch', runId: p.runId, conversationId: p.conversationId, from: p.chain[index - 1]!.model.id, to: model.id, reason: last.message, kind: last.kind });
         if (!p.flags.includes('fallback')) p.flags.push('fallback');
         d.log?.(`[WARN] model ${p.chain[index - 1]!.model.id} was not available, switching to ${model.id}: ${last.message.split('\n')[0]}`);
       }

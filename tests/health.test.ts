@@ -81,3 +81,16 @@ test('後回しは時間が経てば終わる。API キーの誤りは 1 回目�
   await s.send('c-auth');
   assert.ok(s.app.notifications.list().some(n => /Authentication failed for model "b"/u.test(n.title)));
 });
+
+test('build-wait P2: クレジット切れ（billing）はモデルの不調に数えず、後回しにも「keeps failing」の知らせにもしない（知らせはワーカーの 1 回だけ）', async t => {
+  const s = await setup(t);
+  const credit = () => fail(new ProviderError('billing', 'The provider account has run out of credit (HTTP 402)', { retryable: false, status: 402 }));
+  for (let i = 0; i < FAILURE_THRESHOLD; i++) {
+    s.local().scripts.push(credit());
+    s.backup().scripts.push(reply(`予備です ${i}`));
+    await s.send(`c${i}`);
+  }
+  assert.equal(s.app.health.failures('a'), 0);
+  assert.ok(!s.app.status.coolingDown('a', s.clock.now));
+  assert.deepEqual(s.app.notifications.list().filter(n => n.kind === 'health_alert' && n.title.includes('"a"')).map(n => n.title), []);
+});

@@ -473,13 +473,13 @@ function pushRig(t: { after: (fn: () => void) => void }, base?: string, mutate?:
     return r.latest();
   };
   // 承認しても確かめられない push は、積まずにモデルへ返す（build-wait 段 3）
-  const refused = async (command: string, ctx: ToolContext = { ...r.ctx, project: project ??= r.project() }) => {
+  const refused = async (command: string, ctx: ToolContext = { ...r.ctx, project: project ??= r.project() }, want: 'push' | 'send' = 'push') => {
     const count = () => (r.db.prepare('SELECT COUNT(*) AS n FROM pending_actions').get() as { n: number }).n;
     const before = count();
     const out = await r.call('shell_run', { command }, ctx);
     assert.equal(out.decision, 'deny', `${command}\n${out.output.content}`);
     assert.equal(out.output.isError, true, command);
-    assert.match(out.output.content, /^Not run and not parked: .*Send `git push` on its own as one command/su, command);
+    assert.match(out.output.content, want === 'push' ? /^Not run and not parked: .*Send `git push` on its own as one command/su : /^Not run and not parked: .*tell the owner the exact command/su, command);
     assert.equal(count(), before, `${command}: Pending に積まない`);
   };
   return { r, git, remote, late, park, refused, q: JSON.stringify(remote) };
@@ -766,7 +766,7 @@ for (const [name, template] of [
   test(`承認（W1-11 作り直し・build-wait 段 3）: pre-push を動かさない git の送りは確かめられないので、積まずに断る（push_not_parked）: ${name}`, { skip: !gitAvailable }, async t => {
     const p = pushRig(t);
     writeRoot(p.r, 'X-Y', p.git('rev-parse', 'HEAD'));
-    await p.refused(template.replace('{U}', p.q));
+    await p.refused(template.replace('{U}', p.q), undefined, 'send');
     assert.equal(remoteRefs(p.remote), '');
   });
 }
@@ -816,9 +816,9 @@ const UNPINNED_CASES: Array<[string, string]> = [
 ];
 
 for (const [name, template] of UNPINNED_CASES) {
-  test(`承認（W1-11 改・build-wait 段 3）: どのリポジトリか決められない git の送りは、積まずに断る（push_not_parked）: ${name}`, { skip: !gitAvailable }, async t => {
+  test(`承認（W1-11 改・build-wait 段 3）: どのリポジトリか決められない git の送りは、積まずに断る（push と分かれば push_not_parked、何のコマンドか分からなければ send_not_parked）: ${name}`, { skip: !gitAvailable }, async t => {
     const { refused, q } = pushRig(t);
-    await refused(template.replace('{U}', q));
+    await refused(template.replace('{U}', q), undefined, /alias|サブコマンド/u.test(name) ? 'send' : 'push');
   });
 }
 

@@ -155,4 +155,7 @@ test('build-wait P2: クレジット切れの 400・402（billing_error）は bi
   assert.match(viaHttp.upstream ?? '', /credit balance is too low/u);
   const other = classifyHttpFailure(400, 'messages: field required');
   assert.deepEqual([other.kind, other.code], ['provider_error', 'http.rejected']);
+  // 依頼の中身をそのまま返す 400（FastAPI / pydantic。vLLM など）に「billing」が入っていても、クレジット切れにしない
+  const echoed = classifyHttpFailure(400, '{"detail":[{"type":"missing","loc":["body","model"],"msg":"Field required","input":{"messages":[{"role":"user","content":"fix the billing page"}]}}]}');
+  assert.deepEqual([echoed.kind, echoed.code], ['provider_error', 'http.rejected']);
 });

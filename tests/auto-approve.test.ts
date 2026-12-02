@@ -232,6 +232,7 @@ test('judgeErrorKind: 閉じた 7 語。ProviderError の kind とつながら�
   for (const code of ['connect', 'connect.code', 'anthropic.connect'] as const) assert.equal(kind(new ProviderError('provider_error', 'x', { code })), 'connect', code);
   assert.equal(kind(new ProviderError('provider_error', 'x')), 'provider');
   assert.equal(kind(new ProviderError('provider_error', 'x', { code: 'http.rate_limit' })), 'provider', 'つながらない以外の提供元のエラー');
+  assert.equal(kind(new ProviderError('billing', 'x')), 'provider', 'クレジット切れは提供元のエラー（build-wait 段 2）');
   assert.equal(kind(new ProviderError('internal', 'x')), 'internal');
   assert.equal(kind(new ProviderError('cancelled', 'x')), 'internal');
   assert.equal(kind(new Error('rate_limit 429')), 'internal', '文が種類に見えるだけの例外は、種類にしない');

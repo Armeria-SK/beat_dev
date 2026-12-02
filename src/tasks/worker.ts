@@ -117,6 +117,7 @@ export type ScoutView = { state: 'off' | 'idle' | 'thinking' | 'asleep' | 'resti
 export type ScoutAsk = { ok: true; view: ScoutView } | { ok: false; code: 'scout_off' | 'scout_no_provider' | 'scout_no_model' | 'scout_cloud_zero' | 'scout_resting' | 'scout_busy' };
 
 const NOT_SCOUT_RUN = `conversation_id NOT IN (SELECT conversation_id FROM tasks WHERE proposed_by = '${SCOUT_RUN}' AND conversation_id IS NOT NULL)`;
+const NOT_CREDIT_RUN = "error_kind IS NOT 'billing'";
 
 interface TaskText {
   intro: string;
@@ -292,7 +293,7 @@ export class Worker {
 
   runsLastHour(): number {
     // タスクと振り返り（どちらも裏で動く実行）を数える。会話は数えない
-    return (this.#d.db.prepare(`SELECT COUNT(*) AS n FROM engine_runs WHERE kind IN ('task', 'review') AND started_at > ? AND ${NOT_SCOUT_RUN}`).get(this.#now() - 3_600_000) as { n: number }).n;
+    return (this.#d.db.prepare(`SELECT COUNT(*) AS n FROM engine_runs WHERE kind IN ('task', 'review') AND started_at > ? AND ${NOT_SCOUT_RUN} AND ${NOT_CREDIT_RUN}`).get(this.#now() - 3_600_000) as { n: number }).n;
   }
 
   skillReviewsOn(c: AppConfig = this.#d.config()): boolean { return c.worker.enabled && c.memory.review && growSkills(c); }
@@ -362,7 +363,7 @@ export class Worker {
   #budgetFreeAt(c: AppConfig, now: number): number | undefined {
     const over = this.runsLastHour() - c.worker.maxRunsPerHour;
     if (over < 0) return undefined;
-    const row = this.#d.db.prepare(`SELECT started_at FROM engine_runs WHERE kind IN ('task', 'review') AND started_at > ? AND ${NOT_SCOUT_RUN} ORDER BY started_at LIMIT 1 OFFSET ?`).get(now - 3_600_000, over) as { started_at: number } | undefined;
+    const row = this.#d.db.prepare(`SELECT started_at FROM engine_runs WHERE kind IN ('task', 'review') AND started_at > ? AND ${NOT_SCOUT_RUN} AND ${NOT_CREDIT_RUN} ORDER BY started_at LIMIT 1 OFFSET ?`).get(now - 3_600_000, over) as { started_at: number } | undefined;
     return (row?.started_at ?? now) + 3_600_000;
   }
 
@@ -884,7 +885,7 @@ export class Worker {
       }
       markFixTried(kv, proposalId, head);
       const upstream = result.ok || !result.runId ? '' : new Runs(this.#d.db).get(result.runId)?.error_message ?? '';
-      if (!result.ok && (result.errorKind === 'rate_limit' || CREDIT_ERROR.test(upstream) || CREDIT_ERROR.test(result.detail))) {
+      if (!result.ok && (result.errorKind === 'rate_limit' || result.errorKind === 'billing' || CREDIT_ERROR.test(upstream) || CREDIT_ERROR.test(result.detail))) {
         const until = nextMidnight(now, c.timezone);
         restScout(kv, route.providerId, until);
         this.#d.notifications.notify({ kind: 'health_alert', title: scoutText(language, 'rest.title'), body: scoutText(language, 'rest.body', { model: route.modelId }), link: '#/settings', dedupKey: `scout-rest:${route.providerId}:${until}` });
@@ -1059,7 +1060,7 @@ export class Worker {
     }
     tasks.finish(task.id, 'failed', result.errorMessage, 'worker', runId);
     const upstream = new Runs(this.#d.db).get(runId)?.error_message ?? '';
-    if (result.errorKind === 'rate_limit' || CREDIT_ERROR.test(upstream) || CREDIT_ERROR.test(result.errorMessage)) {
+    if (result.errorKind === 'rate_limit' || result.errorKind === 'billing' || CREDIT_ERROR.test(upstream) || CREDIT_ERROR.test(result.errorMessage)) {
       const until = nextMidnight(now, this.#d.config().timezone);
       restScout(kv, plan.route.providerId, until);
       this.#d.notifications.notify({ kind: 'health_alert', title: scoutText(language, 'rest.title'), body: scoutText(language, 'rest.body', { model: plan.route.modelId }), link: '#/settings', dedupKey: `scout-rest:${plan.route.providerId}:${until}` });

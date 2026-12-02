@@ -347,7 +347,9 @@ test('build-wait P2: 提供元のクレジット切れで断られたタスク�
   assert.deepEqual(reasons, ['The model provider refused because the account is out of credit (The provider account has run out of credit (HTTP 400). Check the account with the provider; the model is in Settings › Models). This does not use up a try; beat tries again in 30 min']);
   const alerts = s.app.notifications.list().filter(n => n.kind === 'health_alert' && n.title.includes('out of credit'));
   assert.equal(alerts.length, 1);
+  assert.equal(s.app.notifications.list().some(n => /keeps failing/u.test(n.title)), false, 'モデルの不調の知らせは出さない');
   assert.equal(s.app.notifications.list().some(n => n.kind === 'task_failed'), false);
+  assert.equal(s.app.worker.runsLastHour(), 0, 'クレジット切れで断られた実行は、1 時間の回数に数えない');
   const logged = s.app.db.prepare('SELECT error_kind, error_message FROM engine_runs ORDER BY started_at DESC LIMIT 1').get() as { error_kind: string; error_message: string };
   assert.equal(logged.error_kind, 'billing');
   assert.match(logged.error_message, /credit balance is too low/u, '相手の本文は実行ログに残る');

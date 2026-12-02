@@ -630,7 +630,7 @@ test('scout: with routing.scout [local, cloud], a local failure during the run d
 });
 
 test('scout: a rate limit or a billing error rests the scout until midnight, with one notice, also after a restart', async t => {
-  for (const error of [new ProviderError('rate_limit', 'busy', { retryable: false }), new ProviderError('provider_error', 'rejected', { retryable: false, upstream: 'Your credit balance is too low' })]) {
+  for (const error of [new ProviderError('rate_limit', 'busy', { retryable: false }), new ProviderError('provider_error', 'rejected', { retryable: false, upstream: 'Your credit balance is too low' }), new ProviderError('billing', 'out of credit (HTTP 402)', { retryable: false, status: 402 })]) {
     const dir = tempDir(t);
     const s = await setup(t, { scout: ['c'], dir, file: true, edit: c => { c.scout = { cloudRunsPerHour: 60 }; c.timezone = 'UTC'; } });
     s.adapter('far').scripts.push(fail(error), reply('again'));
