@@ -117,3 +117,9 @@ test('R13 経過 owner_fix の名前: 質問の答えから作った直しは "F
   assert.equal(en[eventKey('owner_fix', 'not json')!], 'Fix for your check');
   assert.equal(en[eventKey('owner_fix')!], 'Fix for your check');
 });
+
+test('task-pane の経過（会話の AI の文・今すぐ・外を読んだ会話からの印）は名前で出し、種類の生の名前を出さない', () => {
+  assert.match(en[eventKey('send_mark')!], /Got instructions from a chat that had read outside content/u);
+  assert.equal(en[eventKey('message')!], 'Message from the chat');
+  assert.equal(en[eventKey('run_now')!], 'Run now from the chat');
+});

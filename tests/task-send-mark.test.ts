@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Type } from '@sinclair/typebox';
@@ -103,4 +103,40 @@ test('Q2: 印のあるタスクの確かめは、持ち主の頼みがあって�
   assert.deepEqual(runs, ['plain'], '印のあるタスクが判定役の許すで通った');
   assert.deepEqual(rows(marked.id).map(r => [r.tool, r.kind]), [['ask_stub', 'owner']]);
   assert.equal(judged(), before, '印のあるタスクの呼び出しを判定役に回した');
+});
+
+test('Q2（再審査 1）: 印のあるタスクのシェルでの削除は「消す」の行に積み、積んだあとにファイルが変われば動かさない（stale・ファイルは残る）', async t => {
+  const s = await setup(t);
+  const target = join(s.paths.workspace, 'a.txt');
+  writeFileSync(target, 'before');
+  const task = s.app.tasks.create({ title: 'clean up', origin: 'user', actor: 'user' });
+  s.app.tasks.event(task.id, SEND_MARK_EVENT, 'beat');
+  s.adapter().scripts.push(call('shell_run', { command: 'Remove-Item -LiteralPath a.txt' }), checkpoint());
+  assert.equal(await s.app.worker.tick(), 'ran');
+  const [row] = s.app.db.prepare('SELECT id, kind FROM pending_actions WHERE task_id = ?').all(task.id) as Array<{ id: number; kind: string }>;
+  assert.ok(row);
+  assert.equal(row.kind, 'delete');
+  assert.notEqual(s.app.pending.view(row.id)!.effect, null, '消すの行の効き目（控え）が無い');
+
+  writeFileSync(target, 'changed after parking');
+  s.app.replayPending(s.app.pending.claim(row.id));
+  for (let i = 0; i < 500 && ['waiting', 'approved', 'running'].includes(s.app.pending.view(row.id)!.status); i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(s.app.pending.view(row.id)!.status, 'stale', s.app.pending.view(row.id)!.output_preview ?? '');
+  assert.equal(readFileSync(target, 'utf8'), 'changed after parking');
+});
+
+test('Q2（再審査 2）: 生んだタスクの鎖が深さの上限より深くても、印は外れない（たどりきれなければ印あり）', async t => {
+  const s = await setup(t);
+  const root = s.app.tasks.create({ title: 'root', origin: 'user', actor: 'user' });
+  s.app.tasks.event(root.id, SEND_MARK_EVENT, 'beat');
+  let prev = root;
+  const chain = [];
+  for (let depth = 1; depth <= 12; depth++) {
+    prev = s.app.tasks.create({ title: `level ${depth}`, origin: 'user', actor: 'user', spawnedBy: prev.id });
+    chain.push(prev);
+  }
+  assert.deepEqual(chain.map(task => s.app.tasks.sendMarked(task.id)), chain.map(() => true));
+  const lone = s.app.tasks.create({ title: 'unmarked root', origin: 'user', actor: 'user' });
+  const loneChild = s.app.tasks.create({ title: 'unmarked child', origin: 'user', actor: 'user', spawnedBy: lone.id });
+  assert.equal(s.app.tasks.sendMarked(loneChild.id), false);
 });

@@ -17,7 +17,7 @@ const isBuild = (task: Task): boolean => task.acceptance_items !== null && task.
 const short = (task: Task): string => task.id.slice(0, 8);
 const BUILD_DEPTH = 8;
 
-// 終わった Build の中のタスクか（Build そのものか、spawned_by をたどった元が終わった Build）。Q3 の「終わった Build」は子も含む
+// 終わった Build の中のタスクか（Build そのものか、spawned_by をたどった元が終わった Build）。Q3 の「終わった Build」は子も含む。元までたどりきれなければ、終わった Build として断る
 function finishedBuild(s: TaskStore, task: Task): boolean {
   let root = task;
   for (let depth = 0; root.spawned_by !== null && depth < BUILD_DEPTH; depth++) {
@@ -25,6 +25,7 @@ function finishedBuild(s: TaskStore, task: Task): boolean {
     if (!up) break;
     root = up;
   }
+  if (root.spawned_by !== null) return true;
   return isBuild(root) && FINISHED.includes(root.status);
 }
 
@@ -91,8 +92,6 @@ export const taskStop: ToolDef<{ id: string }> = {
       const language = languageOf(ctx.config);
       if (task.status === 'inbox') return fail(toolText(language, 'task_control.proposal', { id: short(task) }));
       if (FINISHED.includes(task.status)) return { content: toolText(language, 'task_stop.already', { id: short(task), status: statusText(task, ctx) }) };
-      const asked = task.status === 'waiting' && task.waiting_kind === 'question' ? ownerOnlyWait(task, ctx) : ownerQuestion(task, ctx);
-      if (asked) return asked;
       new KV(ctx.services!.db).set(`${NOTICE_KV}${task.id}`, 'cancelled');
       let stopped = false;
       try { s.finish(task.id, 'cancelled', toolText(language, 'task_stop.summary'), 'beat', ctx.runId); } finally { stopped = s.stopRun?.(task.id) ?? false; }

@@ -298,19 +298,40 @@ test('R-2 7: 3 つの道具は会話の実行にだけ渡り（タスク・振�
   assert.equal(s.app.tasks.get(task.id)!.status, 'ready');
 });
 
-test('R-2 8（審査 1a）: 止める質問を待つタスクは task_stop も task_send も断り、開き直さない', async t => {
+// 止める質問を待つタスクを止めてから送っても、質問は持ち主のまま（止めるのは持ち主の「止めて」に応えるため断らない。開き直す側で断る）
+for (const [label, stop] of [
+  ['task_stop', (s: App, id: string) => use(s, 'task_stop', { id })],
+  ['task_update の cancelled（再審査 3）', (s: App, id: string) => use(s, 'task_update', { id, status: 'cancelled' })],
+] as const) {
+  test(`R-2 8（審査 1a）: 止める質問を待つタスクを ${label} で止めたあとの task_send は断り、開き直さない`, async t => {
+    const s = await taskApp(t);
+    const asking = madeIn(s, 'asking');
+    s.app.db.prepare("INSERT INTO questions (task_id, question, blocking, created_at) VALUES (?, 'which one?', 1, 1)").run(asking.id);
+    const qid = (s.app.db.prepare('SELECT id FROM questions WHERE task_id = ?').get(asking.id) as { id: number }).id;
+    s.app.tasks.setWaiting(asking.id, 'question', 'which one?');
+    const stopped = await stop(s, asking.id);
+    assert.equal(stopped.isError, undefined, stopped.content);
+    assert.equal(s.app.tasks.get(asking.id)!.status, 'cancelled');
+    const sent = await use(s, 'task_send', { id: asking.id, message: 'pick A' });
+    assert.equal(sent.isError, true);
+    assert.match(sent.content, new RegExp(`waits for the owner's answer to question #${qid}`, 'u'));
+    assert.equal(s.app.tasks.get(asking.id)!.status, 'cancelled');
+    assert.ok(!s.app.tasks.events(asking.id).some(e => e.kind === 'message'));
+  });
+}
+
+test('R-2 10b（再審査 2）: 生んだタスクの鎖が深さの上限より深いと、元が終わった Build かたどれないので、task_send を断る', async t => {
   const s = await taskApp(t);
-  const asking = madeIn(s, 'asking');
-  s.app.db.prepare("INSERT INTO questions (task_id, question, blocking, created_at) VALUES (?, 'which one?', 1, 1)").run(asking.id);
-  const qid = (s.app.db.prepare('SELECT id FROM questions WHERE task_id = ?').get(asking.id) as { id: number }).id;
-  s.app.tasks.setWaiting(asking.id, 'question', 'which one?');
-  const stopped = await use(s, 'task_stop', { id: asking.id });
-  assert.equal(stopped.isError, true);
-  assert.match(stopped.content, new RegExp(`waits for the owner's answer to question #${qid}`, 'u'));
-  assert.equal(s.app.tasks.get(asking.id)!.status, 'waiting');
-  const sent = await use(s, 'task_send', { id: asking.id, message: 'pick A' });
+  const build = s.userTask('deep build', { createdInConversation: 'c2', projectId: 'p1', acceptanceItems: ['A-1'] });
+  let prev = build;
+  for (let depth = 1; depth <= 9; depth++) prev = s.userTask(`level ${depth}`, { spawnedBy: prev.id });
+  const deepest = s.userTask('made here, deep below a Build', { createdInConversation: 'c1', spawnedBy: prev.id });
+  s.app.tasks.finish(deepest.id, 'done', 'part', 'beat');
+  s.app.tasks.finish(build.id, 'done', 'built', 'beat');
+  const sent = await use(s, 'task_send', { id: deepest.id, message: 'more' });
   assert.equal(sent.isError, true);
-  assert.notEqual(s.app.tasks.get(asking.id)!.status, 'ready');
+  assert.match(sent.content, /is a finished Build/u);
+  assert.equal(s.app.tasks.get(deepest.id)!.status, 'done');
 });
 
 test('R-2 9（審査 1b）: 行き詰まり・確かめの失敗の質問が開いた失敗のタスクは、task_send で開き直さず、やり直しの数も戻さない', async t => {

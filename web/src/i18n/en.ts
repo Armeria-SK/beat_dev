@@ -296,6 +296,7 @@ export const en = {
   'tasks.event.prefix': 'Pre-fix',
   'tasks.event.message': 'Message from the chat',
   'tasks.event.run_now': 'Run now from the chat',
+  'tasks.event.send_mark': 'Got instructions from a chat that had read outside content: writes, commands and sends now wait for you in Pending',
   // p0-5
   // p0-6
   'ui.wordmark': 'beat',

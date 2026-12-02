@@ -559,14 +559,15 @@ export class TaskStore {
     });
   }
 
-  // このタスクか、spawned_by をたどった元のタスクが send_mark を持つか
+  // このタスクか、spawned_by をたどった元のタスクが send_mark を持つか。深さの上限でたどりきれなければ、印ありとする
   sendMarked(id: string): boolean {
     const row = this.#db.prepare(`WITH RECURSIVE up(id, depth) AS (
         SELECT ?1, 0
         UNION SELECT t.spawned_by, up.depth + 1 FROM tasks t JOIN up ON t.id = up.id WHERE t.spawned_by IS NOT NULL AND up.depth < ?2
       )
-      SELECT 1 AS hit FROM task_events WHERE kind = '${SEND_MARK_EVENT}' AND task_id IN (SELECT id FROM up) LIMIT 1`).get(id, SPAWN_DEPTH) as { hit: number } | undefined;
-    return row !== undefined;
+      SELECT EXISTS (SELECT 1 FROM task_events WHERE kind = '${SEND_MARK_EVENT}' AND task_id IN (SELECT id FROM up))
+        OR EXISTS (SELECT 1 FROM up JOIN tasks t ON t.id = up.id WHERE up.depth >= ?2 AND t.spawned_by IS NOT NULL) AS hit`).get(id, SPAWN_DEPTH) as { hit: number };
+    return row.hit !== 0;
   }
 
   // いまの取り消しの経過を書いたもの（user: 持ち主、beat: AI の道具）。取り消していなければ null

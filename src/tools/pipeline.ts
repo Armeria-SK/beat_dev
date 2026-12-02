@@ -505,7 +505,8 @@ export async function runToolCall(call: ToolCall, ctx: ToolContext, deps: Pipeli
       reasons.unshift(why);
       return park('policy', why, outbound);
     }
-    if (sendMarked && (tool.effect === 'write' || tool.effect === 'exec' || sendOrDelete !== undefined)) return park('owner', pendingText('en', 'owner_send_marked'));
+    if (sendMarked && sendOrDelete) return park(sendOrDelete.kind as PendingKind, pendingText('en', 'owner_send_marked'), outbound, false);
+    if (sendMarked && (tool.effect === 'write' || tool.effect === 'exec')) return park('owner', pendingText('en', 'owner_send_marked'));
     const stepFour = first?.productRun !== undefined && tool.name === 'shell_run' && Boolean(ctx.project?.root) && [...askKinds].every(kind => (first?.askKinds ?? []).includes(kind));
     const owned = decision === 'ask' ? ownerKeysOf(keys) : [];
     const ownerPolicy = decision === 'ask' && keys.some(key => POLICY_KEYS.has(key));
