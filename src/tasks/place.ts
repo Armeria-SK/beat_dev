@@ -107,7 +107,7 @@ export class TaskPlaces {
   // Build が始まる前に本体を先に取ったタスクとその子（#holdsMain）には返さない（Build のほうが待つ）
   openBuildFor(task: Task): Task | undefined {
     const build = this.#openBuild(task.project_id);
-    if (!build || build.family.includes(task.id) || (!this.#started(build.family) && this.#holdsMain(task))) return undefined;
+    if (!build || build.family.includes(task.id) || (!this.#started(build) && this.#holdsMain(task))) return undefined;
     return this.#d.tasks.get(build.id);
   }
 
@@ -119,8 +119,10 @@ export class TaskPlaces {
   // 自分か、開いている生んだタスクが本体を先に取っている（子は親の場所で動く。D-13）
   #holdsMain(task: Task): boolean {
     if (this.#mainClaim(task)) return true;
+    const seen = new Set<string>([task.id]);
     let id = task.spawned_by;
-    for (let i = 0; id && i < CHAIN_MAX; i++) {
+    while (id && !seen.has(id)) {
+      seen.add(id);
       const parent = this.#d.tasks.get(id);
       if (!parent) return false;
       if ((parent.status === 'ready' || parent.status === 'running' || parent.status === 'waiting') && this.#mainClaim(parent)) return true;
@@ -129,15 +131,16 @@ export class TaskPlaces {
     return false;
   }
 
-  // Build の家族のどれかがもう動いた（そのあとは本体の先取りを認めない）
-  #started(family: readonly string[]): boolean {
-    return this.#d.db.prepare(`SELECT 1 FROM task_events WHERE kind = 'run' AND task_id IN (${family.map(() => '?').join(', ')}) LIMIT 1`).get(...family) !== undefined;
+  // Build の家族のどれかが、根が最後に開き直された（reopened・uncancelled）あとにもう動いた（そのあとは本体の先取りを認めない）
+  #started(build: { id: string; family: readonly string[] }): boolean {
+    const since = this.#d.db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM task_events WHERE task_id = ? AND kind IN ('reopened', 'uncancelled')").get(build.id) as { id: number };
+    return this.#d.db.prepare(`SELECT 1 FROM task_events WHERE kind = 'run' AND id > ? AND task_id IN (${build.family.map(() => '?').join(', ')}) LIMIT 1`).get(since.id, ...build.family) !== undefined;
   }
 
   // Build の家族のタスクにとって、本体を先に取っている家族でないタスク（ready・waiting）。Build が始まる前だけ
   #claimant(task: Task): Task | undefined {
     const build = this.#openBuild(task.project_id);
-    if (!build || !build.family.includes(task.id) || this.#started(build.family)) return undefined;
+    if (!build || !build.family.includes(task.id) || this.#started(build)) return undefined;
     return this.#d.tasks.list({ statuses: ['ready', 'waiting'], project: task.project_id }).find(other => !build.family.includes(other.id) && !isScoutRun(other) && this.#mainClaim(other));
   }
 
