@@ -93,8 +93,9 @@ export type WaitReason = { kind: 'owner' } | { kind: 'off' } | { kind: 'paused' 
   | { kind: 'children'; ids: string[]; title: string; at: number | null }
   | { kind: 'product'; by: string; title: string; pending: number[] } | { kind: 'slots' } | { kind: 'no_provider' };
 
-// 自分が作ったタスクの終わり待ち。どれも後の時刻に置かれているときだけ、いちばん早い時刻を at に入れる
-function childWait(children: readonly Task[], now: number): WaitReason {
+// 自分が作ったタスクの終わり待ち。子が動いている間は、部品を進めているので理由を出さない。どれも後の時刻に置かれているときだけ、いちばん早い時刻を at に入れる
+function childWait(children: readonly Task[], now: number): WaitReason | null {
+  if (children.some(child => child.status === 'running')) return null;
   const later = children.filter(child => child.status === 'ready' && child.run_at !== null && child.run_at > now).sort((a, b) => a.run_at! - b.run_at!);
   const next = later.length === children.length ? later[0] : undefined;
   return { kind: 'children', ids: children.map(child => child.id), title: (next ?? children[0]!).title, at: next?.run_at ?? null };
