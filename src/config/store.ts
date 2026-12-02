@@ -299,7 +299,10 @@ export class ConfigStore {
   #startedOff = false;
   #defaultOff = false;
   readonly path: string;
-  constructor(path: string) { this.path = path; }
+  readonly #productRoots: (() => readonly string[]) | undefined;
+  constructor(path: string, options: { productRoots?: () => readonly string[] } = {}) { this.path = path; this.#productRoots = options.productRoots; }
+
+  #legacy(): LegacyOptions { return { dataDir: dirname(this.path), ...(this.#productRoots ? { productRoots: this.#productRoots } : {}) }; }
 
   get lastError(): ConfigError | undefined { return this.#lastError; }
 
@@ -359,7 +362,7 @@ export class ConfigStore {
     }
     // 許可の刷新: 古い許可の鍵を移す前の設定ファイルの控えを 1 つ残す（最初の 1 回だけ。あとの読み込みでは上書きしない。読み込みが断られる設定でも残す）
     if (hasPermissionLegacy(raw)) { try { copyFileSync(this.path, `${this.path}.pre-permissions.bak`, constants.COPYFILE_EXCL); } catch { } }
-    const legacy: LegacyOptions = { dataDir: dirname(this.path) };
+    const legacy = this.#legacy();
     const config = parseConfig(raw, legacy);
     // 判定役の既定は切（judgeMode が 'on' のときだけオン）。切は「コードで決め、決められなければ持ち主へ」なので、beat 自身のフォルダの中のデータでも切にできる
     const off = (c: AppConfig): boolean => c.routing.judgeMode !== 'on';
@@ -392,7 +395,7 @@ export class ConfigStore {
     const tools = (raw.tools ??= {}) as Record<string, any>;
     const hooks = (tools.hooks ??= {}) as Record<string, any>;
     hooks.preToolUse = [...(Array.isArray(hooks.preToolUse) ? hooks.preToolUse : []), hook];
-    parseConfig(raw, { dataDir: dirname(this.path) });
+    parseConfig(raw, this.#legacy());
     try { copyFileSync(this.path, `${this.path}.bak`); } catch { }
     atomicWriteFile(this.path, `${JSON.stringify(raw, null, 2)}\n`);
     this.#stamp = '';
@@ -400,7 +403,7 @@ export class ConfigStore {
   }
 
   save(config: AppConfig): AppConfig {
-    const parsed = parseConfig(config, { dataDir: dirname(this.path) });
+    const parsed = parseConfig(config, this.#legacy());
     if (existsSync(this.path)) {
       try { copyFileSync(this.path, `${this.path}.bak`); } catch { }
     }

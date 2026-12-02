@@ -62,7 +62,7 @@ function placeProvider(config: Config, providers: Entry[], models: readonly Entr
 }
 
 // 入力を設定に反映する。同じモデルをもう一度確かめるとき（modelId）は、その項目を直す。
-// When both lists (chat, background) are empty, or there was no provider model yet, they get every provider model plus the added one (a runtime model may only be first in chat, so it is left out; one left by an abandoned runtime attempt goes too). Otherwise the added model goes last.
+// When both lists (chat, background) are empty, or there was no provider model yet, they get every provider model plus the added one (a runtime model may only be first in chat, so it is left out; one left by an abandoned runtime attempt goes too). Otherwise the added model goes last (an empty list first gets what the engine uses for it: chat → every provider model, background → the chat list without runtime models, or every provider model).
 export function setupModelConfig(config: Config, form: ModelForm, modelId: string | null): { config: Config; modelId: string } {
   const providers = [...(config.providers as Entry[])];
   const models = [...(config.models as Entry[])];
@@ -84,9 +84,10 @@ export function setupModelConfig(config: Config, form: ModelForm, modelId: strin
   const ids = models.filter(m => !isRuntimeEntry(m)).map(m => m.id);
   // An empty chat list means "every provider model" for the engine (candidateModelIds). Turning it into a fixed list keeps those models: copy them, then add.
   const add = (list: string[]): string[] => (list.includes(model.id) ? list : [...list, model.id]);
+  const borrowed = routing.chat.filter(id => !models.some(m => m.id === id && isRuntimeEntry(m)));
   const next = !hadProvider || (routing.chat.length === 0 && routing.background.length === 0)
     ? { ...routing, chat: ids, background: ids }
-    : { ...routing, chat: routing.chat.length === 0 ? ids : add(routing.chat), background: add(routing.background) };
+    : { ...routing, chat: routing.chat.length === 0 ? ids : add(routing.chat), background: add(routing.background.length > 0 ? routing.background : borrowed.length > 0 ? borrowed : ids) };
   return { config: { ...config, providers, models, routing: next }, modelId: model.id };
 }
 

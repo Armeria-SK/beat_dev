@@ -8,7 +8,7 @@ import { guardText } from '../../shared/messages/guard.ts';
 import { outboundText } from '../../shared/messages/outbound.ts';
 import { toolText } from '../../shared/messages/tools.ts';
 import { redactJsonValue, redactSecrets } from '../../shared/redaction.ts';
-import { browserSitesOf, restrictedHost } from '../../config/permissions.ts';
+import { browserSitesOf, clickRuleCoversAct, restrictedHost } from '../../config/permissions.ts';
 import type { Language } from '../../config/schema.ts';
 import { actPreview, actRoute, browserActCheck, devServerPage, fieldKind, inspectAct, inspectPress, isSecretField, namedItem, ownDevServer, ownerTextsOf, passwordRefusal, peekTab, rereadTab, secretText, stoppedServerText, TYPE_TEXT_MAX, typedInputRefusal, type ActInput, type ActPick, type Inspected, type NamedTarget } from '../browser/checks.ts';
 import { BrowserFailure, PRESS_KEYS, REFUSAL_KEYS, until, type ActionEvents, type ElementTarget, type PageHandle, type PressKey } from '../browser/driver.ts';
@@ -819,6 +819,7 @@ function hookCovers(ctx: ToolContext): boolean {
 function actRefusal(input: ActStepsInput, ctx: ToolContext, language: Language): string | undefined {
   if (ACT_COVERS.some(name => ctx.forbiddenTools?.has(name) === true)) return guardText(language, 'browser.act.batch_forbidden');
   if (hookCovers(ctx)) return guardText(language, 'browser.act.batch_hook');
+  if (clickRuleCoversAct(ctx.config)) return guardText(language, 'browser.act.batch_rule');
   if (!Value.Check(ACT_INPUT, input)) return toolText(language, 'pipeline.bad_args', { errors: '/steps' });
   // 道具の記録に入力がそのまま残る長さまで（長いと記録は縮められ、何を入れたかを持ち主があとから見られない）
   if (JSON.stringify(redactJsonValue(input)).length > TOOL_INPUT_PREVIEW_CHARS) return guardText(language, 'browser.act.batch_too_long', { max: TOOL_INPUT_PREVIEW_CHARS });

@@ -230,11 +230,65 @@ test('Anthropic: 開いたストリームの中の error イベントは、型�
   const server = await failWith('api_error');
   assert.equal(server.kind, 'provider_error'); assert.equal(server.retryable, true); assert.equal(server.status, 500);
   const rate = await failWith('rate_limit_error');
-  assert.equal(rate.kind, 'rate_limit');
+  assert.equal(rate.kind, 'rate_limit'); assert.equal(rate.retryable, true); assert.equal(rate.status, 429);
   const unknown = await failWith('something_new_error');
   assert.equal(unknown.kind, 'provider_error'); assert.equal(unknown.retryable, true);
   const bad = await failWith('invalid_request_error');
   assert.equal(bad.kind, 'provider_error'); assert.equal(bad.retryable, false);
+});
+
+test('Anthropic: ストリームの中の error の data が中身だけ・JSON でない・型名が素のオブジェクトの名前でも、数の状態で分ける', async () => {
+  const started = { type: 'message_start', message: { id: 'msg', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } };
+  const failWithData = async (data: string) => {
+    const body = `event: message_start\ndata: ${JSON.stringify(started)}\n\nevent: error\ndata: ${data}\n\n`;
+    const fetchImpl = (async () => new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })) as unknown as typeof fetch;
+    return rejection(collect(new AnthropicAdapter(anthropicProvider, { ANTHROPIC_API_KEY: 'k' }, fetchImpl).stream(request(model()))));
+  };
+  const bare = await failWithData(JSON.stringify({ type: 'overloaded_error', message: 'busy' }));
+  assert.equal(bare.kind, 'provider_error'); assert.equal(bare.retryable, true); assert.equal(bare.status, 529);
+  const bareBad = await failWithData(JSON.stringify({ type: 'invalid_request_error', message: 'bad' }));
+  assert.equal(bareBad.retryable, false); assert.equal(bareBad.status, 400);
+  const plain = await failWithData('not json at all');
+  assert.equal(plain.kind, 'provider_error'); assert.equal(plain.retryable, true); assert.equal(plain.status, 500);
+  for (const name of ['constructor', 'toString', '__proto__']) {
+    const odd = await failWithData(JSON.stringify({ type: 'error', error: { type: name, message: 'odd' } }));
+    assert.equal(odd.status, 500, name); assert.equal(odd.retryable, true, name);
+  }
+});
+
+test('Anthropic: message_stop なしで終わった応答は done にせず、途中で切れた応答としてやり直せる誤りにする（event: error の無い誤りの data も）', async () => {
+  const started = { type: 'message_start', message: { id: 'msg', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } };
+  const run = (body: string) => {
+    const fetchImpl = (async () => new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })) as unknown as typeof fetch;
+    return new AnthropicAdapter(anthropicProvider, { ANTHROPIC_API_KEY: 'k' }, fetchImpl).stream(request(model()));
+  };
+  const frames = (events: Array<Record<string, unknown>>) => events.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
+  const head = frames([started, { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'はい' } }]);
+  for (const body of [
+    head,
+    head + frames([{ type: 'content_block_stop', index: 0 }, { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } }]),
+    head + `data: ${JSON.stringify({ type: 'error', error: { type: 'api_error', message: 'x' } })}\n\n`,
+  ]) {
+    const cut = await rejection(collect(run(body)));
+    assert.equal(cut.kind, 'provider_error'); assert.equal(cut.retryable, true); assert.equal(cut.code, 'anthropic.cut_off');
+  }
+  const whole = await collect(run(head + frames([{ type: 'content_block_stop', index: 0 }, { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } }, { type: 'message_stop' }])));
+  assert.deepEqual(whole.at(-1), { type: 'done', stop: 'end_turn' });
+});
+
+test('Anthropic: 応答の途中で止めたら、切れた応答ではなく cancelled にする', async () => {
+  const started = { type: 'message_start', message: { id: 'msg', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } };
+  const encoder = new TextEncoder();
+  const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => new Response(new ReadableStream({
+    start(c) {
+      c.enqueue(encoder.encode(`event: message_start\ndata: ${JSON.stringify(started)}\n\n`));
+      init?.signal?.addEventListener('abort', () => c.error(init.signal!.reason));
+    },
+  }), { status: 200, headers: { 'content-type': 'text/event-stream' } })) as unknown as typeof fetch;
+  const controller = new AbortController();
+  const stream = new AnthropicAdapter(anthropicProvider, { ANTHROPIC_API_KEY: 'k' }, fetchImpl).stream(request(model(), { signal: controller.signal }));
+  const stopped = await rejection((async () => { for await (const e of stream) if (e.type === 'usage') controller.abort(); })());
+  assert.equal(stopped.kind, 'cancelled');
 });
 
 test('Anthropic: probe は max_input_tokens を上限として使う', async () => {

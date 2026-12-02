@@ -80,7 +80,7 @@ import { SearchImpersonation } from './tools/web/search/impersonate.ts';
 import { askBeforeRegister, growSkills, SkillStore } from './tools/skills/store.ts';
 import { isScoutRun, TaskStore } from './tasks/store.ts';
 import { maskedTaskView } from './web/task-view.ts';
-import { ProjectStore } from './projects/store.ts';
+import { activeProductRoots, ProjectStore } from './projects/store.ts';
 import { Worktrees } from './projects/worktree.ts';
 import { FixCopies } from './scout/fix-copy.ts';
 import { dropRejectedPrefix, dropUnrecordedFixes } from './scout/fix.ts';
@@ -232,7 +232,7 @@ export class App {
     this.log = options.log ?? (line => process.stdout.write(`${line}\n`));
     this.#gitNoticeOff = setGitNotice(this.log);
     this.#impersonation = new SearchImpersonation({ log: this.log });
-    this.configStore = new ConfigStore(this.paths.config);
+    this.configStore = new ConfigStore(this.paths.config, { productRoots: () => activeProductRoots(this.db as DatabaseSync | undefined, options.databasePath ?? this.paths.database) });
     const config = this.configStore.load();
     this.#reportDropped();
     ensureWorkspace(this.paths);

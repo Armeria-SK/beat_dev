@@ -37,7 +37,7 @@ const insideAny = (path: string, roots: readonly string[]): boolean => roots.som
 
 const GIT_VALUE_GLOBALS: ReadonlySet<string> = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source', '--exec-path']);
 
-// ref を消す・動かす git: tag -d / -f、branch -f / -M / -C / -D、HEAD を動かす reset（コミットを名指しする形）、notes remove。
+// ref を消す・動かす git: tag -d / -f、branch -f / -m / -M / -C / -D、HEAD を動かす reset（コミットを名指しする形）、notes remove / prune、索引から外す rm --cached。
 // 作業ツリーは書かないので鍵は list.git_write だけだが、消えた・動いた ref はコードで戻せると言い切れない。判定役が切のときは持ち主に聞く
 // words: git の文の語（頭が git）。isFile: reset の最初の語が、今あるファイル（パスの指定）か
 export function movesGitRefs(words: readonly string[], isFile: (arg: string) => boolean): boolean {
@@ -47,8 +47,9 @@ export function movesGitRefs(words: readonly string[], isFile: (arg: string) => 
   const args = words.slice(at + 1);
   const has = (short: string, ...long: string[]): boolean => args.some(a => long.includes(a) || (/^-[A-Za-z]+$/u.test(a) && [...short].some(ch => a.includes(ch))));
   if (sub === 'tag') return has('df', '--delete', '--force');
-  if (sub === 'branch') return has('fMCD', '--force');
-  if (sub === 'notes') return args.includes('remove');
+  if (sub === 'branch') return has('fmMCD', '--force', '--move');
+  if (sub === 'notes') return args.includes('remove') || args.includes('prune');
+  if (sub === 'rm') return args.includes('--cached');
   if (sub === 'reset') {
     const end = args.indexOf('--');
     const target = (end < 0 ? args : args.slice(0, end)).find(a => !a.startsWith('-'));

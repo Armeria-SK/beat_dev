@@ -1,5 +1,7 @@
 import type { Conversation, PendingAction, PendingCounts, PendingKind, Project } from '../api.ts';
-import type { PlainKey } from '../i18n/index.ts';
+import type { Lang, PlainKey } from '../i18n/index.ts';
+import { serverText } from '../server-text.ts';
+import { pendingText } from '../../../src/shared/messages/pending.ts';
 import { latestConversation, sidebarOrder } from './products.ts';
 import type { Route } from './routes.ts';
 
@@ -142,8 +144,15 @@ export function outcomeOf(row: PendingAction): Outcome | null {
   }
 }
 
+const FIXED_REASONS = ['withdrawn_by_beat', 'withdrawn_task_finished', 'cancelled_project', 'cancelled_conversation', 'settled_elsewhere', 'runtime_stopped', 'runtime_reply_closed', 'runtime_timeout'] as const;
+
+export function reasonShown(reason: string, language: Lang): string {
+  const key = FIXED_REASONS.find(k => pendingText('en', k) === reason);
+  return key ? serverText(`pending.${key}`, null, language) ?? reason : reason;
+}
+
 export function decidedMore(row: Pick<PendingAction, 'status' | 'reject_reason' | 'output_preview'>): { reason: string | null; output: string | null } | null {
-  // 取り消された行も、DB に理由が残っていれば Details で出す（backlog: 取り消した Pending の一覧に理由が出ない）
+  // 取り消された行も、DB に理由が残っていれば Details で出す
   if (row.status === 'rejected' || row.status === 'cancelled') {
     const reason = row.reject_reason?.trim() || null;
     return reason ? { reason, output: null } : null;

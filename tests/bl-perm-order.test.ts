@@ -233,6 +233,24 @@ test('WebFetch の domain・全体の deny / ask は browser_open にも効く',
   assert.deepEqual(opened, ['https://example.org/']);
 });
 
+// ループバックの browser_open を外すと、下見のタブからリダイレクトやリンクで外の Web へ出られる（束 A で試して戻した）。場所なしの WebFetch はループバックの下見にも当てたまま
+test('場所なしの WebFetch の deny / ask は、ループバックの browser_open（製品の下見）にも、外の URL・web_download にも当たる', () => {
+  const env = { windows: false, home: '/fixture', base: '/fixture' };
+  for (const list of ['deny', 'ask'] as const) {
+    for (const rule of ['WebFetch', 'WebFetch(*)']) {
+      const rules = compileRules({ [list]: [rule] });
+      for (const host of ['localhost', '127.0.0.1', '[::1]']) assert.equal(decideByRules(rules, { tool: 'browser_open', hosts: [host] }, env)?.list, list, `${list} ${rule} ${host}`);
+      assert.equal(decideByRules(rules, { tool: 'browser_open', hosts: ['example.com'] }, env)?.list, list, rule);
+      assert.equal(decideByRules(rules, { tool: 'browser_open', hosts: ['\0'] }, env)?.list, list, rule);
+      assert.equal(decideByRules(rules, { tool: 'browser_open', hosts: [] }, env)?.list, list, rule);
+      assert.equal(decideByRules(rules, { tool: 'web_download', paths: ['/fixture/downloads'], hosts: ['localhost'] }, env)?.list, list, rule);
+      assert.equal(decideByRules(rules, { tool: 'web_fetch', hosts: ['localhost'] }, env)?.list, list, rule);
+    }
+    assert.equal(decideByRules(compileRules({ [list]: ['WebFetch(domain:example.com)'] }), { tool: 'browser_open', hosts: ['example.com'] }, env)?.list, list);
+    assert.equal(decideByRules(compileRules({ [list]: ['browser_open'] }), { tool: 'browser_open', hosts: ['localhost'] }, env)?.list, list);
+  }
+});
+
 test('WebFetch の allow は web_download・browser_open を通す決まりにならない（広げるのは deny・ask だけ）', () => {
   const env = { windows: false, home: '/fixture', base: '/fixture' };
   for (const allow of ['WebFetch', 'WebFetch(domain:example.com)']) {

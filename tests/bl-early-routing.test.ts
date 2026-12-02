@@ -37,6 +37,16 @@ test('bl-early routing: 固定の並びに足すときは今までどおり後�
   assert.deepEqual(config.routing.background, ['a', modelId]);
 });
 
+test('bl-early routing: 会話の並びあり＋自動の裏の並びでモデルを足すと、裏の並びに会話の並び（実行役を除く）が残る', () => {
+  const { config, modelId } = setupModelConfig(configWith(['a'], []), anthropicForm('model-c'), null);
+  assert.deepEqual(config.routing.chat, ['a', modelId]);
+  assert.deepEqual(config.routing.background, ['a', modelId]);
+  const runtimeFirst = setupModelConfig(configWith(['cc', 'b'], [], true), anthropicForm('model-c'), null);
+  assert.deepEqual(runtimeFirst.config.routing.background, ['b', runtimeFirst.modelId]);
+  const runtimeOnly = setupModelConfig(configWith(['cc'], [], true), anthropicForm('model-c'), null);
+  assert.deepEqual(runtimeOnly.config.routing.background, ['a', 'b', runtimeOnly.modelId]);
+});
+
 test('bl-early routing: 両方の並びが空なら、今までどおり提供元のモデル全部', () => {
   const { config, modelId } = setupModelConfig(configWith([], []), anthropicForm('model-c'), null);
   assert.deepEqual(config.routing.chat, ['a', 'b', modelId]);

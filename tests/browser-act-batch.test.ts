@@ -15,6 +15,7 @@ import { ApprovalBroker } from '../src/tools/approvals.ts';
 import { PRESS_KEYS } from '../src/tools/browser/driver.ts';
 import { BrowserSession } from '../src/tools/browser/session.ts';
 import { ACT_MAX_STEPS, ACT_TOTAL_MS, ACT_WAIT_MAX_MS, actSteps, BROWSER_TOOLS, browserAct, browserOpen } from '../src/tools/builtin/browser.ts';
+import { compileRules, decideByRules } from '../src/tools/permission-rules.ts';
 import { planAllows, runToolCall, TOOL_INPUT_PREVIEW_CHARS } from '../src/tools/pipeline.ts';
 import { buildPolicy, defaultWorkspace } from '../src/tools/policy.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
@@ -156,6 +157,25 @@ test('The selected tab and the trusted sites list honor a more specific domain r
     assert.equal(direct.isError, true);
   }
 });
+test('裸の browser_click / browser_type（と (*)）の deny / ask があれば browser_act は使わせず（ask でも聞かずに断る。承認しても step は止まるため）、1 つずつの道具を案内する。実行の中の step も止まる。allow は browser_act を広げない', async t => {
+  for (const list of ['deny', 'ask'] as const) {
+    for (const rule of ['browser_click', 'browser_type', 'browser_click(*)']) {
+      const r = rig(t, { ...dev, mutate: c => c.tools.permissions[list].push(rule) });
+      await r.open(DEV);
+      const result = await r.act([{ click: 'e9' }], { then: 'none' });
+      assert.equal(result.decision, 'deny', `${list} ${rule}: ${result.output.content}`);
+      assert.match(result.output.content, /one at a time with browser_click \/ browser_type/u, `${list} ${rule}`);
+      assert.deepEqual(r.counts(), QUIET, `${list} ${rule}`);
+      assert.deepEqual(r.acts(), [], `${list} ${rule}`);
+      const direct = await actSteps({ steps: [{ click: 'e9' }], then: 'none' }, r.ctx);
+      assert.equal(direct.isError, true, `${list} ${rule}`);
+      assert.deepEqual(r.acts(), [], `${list} ${rule}`);
+    }
+  }
+  const allowed = rig(t, { ...dev, mutate: c => c.tools.permissions.allow.push('browser_click') });
+  assert.equal(decideByRules(compileRules(allowed.parsed.tools.permissions), { tool: 'browser_act', hosts: ['localhost'] }, { windows: false, home: '/fixture', base: '/fixture' }), undefined);
+});
+
 const preCheck = (input: unknown, ctx: ToolContext) => (browserAct.preCheck as (i: unknown, c: ToolContext) => Promise<PreCheck>)(input, ctx);
 const dev = { product: true, printed: [5173] };
 const NAMED = /role and name works only on the dev server/u;

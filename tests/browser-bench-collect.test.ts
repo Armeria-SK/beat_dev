@@ -11,7 +11,6 @@ import { toolSearch } from '../src/tools/builtin/tool-search.ts';
 import type { ToolContext, ToolDef } from '../src/tools/types.ts';
 import { rmSync } from 'node:fs';
 import { trackedTempDir } from './helpers.ts';
-import { tmpdir } from 'node:os';
 
 // browser-rethink P0 の物差しの集計: 本体と子の担当を分ける・tool_search の本物の結果から読み込みを数える・読めない行は 0 に見せず数える
 

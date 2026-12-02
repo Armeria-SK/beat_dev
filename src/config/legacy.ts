@@ -109,6 +109,8 @@ const RULE_TEXT_MAX = 1000;
 export interface LegacyOptions {
   // 設定ファイルのあるフォルダ（データのフォルダ）。今までの tools.deny の相対パスは、ここから数えていた
   dataDir?: string;
+  // DB に入っている製品のフォルダ（projects.root）。古い tools.deny を狭めた先がこれを含めば、移さない
+  productRoots?: () => readonly string[];
 }
 
 export function hasPermissionLegacy(raw: unknown): boolean {
@@ -179,10 +181,10 @@ export function narrowedDenies(rewritten: readonly string[]): string[] {
   });
 }
 
-// beat が働く場所（データのフォルダの workspace・projects と、設定の tools.roots）。狭めた先がこれを含むと、beat が何も読み書きできなくなる
-function workPlaces(tools: Record<string, unknown>, dataDir: string): string[] {
+// beat が働く場所（データのフォルダの workspace・projects と、設定の tools.roots と、DB の製品のフォルダ）。狭めた先がこれを含むと、beat が何も読み書きできなくなる
+function workPlaces(tools: Record<string, unknown>, dataDir: string, productRoots: readonly string[]): string[] {
   const roots = (Array.isArray(tools.roots) ? tools.roots : []).flatMap(root => (isObject(root) && typeof root.path === 'string' ? [resolveConfigPath(root.path, dataDir)] : []));
-  return [join(dataDir, 'workspace'), join(dataDir, 'projects'), ...roots];
+  return [join(dataDir, 'workspace'), join(dataDir, 'projects'), ...roots, ...productRoots];
 }
 
 function rewritePermissions(config: Record<string, unknown>, options: LegacyOptions): string[] {
@@ -230,7 +232,7 @@ function rewritePermissions(config: Record<string, unknown>, options: LegacyOpti
       const wild = segments.findIndex(part => /[*?]/u.test(part));
       const folder = wild < 0 ? path : segments.slice(0, wild).join('/');
       if (!folder) { rewritten.push(`${from} → not carried over (a wildcard path with no folder before the wildcard)`); continue; }
-      if (wild >= 0 && options.dataDir !== undefined && workPlaces(tools, options.dataDir).some(place => isInside(resolveConfigPath(folder, options.dataDir!), place))) {
+      if (wild >= 0 && options.dataDir !== undefined && workPlaces(tools, options.dataDir, options.productRoots?.() ?? []).some(place => isInside(resolveConfigPath(folder, options.dataDir!), place))) {
         rewritten.push(`${from} → not carried over (the wildcard cannot be enforced everywhere, and denying the folder before it, ${folder}, would deny the folders beat works in. Write the files or folders to deny under Settings › Permissions)`);
         continue;
       }
