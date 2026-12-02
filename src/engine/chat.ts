@@ -87,6 +87,8 @@ export const MAX_CONTINUATIONS = 3;
 const PENDING_WAIT_MS = 4 * 60_000;
 // モデルを呼んでから（提供元の枠を取ったあと）最初の出来事が来ないまま、これだけたったら「黙っている」と知らせる。知らせるだけで打ち切らない
 const MODEL_SILENT_MS = 60_000;
+// 持ち主が会話を送ってからこの間は、会話の先頭と同じ提供元の枠を 1 つ会話のために空けておく（#backgroundLimit）
+const CHAT_RESERVE_MS = 10 * 60_000;
 const RESUME_WORD_MAX = 40;
 // 自動承認の判定役の呼び出しの出力の上限。考えを文で書くモデルは、答え（最後の行の JSON）の前に切れていた。切れたときだけ、同じ枠のまま 1 回、JUDGE_OUTPUT_RAISED まで上げて呼び直す（どちらもモデルの上限までで、それ以上は上げない）
 export const JUDGE_OUTPUT_TOKENS = 1024;
@@ -825,10 +827,8 @@ export class ChatEngine {
     let host = '';
     try { host = first.provider.baseUrl ? new URL(first.provider.baseUrl).hostname : ''; } catch { host = ''; }
     // 会話の実行も数える（会話の返事を書いている提供元に、考える実行を重ねない。`backgroundHasRoom` と同じ数え方）
-    let running = 0;
-    for (const active of this.#active.values()) if (active.primary === first.provider.id) running += 1;
     const { capacity, maxOutput } = this.#d.status.limits(first.model);
-    return { modelId: first.model.id, providerId: first.provider.id, local: host !== '' && isLoopbackHost(host), room: running < first.provider.maxParallel, available: capacity > 0 ? contextAvailable(capacity, maxOutput) : undefined };
+    return { modelId: first.model.id, providerId: first.provider.id, local: host !== '' && isLoopbackHost(host), room: this.#backgroundRoom(first.provider), available: capacity > 0 ? contextAvailable(capacity, maxOutput) : undefined };
   }
 
   runScout(task: Task, conversationId: string, prompt: string, modelId: string, materials: string): { ok: true; runId: string; done: Promise<EngineResult> } | { ok: false; errorMessage: string } {
@@ -915,21 +915,28 @@ export class ChatEngine {
   backgroundHasRoom(): boolean {
     const first = this.#chain('background').usable[0];
     if (!first) return true;
+    return this.#backgroundRoom(first.provider);
+  }
+
+  // 裏の実行・考える実行をその提供元でもう 1 本始めてよいか。動いている実行の全部が maxParallel 未満で、裏の実行（会話・子の担当以外。#preemptFor が止める候補と同じ）が #backgroundLimit 未満
+  #backgroundRoom(provider: ProviderConfig): boolean {
     let running = 0;
     let background = 0;
     for (const active of this.#active.values()) {
-      if (active.primary !== first.provider.id) continue;
+      if (active.primary !== provider.id) continue;
       running += 1;
       if (active.kind !== 'chat' && active.kind !== 'agent') background += 1;
     }
-    return running < first.provider.maxParallel && background < this.#backgroundLimit(first.provider);
+    return running < provider.maxParallel && background < this.#backgroundLimit(provider);
   }
 
-  // 裏の実行（会話・子の担当以外。#preemptFor が止める候補と同じ）が使ってよい枠の数。会話が最初に使う提供元と同じで、枠が 2 つ以上なら、1 つを会話のために空けておく
-  // （ワーカーに数の上限が無いので、空けておかないと会話を送るたびに裏の実行を止める〔#preemptFor〕ことになる）。枠が 1 つなら今までどおり会話が止める
+  // 裏の実行が使ってよい枠の数。持ち主が会話している間（最後の送信から CHAT_RESERVE_MS 以内か、会話の実行が動いている）で、その提供元が会話の鎖の先頭の提供元と同じで枠が 2 つ以上なら、
+  // 1 つを会話のために空けておく（会話を送るたびに裏の実行を止める〔#preemptFor〕ことにならないように）。それ以外は枠を全部使う（持ち主が離れている間は止めない）
   #backgroundLimit(provider: ProviderConfig): number {
-    if (provider.maxParallel < 2 || firstChatRuntimeModel(this.#d.config())) return provider.maxParallel;
-    return this.#chain('chat').usable[0]?.provider.id === provider.id ? provider.maxParallel - 1 : provider.maxParallel;
+    if (provider.maxParallel < 2 || this.#chain('chat').usable[0]?.provider.id !== provider.id) return provider.maxParallel;
+    const now = this.#d.now?.().getTime() ?? Date.now();
+    const chatting = now - this.lastUserActivity < CHAT_RESERVE_MS || [...this.#active.values()].some(active => active.kind === 'chat');
+    return chatting ? provider.maxParallel - 1 : provider.maxParallel;
   }
 
   // 裏の実行が最初に使う提供元が、会話の実行がいるせいで満杯か（ワーカーの待つ理由を「会話の返事」と言うか「枠」と言うかの区別。

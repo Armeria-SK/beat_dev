@@ -439,13 +439,27 @@ test('scout: an owner task that can start now stops the scout run, one held by t
   assert.equal(s.scoutRows()[0]!.status, 'running', 'held by the hourly cap: the scout keeps going');
   assert.equal(s.app.worker.status().runningAll.some(run => run.kind === 'scout'), true);
   s.app.worker.requestRun(task.id);
-  await s.app.worker.tick();
+  s.adapter().scripts.push(toolCall('task_complete', { summary: 'ok', notify: false }));
+  assert.equal(await s.app.worker.tick(), 'ran', 'no worker cap and the owner is away: the owner task starts while the scout is being stopped');
   await running;
   assert.equal(s.scoutRows()[0]!.status, 'cancelled');
   assert.match(s.scoutRows()[0]!.result_summary ?? '', /owner approved or asked for/u);
-  s.adapter().scripts.push(toolCall('task_complete', { summary: 'ok', notify: false }));
-  await s.app.worker.tick();
   assert.equal(s.app.tasks.get(task.id)!.status, 'done');
+});
+
+test('scout: while the owner is chatting, the scout does not take the slot kept for chat on the chat provider; once the owner is away it may', async t => {
+  const s = await setup(t);
+  const held = gate();
+  s.adapter().scripts.push(held.script);
+  s.app.tasks.create({ title: 'owner work', origin: 'user', actor: 'user' });
+  const running = s.app.worker.tick();
+  await held.started;
+  s.app.engine.lastUserActivity = s.clock.now;
+  assert.equal(s.app.engine.scoutRoute()!.room, false, 'one of the two slots is kept for chat while the owner is chatting');
+  s.app.engine.lastUserActivity = 0;
+  assert.equal(s.app.engine.scoutRoute()!.room, true, 'the owner is away: the scout may use the second slot');
+  s.app.worker.stopTask(s.app.worker.status().runningAll[0]!.taskId!);
+  await running;
 });
 
 async function until(check: () => boolean, ms = 6000): Promise<boolean> {
