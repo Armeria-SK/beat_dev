@@ -18,7 +18,7 @@ export type Placement =
   | { kind: 'gone'; row: WorktreeRow };
 
 // 作業コピーで並べられない理由（family は Build の家族・子で、決まりとして本体）
-export type CopyBlock = 'off' | 'single' | 'family' | 'ran_main' | 'not_git' | 'cap';
+export type CopyBlock = 'off' | 'family' | 'runtime' | 'ran_main' | 'not_git' | 'cap';
 // 置き場を使っているタスクと、その使い方（running: 動いている・build: 開いた Build・changes: 本体で動いて開いたまま）
 export interface PlaceHold { by: Task; hold: 'running' | 'build' | 'changes'; copy: CopyBlock | null }
 
@@ -28,6 +28,8 @@ export interface PlaceDeps {
   projects: Pick<ProjectStore, 'get'>;
   worktrees: Pick<Worktrees, 'get' | 'createWorktree' | 'reactivate' | 'place'>;
   config: () => Pick<AppConfig, 'worker'>;
+  // タスクが実行役の道へ行くか（engine.taskWantsRuntime）。行くなら作業コピーで並べない
+  wantsRuntime?: (task: Task) => boolean;
 }
 
 const exists = (path: string): boolean => {
@@ -161,7 +163,7 @@ export class TaskPlaces {
     const c = this.#d.config();
     if (!task.project_id || task.spawned_by !== null || task.acceptance_items !== null) return 'family';
     if (c.worker.worktrees === false) return 'off';
-    if (c.worker.maxParallel < 2) return 'single';
+    if (this.#d.wantsRuntime?.(task)) return 'runtime';
     if (this.#ranBefore(task) && !this.#hadWorktree(task)) return 'ran_main';
     const project = this.#d.projects.get(task.project_id);
     if (!project || folderMissing(project)) return 'not_git';

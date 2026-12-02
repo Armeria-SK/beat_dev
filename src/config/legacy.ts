@@ -25,6 +25,7 @@ export const LEGACY_KEYS: readonly LegacyKey[] = [
   { path: 'worker.selfTasksNeedApproval', removedIn: 'beat 7-4' },
   { path: 'worker.quietStart', removedIn: 'beat 7-4' },
   { path: 'worker.quietEnd', removedIn: 'beat 7-4' },
+  { path: 'worker.maxParallel', removedIn: 'beat no-max-parallel' },
 ];
 
 function isObject(value: unknown): value is Record<string, unknown> {

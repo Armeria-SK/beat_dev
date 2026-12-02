@@ -381,7 +381,6 @@ async function appRig(t: { after: (fn: () => void) => void }, edit: (c: AppConfi
   config.models = [{ id: 'm', provider: 'fake', model: 'x', contextLength: 65536, maxOutputTokens: 1024, vision: false }];
   config.routing = { chat: ['m'], background: ['m'], retriesPerModel: 0 };
   config.memory.review = false;
-  config.worker.maxParallel = 2;
   edit(config);
   writeFileSync(paths.config, JSON.stringify(config));
   let adapter!: FakeAdapter;
@@ -444,9 +443,8 @@ test('8-2: 本体でタスクが動いているあいだ、次のタスクは作
   assert.equal(s.rows().filter(r => r.task_id === busy.a.id).length, 0, '本体のタスクは作業コピーを作らない');
 });
 
-test('8-2: maxParallel が 1・git でない製品・worker.worktrees が false なら作業コピーを作らず今までどおり待つ', { skip: !gitAvailable }, async t => {
+test('8-2: git でない製品・worker.worktrees が false なら作業コピーを作らず今までどおり待つ', { skip: !gitAvailable }, async t => {
   for (const [label, edit, git] of [
-    ['maxParallel 1', (c: AppConfig) => { c.worker.maxParallel = 1; }, true],
     ['git でない製品', () => undefined, false],
     ['設定オフ', (c: AppConfig) => { c.worker.worktrees = false; }, true],
   ] as const) {
@@ -718,7 +716,7 @@ test('8-2 再見直し HIGH: 子ができる前に閉じた、生んだタスク
 });
 
 test('8-2 再見直し MEDIUM: 見回りは、動いている子が使っている作業コピーを（生んだタスクが取り消されても）閉じない', { skip: !gitAvailable }, async t => {
-  const s = await appRig(t, c => { c.worker.maxParallel = 3; });
+  const s = await appRig(t);
   const busy = await mainBusy(s);
   const b = s.task('Parent');
   s.adapter().scripts.push(toolCall('task_create', { title: 'child' }), toolCall('task_complete', { summary: 'split', notify: false }));
@@ -1190,9 +1188,8 @@ test('build-wait P7: Build が子を待って開いている間、承認した�
   assert.equal(s.app.tasks.get(build.id)!.status, 'ready');
 });
 
-test('build-wait P7: 作業コピーを使えない（maxParallel 1・git でない製品・設定オフ・開いた作業コピーが 5 つ）なら、提案のタスクは Build が終わるまで待ち、理由は product で Build を名指す', { skip: !gitAvailable }, async t => {
+test('build-wait P7: 作業コピーを使えない（git でない製品・設定オフ・開いた作業コピーが 5 つ）なら、提案のタスクは Build が終わるまで待ち、理由は product で Build を名指す', { skip: !gitAvailable }, async t => {
   for (const [label, edit, git, fill, copy] of [
-    ['maxParallel 1', (c: AppConfig) => { c.worker.maxParallel = 1; }, true, false, 'single'],
     ['git でない製品', () => undefined, false, false, 'not_git'],
     ['設定オフ', (c: AppConfig) => { c.worker.worktrees = false; }, true, false, 'off'],
     ['作業コピーが 5 つ', () => undefined, true, true, 'cap'],

@@ -95,7 +95,7 @@ test('ui/settings commit: 範囲が広がる変更は access.ts の確かめを�
   const wider = (c: Record<string, any>) => ({ ...addRoot(c), tools: { ...addRoot(c).tools, shell: { ...c.tools.shell, allow: ['node'] } } });
   assert.equal(planSave(latest, wider, first.key).kind, 'confirm', '確かめたあとに広がりが増えたら、もう一度確かめる');
   assert.deepEqual(planSave(latest, c => c, null), { kind: 'same' });
-  const narrow = planSave(latest, c => ({ ...c, worker: { ...c.worker, maxParallel: 2 } }), null);
+  const narrow = planSave(latest, c => ({ ...c, worker: { ...c.worker, curiosityPerDay: 3 } }), null);
   assert.equal(narrow.kind, 'save', '広がらない変更は確かめなしに保存');
 });
 
