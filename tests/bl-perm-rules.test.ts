@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { lexShell, type ShellKind } from '../src/tools/hooks/shell-lex.ts';
 import { checkShellCommand } from '../src/tools/hooks/shell-guard.ts';
-import { compileRules, decideByRules, denyPathsOf, parsePermissionRule, ruleErrors, RuleError, type CallFacts, type MatchEnv } from '../src/tools/permission-rules.ts';
+import { builtinTools } from '../src/app.ts';
+import { BEAT_TOOL_NAMES, compileRules, decideByRules, denyPathsOf, parsePermissionRule, ruleErrors, RuleError, type CallFacts, type MatchEnv } from '../src/tools/permission-rules.ts';
 
 // 許可の刷新 第 1 弾 手順 2（A-14）: 「道具(指定)」の書き方と Claude Code の別名を読み、道具の呼び出しと比べる
 
@@ -177,4 +178,18 @@ test('Equivalent rm options share restrictive rules without broadening allow', (
     assert.ok(checkShellCommand(input, process.cwd(), opts).reasonKeys.includes('guard.config_denied'), options);
   }
   assert.equal(decideByRules(rules, shell('rm -- -rf'), ENV)?.list, 'allow');
+});
+
+test('Unknown tool names in rules are rejected at load; built-in, Claude Code and MCP names and a bare deny outside_roots pass', () => {
+  const typos = ['shell', 'Task', 'outside_roots(*)', 'Outside_Roots', 'shell_runn(git *)', 'Shell_Run', 'file_reed(~/x)', 'WebSearch2'];
+  for (const bad of typos) assert.throws(() => parsePermissionRule(bad), RuleError, bad);
+  assert.equal(ruleErrors({ deny: typos }).length, typos.length);
+  assert.deepEqual(ruleErrors({ deny: ['outside_roots', 'shell_run(rm *)'] }), []);
+  assert.equal(ruleErrors({ ask: ['outside_roots'] }).length, 1, 'outside_roots only means something in deny');
+  assert.equal(ruleErrors({ allow: ['outside_roots'] }).length, 1);
+  for (const good of ['Bash', 'PowerShell(git status)', 'Read(~/.ssh)', 'WebFetch(domain:example.com)', 'mcp_notes_write', 'mcp__notes__write(*)']) {
+    assert.doesNotThrow(() => parsePermissionRule(good), good);
+  }
+  for (const name of builtinTools().map(tool => tool.name)) assert.doesNotThrow(() => parsePermissionRule(name), name);
+  assert.deepEqual([...BEAT_TOOL_NAMES].sort(), builtinTools().map(tool => tool.name).sort(), 'the known-name list follows builtinTools()');
 });

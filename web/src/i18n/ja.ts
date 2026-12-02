@@ -400,7 +400,7 @@ export const ja = {
   'ui.set.skills.askOff': '下書きはすぐ登録されます · History から取り消せます',
   'ui.set.shell.enabledDesc': 'beat がシェルを使えるようにします',
   'ui.set.shell.rulesDesc': 'Permissions の Allow without asking に、shell_run(git status *) の形で書きます',
-  'ui.set.perm.desc': '決まりは「道具(指定)」の形で書きます。例: shell_run(git status *)、file_read(~/.ssh/**)、web_fetch(domain:example.com)。呼び出しは、まず Never allow、次に Always ask、最後に Allow without asking の順に見ます。どれにも当たらないものは、モードに従います。',
+  'ui.set.perm.desc': '決まりは「道具(指定)」の形で書きます。例: shell_run(git status *)、file_read(~/.ssh)、web_fetch(domain:example.com)。呼び出しは、まず Never allow、次に Always ask、最後に Allow without asking の順に見ます。どれにも当たらないものは、モードに従います。',
   'ui.set.perm.allowDesc': '当たる呼び出しは、聞かずに動きます。足すときは、先に確かめます',
   'ui.set.perm.askDesc': '当たる呼び出しは、モードが Normal のときも聞きます。外すときは、先に確かめます',
   'ui.set.perm.denyDesc': '当たる呼び出しは、聞かずに断ります。~/.ssh のようなパスもここで守ります。outside_roots を足すと、許可したフォルダの外をすべて断ります。外すときは、先に確かめます',

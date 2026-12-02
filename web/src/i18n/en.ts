@@ -1386,7 +1386,7 @@ export const en = {
   'ui.set.shell.rules': 'Commands that run without asking',
   'ui.set.shell.rulesDesc': 'Set in Permissions, as shell_run(git status *) under Allow without asking',
   'ui.set.perm.title': 'Permission rules',
-  'ui.set.perm.desc': 'A rule is written Tool(what), for example shell_run(git status *), file_read(~/.ssh/**) or web_fetch(domain:example.com). A call is checked against Never allow first, then Always ask, then Allow without asking. A call that matches none of them follows the mode.',
+  'ui.set.perm.desc': 'A rule is written Tool(what), for example shell_run(git status *), file_read(~/.ssh) or web_fetch(domain:example.com). A call is checked against Never allow first, then Always ask, then Allow without asking. A call that matches none of them follows the mode.',
   'ui.set.perm.allow': 'Allow without asking',
   'ui.set.perm.allowDesc': 'Calls that match run without asking you. Adding one asks you to confirm first',
   'ui.set.perm.ask': 'Always ask',

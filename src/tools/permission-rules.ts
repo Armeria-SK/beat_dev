@@ -1,8 +1,8 @@
 // 許可の決まり（tools.permissions.{allow, ask, deny}）。Claude Code と同じ「道具(指定)」の書き方（plans: 許可の刷新 第 1 弾）。
 //   shell_run(git commit *)      … コマンドの語の並び。最後の * は「残り全部」（無くてもよい）。Claude Code の古い書き方 git commit:* も受ける
-//   file_read(~/.ssh/**)         … パス。~/ は家、絶対パス、相対は製品のフォルダ（無ければ作業フォルダ）から。** はフォルダをまたぐ、* と ? は 1 つの名前の中
+//   file_read(~/.ssh)            … パス。~/ は家、絶対パス、相対は製品のフォルダ（無ければ作業フォルダ）から。フォルダを書けば中も当たる。** はフォルダをまたぐ、* と ? は 1 つの名前の中（ワイルドカードは allow だけ。deny・ask は全部の道で守れないので、読み込みで断る）
 //   web_fetch(domain:example.com) / browser_act(domain:example.com) … ホスト（サブドメインも）。domain:=example.com はそのホストだけ
-//   道具の名前だけ・道具(*) … その道具の呼び出し全部
+//   道具の名前だけ・道具(*) … その道具の呼び出し全部。書ける名前は、beat の内蔵の道具（BEAT_TOOL_NAMES）・下の Claude Code の名前・MCP の道具（mcp_ で始まる）。deny に outside_roots だけを書くと、許可したフォルダの外を全部断る。知らない名前（綴りの間違い）は読み込みで断る
 // Claude Code の名前も受ける（Bash・PowerShell → shell_run、Read・Glob・Grep → 読む道具、Edit・Write・MultiEdit → 書く道具、WebFetch → web_fetch、WebSearch → web_search）。
 // 比べるのは beat の字句の読み（shell-lex.ts）で読んだ語の並びで、文字の頭では比べない。
 
@@ -49,6 +49,27 @@ const FAMILIES: ReadonlyMap<string, ReadonlySet<string>> = new Map<string, Reado
 ]);
 
 const CLAUDE_NAMES = new Set(['bash', 'powershell', 'read', 'glob', 'grep', 'edit', 'write', 'multiedit', 'webfetch', 'websearch']);
+
+// beat の内蔵の道具の名前（決まりに書いてよい名前）。増減は tests/bl-perm-rules.test.ts が builtinTools() と突き合わせて落とす。
+// これに無い名前は、MCP の道具（mcp_ で始まる）と、deny の outside_roots だけが通る。綴りの間違いが「何もしない決まり」として受け付けられないようにする
+export const BEAT_TOOL_NAMES: readonly string[] = [
+  'task_complete', 'task_checkpoint', 'question_add', 'ask_owner', 'tool_search',
+  'memory_save', 'history_search', 'web_search', 'web_fetch', 'file_read', 'file_list', 'file_write', 'file_edit', 'shell_run', 'shell_output', 'shell_stop',
+  'plan_write', 'acceptance_write', 'acceptance_change', 'mesh_search', 'mesh_read', 'mesh_state_set',
+  'task_create', 'task_list', 'task_update', 'pending_withdraw',
+  'memory_update', 'memory_forget', 'memory_search', 'history_read',
+  'skill_view', 'skill_draft', 'curiosity_add', 'curiosity_list', 'curiosity_update',
+  'file_search', 'calculate', 'date_calc',
+  'checklist_write', 'notify_owner', 'doc_read', 'table_write',
+  'image_view', 'web_download',
+  'agent_run',
+  'question_list', 'deviation_add', 'mesh_decision_add',
+  'ledger_record', 'proposal_add', 'research_record',
+  'browser_open', 'browser_read', 'browser_screenshot', 'browser_close', 'browser_click', 'browser_type', 'browser_find', 'browser_act',
+];
+const KNOWN_TOOLS: ReadonlySet<string> = new Set(BEAT_TOOL_NAMES);
+const MCP_PREFIX = 'mcp_';
+const OUTSIDE_ROOTS = 'outside_roots';
 const TOOL_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,99}$/u;
 const HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/u;
 const CONTROL = /[\u0000-\u001f\u007f]/u;
@@ -65,8 +86,13 @@ export function parsePermissionRule(text: string): PermissionRule {
   if (open >= 0 && !raw.endsWith(')')) throw new RuleError(`permission rule "${text}": write it as tool(specifier)`);
   const spec = open < 0 ? '' : raw.slice(open + 1, -1).trim();
   const key = name.toLowerCase();
+  const claude = CLAUDE_NAMES.has(key);
+  if (raw === OUTSIDE_ROOTS) return { text: raw, tools: new Set([name]), kind: 'any' };
+  if (!claude && !KNOWN_TOOLS.has(name) && !name.startsWith(MCP_PREFIX)) {
+    throw new RuleError(`permission rule "${text}": "${name}" is not a tool name. Use a beat tool (shell_run, file_read, web_fetch, ...), a Claude Code name (Bash, PowerShell, Read, Edit, Write, WebFetch, WebSearch), an MCP tool (mcp_...), or outside_roots alone under deny`);
+  }
   // Claude Code の名前は大文字小文字を問わない。beat の道具の名前はそのまま
-  const tools = FAMILIES.get(CLAUDE_NAMES.has(key) ? key : name) ?? new Set([name]);
+  const tools = FAMILIES.get(claude ? key : name) ?? new Set([name]);
   if (spec === '' || spec === '*') return { text: raw, tools, kind: 'any' };
   const family = [...tools][0]!;
   if (SHELL_TOOLS.has(family)) return { text: raw, tools, kind: 'shell', ...shellSpec(spec, text) };
@@ -102,6 +128,7 @@ function domainSpec(spec: string, text: string): { domain: string; exact: boolea
 
 function listedRule(text: string, list: RuleList): PermissionRule {
   const rule = parsePermissionRule(text);
+  if (list !== 'deny' && rule.text === OUTSIDE_ROOTS) throw new RuleError(`permission rule "${text}": ${OUTSIDE_ROOTS} only means something under deny`);
   if (list !== 'allow' && rule.kind === 'path' && /[*?]/u.test(rule.pattern!)) {
     throw new RuleError(`permission rule "${text}": wildcard paths cannot be enforced for ${list}. Use a literal file or folder`);
   }
