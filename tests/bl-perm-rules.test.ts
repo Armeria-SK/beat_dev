@@ -228,3 +228,8 @@ test('Every Windows PowerShell alias, parameter abbreviation and cmd /c builtin 
   const opts = { policy: { roots: [], deny: [] }, outsideRoots: 'ask' as const, shell: 'powershell' as const, deny: ['Remove-Item -Recurse'] };
   for (const input of ['Remove-Item -r x', 'Remove-Item x -Recurse', 'cmd /c rd /s /q x']) assert.ok(checkShellCommand(input, process.cwd(), opts).reasonKeys.includes('guard.config_denied'), input);
 });
+
+test('A path rule cannot carry a domain: specifier (it would silently match nothing)', () => {
+  for (const bad of ['web_download(domain:evil.com)', 'Edit(domain:evil.com)', 'Read(domain:=x.example.com)', 'file_read(C:/a:b)']) assert.throws(() => parsePermissionRule(bad), RuleError, bad);
+  for (const good of ['web_download(downloads)', 'file_read(C:/Users/me/x)', 'file_read(C:\\x)', 'Edit(~/notes)']) assert.doesNotThrow(() => parsePermissionRule(good), good);
+});

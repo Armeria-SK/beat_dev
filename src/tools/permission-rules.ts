@@ -116,6 +116,7 @@ function shellSpec(spec: string, text: string): { words: string[]; rest: boolean
 
 function pathSpec(spec: string, text: string): string {
   const p = spec.replaceAll('\\', '/');
+  if (p.replace(/^[A-Za-z]:(?=\/|$)/u, '').includes(':')) throw new RuleError(`permission rule "${text}": a path cannot contain ":" (domain:… is only for web_fetch and browser_act)`);
   if (p.split('/').some(part => part === '..')) throw new RuleError(`permission rule "${text}": .. is not allowed in a path`);
   if (/^~[^/]/u.test(p)) throw new RuleError(`permission rule "${text}": ~user is not supported; write ~/ or a full path`);
   return p;
