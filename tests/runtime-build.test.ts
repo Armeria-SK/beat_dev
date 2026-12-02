@@ -43,6 +43,9 @@ const slow: ToolDef<{ n: number }> = {
 
 interface Options { runtime?: boolean; judges?: string[]; judgeMode?: 'on' | 'off'; checkCommand?: string; background?: (config: AppConfig) => string[] }
 
+// a test may start several apps: each removal records its failure, and only the last one throws, so every app's stop hook still runs
+const removals = new WeakMap<object, { left: number; errors: unknown[] }>();
+
 async function setup(t: Parameters<typeof startApp>[0], o: Options = {}) {
   const products = realpathSync.native(trackedTempDir());
   const holder: { current?: ScriptedRuntime } = {};
@@ -62,7 +65,14 @@ async function setup(t: Parameters<typeof startApp>[0], o: Options = {}) {
     env: { FAKE_KEY: 'k' },
   });
   // the app stops first (startApp's own after hook), then the folder goes: a folder that cannot be removed fails the test instead of leaving the app listening
-  t.after(async () => { await removeDir(products); });
+  const tally = removals.get(t) ?? { left: 0, errors: [] };
+  removals.set(t, tally);
+  tally.left += 1;
+  t.after(async () => {
+    try { await removeDir(products); } catch (error) { tally.errors.push(error); }
+    tally.left -= 1;
+    if (tally.left === 0 && tally.errors.length > 0) throw tally.errors.length === 1 ? tally.errors[0] : new AggregateError(tally.errors, 'product folders could not be removed');
+  });
   assert.ok(s.app.runtimes.find(s.app.config(), 'claude-code').ok);
   const read = s.app.config.bind(s.app);
   s.app.config = () => {
