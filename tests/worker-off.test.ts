@@ -198,7 +198,7 @@ test('waiting reasons match what the worker does: paused, chat reply, hourly lim
   const other = app.tasks.create({ title: 'other', origin: 'user', actor: 'user', projectId });
   app.db.prepare("UPDATE tasks SET project_id = ? WHERE id = ?").run(projectId, task.id);
   app.db.prepare("UPDATE tasks SET status = 'running' WHERE id = ?").run(other.id);
-  assert.deepEqual(reason(), { kind: 'product', by: other.id, title: 'other', pending: [] });
+  assert.deepEqual(reason(), { kind: 'product', by: other.id, title: 'other', pending: [], copy: 'single' });
   app.db.prepare("UPDATE tasks SET project_id = NULL WHERE id = ?").run(task.id);
   app.db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(other.id);
 

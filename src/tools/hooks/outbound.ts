@@ -190,6 +190,13 @@ function pythonModules(words: StatementFacts['words']): string[] {
   return names;
 }
 
+// gpg の鍵サーバーを使う操作。gpg は長いオプションの頭だけの書き方も受けるので、どれかの頭になっていれば数える
+const GPG_KEYSERVER = ['send-keys', 'recv-keys', 'receive-keys', 'refresh-keys', 'search-keys', 'fetch-keys', 'locate-keys', 'locate-external-keys', 'keyserver', 'keyserver-options', 'auto-key-retrieve', 'auto-key-locate'];
+const gpgKeyserver = (word: string): boolean => {
+  const name = word.startsWith('--') ? word.slice(2).split('=')[0]! : '';
+  return name !== '' && GPG_KEYSERVER.some(op => op.startsWith(name));
+};
+
 function uploadOf(st: StatementFacts): Hit | undefined {
   const w = st.words.map(x => x.text.toLowerCase());
   const p = st.program;
@@ -206,7 +213,8 @@ function uploadOf(st: StatementFacts): Hit | undefined {
   if ((p === 'docker' || p === 'podman') && (sub === 'push' || (sub === 'image' && w[2] === 'push'))) return up(`${p} push`);
   if (p === 'hg' && (sub === 'push' || sub === 'email')) return up(`hg ${sub}`);
   if (p === 'svn' && ['commit', 'ci', 'import'].includes(sub)) return up(`svn ${sub}`);
-  if (p === 'openssl' && sub === 's_client') return hit('send', 'send.network_program', { cmd: 'openssl s_client' });
+  if (p === 'openssl' && ['s_client', 'ocsp', 's_time'].includes(sub)) return hit('send', 'send.network_program', { cmd: `openssl ${sub}` });
+  if ((p === 'gpg' || p === 'gpg2') && w.slice(1).some(gpgKeyserver)) return hit('send', 'send.network_program', { cmd: p });
   if (modules.some(name => name === 'http.server' || name === 'simplehttpserver')) return hit('send', 'send.network_program', { cmd: 'python -m http.server' });
   if (p === 'certreq' && w.slice(1).some(a => a === '-post' || a === '/post')) return hit('send', 'send.network_program', { cmd: 'certreq -post' });
   if (p === 'tailscale' && sub === 'file' && w[2] === 'cp') return up('tailscale file cp');

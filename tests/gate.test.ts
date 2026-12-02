@@ -130,6 +130,8 @@ test('5-3b 作業の取り決め: 受け持つ項目・確かめ方・しない�
   assert.doesNotMatch(s.app.tasks.get(task.id)!.body, /Work agreement/u);
   const request = s.app.tasks.judgeRequest(task.id);
   assert.equal(request, 'Build: shop');
+  // build-wait P7: Build が開いている間、git でない製品の家族でないタスクは Build が終わるまで待つ
+  s.app.tasks.finish(task.id, 'cancelled', 'stop', 'user');
   const plain = s.app.tasks.create({ title: 'plain', origin: 'user', actor: 'user', projectId: p.id });
   await s.run(plain.id, [reply('ok')]);
   assert.doesNotMatch(JSON.stringify(s.adapter().calls.at(-1)!.messages), /Work agreement/u, '項目を受け持たないタスクには入らない');
@@ -471,7 +473,8 @@ test('5-3b task_update では項目を受け持つタスク（根も子も）を
   const p = s.product('shop', [{ result: 'Has a page', check: look }]);
   const build = s.task(p.id, ['A-1']);
   const child = s.app.tasks.create({ title: 'child', origin: 'user', actor: 'user', projectId: p.id, acceptanceItems: ['A-1'], spawnedBy: build.id });
-  const other = s.app.tasks.create({ title: 'other', origin: 'user', actor: 'user', projectId: p.id });
+  // build-wait P7: 同じ git でない製品のタスクは Build が開いている間は待つので、製品の無いタスクから頼む
+  const other = s.app.tasks.create({ title: 'other', origin: 'user', actor: 'user' });
   await s.run(other.id, [toolCall('task_update', { id: build.id, status: 'done' }), toolCall('task_update', { id: child.id, status: 'done' }), done()]);
   const texts = s.toolTexts(other.id).filter(m => m.text.startsWith('[task_update]'));
   assert.equal(texts.length, 2);
