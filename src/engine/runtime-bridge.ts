@@ -518,7 +518,10 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
       watch = began;
     }
     // Build の回は、返事の前の状態が取れないと、実行役が変えたファイルを見られない（済みにする前の見張りが効かない）。そのときは実行役を起こさない（黙って提供元へも移さない）
-    if (building && !watch?.before.ok) return fail('provider_error', 'runtime.build_unwatched', { state: watch && !watch.before.ok ? watch.before.state : 'unknown' });
+    if (building && !watch?.before.ok) {
+      const state = watch && !watch.before.ok ? watch.before.state : 'unknown';
+      return fail('provider_error', state === 'no_git' || state === 'git_unusable' ? 'runtime.build_unwatched' : state === 'too_many' ? 'runtime.build_unwatched_many' : 'runtime.build_unwatched_other', { state });
+    }
     // Build の回が始まったことを残す（返事の途中で beat が止まったら、起動し直したときに見張りの代わりに持ち主待ちにする。ワーカーが回を終えるときに消す）
     if (building && deps.kv) {
       try { deps.kv.setJson(`${RUNTIME_BUILD_KV}${building.id}`, { run: runId, runtime: runtimeId }); } catch (error) { log(`[WARN] Could not mark the Build turn of task ${building.id} as started: ${clean((error as Error).message)}`); }

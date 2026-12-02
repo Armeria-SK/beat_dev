@@ -78,7 +78,7 @@ export const taskJa = {
   'reason.runtime_limit': "実行役 {runtime} が使える量の上限に来ました（{detail}）。試行の回数には数えず、{delay} 分後にもう一度試します",
   'reason.complete_refused': "返事のあとで beat が task_complete を動かしましたが、確かめがまだ通らなかったので、直すことを添えて新しい実行ですぐ続けます",
   'guarded.question': "「{title}」が {runtime} で動いているあいだに、beat が守っているファイルが beat の道具を通らずに変わりました: {files}。beat はタスクを済みにしていません。Build を続けますか？",
-  'guarded.question_command': "「{title}」が {runtime} で動いているあいだに、beat が守っているファイルが変わりました。beat のファイルの道具が書いたものではありません: {files}。返事のあいだに動いたコマンドが変えたのかもしれません。beat はタスクを済みにしていません。Build を続けますか？",
+  'guarded.question_command': "「{title}」が {runtime} で動いているあいだに、beat が守っているファイルが変わりました。beat のファイルの道具が書いたものではありません: {files}。返事のあいだに beat の shell_run で動いたコマンドが変えたか、実行役が beat の道具の外で変えたかのどちらかです。beat はタスクを済みにしていません。Build を続けますか？",
   'guarded.files_unseen': "返事のあとに、どのファイルが変わったかを beat が見られませんでした",
   'guarded.files_restart': "返事の途中で beat が起動し直したので、どのファイルが変わったかを見られませんでした",
   'guarded.after_end': "実行のあとの見張りが、beat が守っているファイルの変化を見つけたとき、タスクはもう {status} で終わっていました: {files}。ファイルを確かめてください",

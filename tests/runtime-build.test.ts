@@ -505,6 +505,7 @@ test('post-run watch (11b-2): a runtime that writes a protected file without bea
     assert.deepEqual([r.s.app.tasks.get(r.task.id)!.status, r.s.app.questions.get(question.id)!.status], ['waiting', 'open'], 'a written answer does not resume the Build');
     const alert = r.s.app.notifications.list().find(n => n.kind === 'health_alert' && /protected files/u.test(n.title));
     assert.ok(alert && /\.env/u.test(alert.title), 'a notice names the file');
+    assert.equal(alert.link, `#/questions/${r.projectId}`, 'the notice opens the question, not the task page');
     assert.ok(r.s.app.conversations.messages(conversationId).some(row => row.message.role === 'user' && /beat did not run your task_complete[\s\S]*\.env/u.test((row.message as { content: string }).content)), 'the next turn learns why');
     const answered = await r.s.json(`/api/questions/${question.id}/answer`, 'POST', { choice: pick });
     assert.equal(answered.status, 200, JSON.stringify(answered.body));
@@ -579,6 +580,7 @@ test('11b-2 review: a runtime Build that writes a protected file and then cancel
   assert.equal(r.s.app.tasks.get(r.task.id)!.status, 'cancelled');
   const alert = guardedAlerts(r)[0];
   assert.ok(alert && /\.env/u.test(alert.title), 'a protected files notice names the file');
+  assert.equal(alert.link, `#/questions/${r.projectId}`);
   assert.ok(r.s.app.tasks.events(r.task.id).some(e => e.kind === 'runtime_guarded' && /cancelled[\s\S]*\.env/u.test(e.content ?? '')), 'the task keeps a record');
 });
 
@@ -591,6 +593,36 @@ test('11b-2 review: a runtime Build does not start when the state of the product
   assert.deepEqual([task.status, task.attempts], ['ready', 1]);
   assert.match(r.s.app.tasks.events(r.task.id).filter(e => e.kind === 'requeued').at(-1)?.content ?? '', /could not be taken before the Build \(no_git\)/u);
   assert.equal(r.s.app.db.prepare("SELECT COUNT(*) AS n FROM engine_runs WHERE kind = 'task' AND model_id = 'm1'").get()!.n, 0, 'no silent switch to the provider model');
+});
+
+test('11b-2 review: too many untracked files before the Build give a reason about untracked files, not about git', { skip: !gitAvailable }, async t => {
+  const r = await setup(t, { runtime: true });
+  for (let i = 0; i < 2100; i++) writeFileSync(join(r.root, `junk${i}.txt`), '');
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  assert.equal(r.runtime().starts.length, 0);
+  const reason = r.s.app.tasks.events(r.task.id).filter(e => e.kind === 'requeued').at(-1)?.content ?? '';
+  assert.match(reason, /too many untracked or changed files[\s\S]*\.gitignore/u);
+  assert.doesNotMatch(reason, /git repository/u);
+});
+
+test('11b-2 review: a guarded question still open after its task ended records the answer only; it never makes a follow-up task', { skip: !gitAvailable }, async t => {
+  const r = await setup(t, { runtime: true });
+  r.runtime().script = async feed => {
+    writeFileSync(join(r.root, '.env'), 'TOKEN=x\n');
+    await r.build().call('task_complete', { summary: 'done' });
+    feed.done();
+  };
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  const [question] = r.s.app.questions.list({ status: 'open', taskId: r.task.id });
+  assert.ok(question);
+  // the owner ended the task some other way (cancel, then Run now to done) and left the question open
+  r.s.app.tasks.finish(r.task.id, 'done', 'ended elsewhere', 'user');
+  const before = r.s.app.tasks.list().length;
+  const answered = await r.s.json(`/api/questions/${question.id}/answer`, 'POST', { choice: 0 });
+  assert.equal(answered.status, 200, JSON.stringify(answered.body));
+  assert.equal(r.s.app.tasks.list().length, before, 'no follow-up task');
+  assert.equal(r.s.app.tasks.get(r.task.id)!.status, 'done');
+  assert.ok(r.s.app.tasks.events(r.task.id).some(e => e.kind === 'answer'), 'the answer is recorded on the task');
 });
 
 test('11b-2 review: a task left running mid Build turn by a restart waits for the owner (files unseen) instead of going back to the queue; other running tasks go back as before', { skip: !gitAvailable }, async t => {
@@ -654,11 +686,11 @@ test('11b-2 review: when beat ran a command in the turn, the question, the reaso
   };
   assert.equal(await r.s.app.worker.tick(), 'ran');
   const task = r.s.app.tasks.get(r.task.id)!;
-  assert.match(task.waiting_text ?? '', /A command run during the turn may have changed them/u);
+  assert.match(task.waiting_text ?? '', /Either a command run with beat's shell_run during the turn or the runtime outside beat's tools changed them/u);
   assert.doesNotMatch(task.waiting_text ?? '', /without going through/u);
   const [question] = r.s.app.questions.list({ status: 'open', taskId: r.task.id });
-  assert.match(question!.why ?? '', /A command run during the turn may have changed them/u);
-  assert.ok(r.s.app.conversations.messages(taskConversation(r)).some(row => row.message.role === 'user' && /a command you ran with shell_run may have changed them/u.test((row.message as { content: string }).content)));
+  assert.match(question!.why ?? '', /Either a command run with beat's shell_run[\s\S]*or the runtime changed them outside beat's tools/u);
+  assert.ok(r.s.app.conversations.messages(taskConversation(r)).some(row => row.message.role === 'user' && /either a command you ran with shell_run or something outside beat's tools changed them/u.test((row.message as { content: string }).content)));
 });
 
 test('11b-2 review: the count of more protected files leaves out unmarked files past the list', { skip: !gitAvailable }, async t => {

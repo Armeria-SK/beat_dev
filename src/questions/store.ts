@@ -404,6 +404,8 @@ export class QuestionStore {
           tasks.setReady(blockedTask.id, { actor: 'user' });
           resumedTaskId = blockedTask.id;
         }
+      } else if (row.kind === 'guarded') {
+        if (row.task_id && tasks.get(row.task_id)) tasks.event(row.task_id, 'answer', 'user', taskText(DEFAULT_LANGUAGE, 'event.answer', { id: row.id, question: row.question, text: answerText }));
       } else if (kind === 'changed' && REOPEN_KINDS.includes(row.kind)) {
         if (row.task_id) {
           tasks.reopen(row.task_id, 'user', questionText(DEFAULT_LANGUAGE, 'reopen_reason', { id, answer: answerText }));

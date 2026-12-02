@@ -44,7 +44,7 @@ export const questionJa = {
   'legacy_none': "タスクはあなたの返事を待っています。",
   'legacy_stopped': "持ち主はここで止めることを選びました。",
   'guarded_why': "Build のあいだ、実行役（Claude Code）がファイルを書く・コマンドを動かすのは beat の道具だけのはずです。これらのファイルはそれ以外の道で変わったので、beat はタスクを済みにする前に止めました。ファイルを確かめてから、Build を続けるか止めるかを選んでください。",
-  'guarded_why_command': "Build のあいだ、実行役（Claude Code）がファイルを書くのは beat の道具だけのはずで、これらのファイルは beat のファイルの道具が書いたものではありません。返事のあいだに動いたコマンドが変えたのかもしれません（たとえば .git に書く shell_run）。beat はタスクを済みにする前に止めました。ファイルを確かめてから、Build を続けるか止めるかを選んでください。",
+  'guarded_why_command': "Build のあいだ、実行役（Claude Code）がファイルを書くのは beat の道具だけのはずで、これらのファイルは beat のファイルの道具が書いたものではありません。返事のあいだに beat の shell_run で動いたコマンドが変えたか（たとえば .git に書くもの）、実行役が beat の道具の外で変えたかのどちらかです。beat はタスクを済みにする前に止めました。ファイルを確かめてから、Build を続けるか止めるかを選んでください。",
   'guarded_pick': "「Continue the Build」か「Stop the Build」を選んでください。この質問は、書いた答えでは決められません",
   'guarded_go': "Continue the Build",
   'guarded_stop': "Stop the Build",

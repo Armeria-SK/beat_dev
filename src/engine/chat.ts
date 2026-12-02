@@ -1347,7 +1347,7 @@ export class ChatEngine {
     // 回のあとの見張りが守りの変化を見た回は、受け取った task_complete を beat が動かしていない。その旨を次の回の頼みの文へ入れる（AR-11b-2）
     if (result.guarded && run.ended() && control.value.outcome === 'none') {
       const named = result.guarded.paths.length ? result.guarded.paths.join(', ') : result.guarded.git.length ? `.git (${result.guarded.git.join(', ')})` : 'unknown (beat could not see the files)';
-      const saved = d.conversations.append(conversationId, { role: 'user', content: `beat did not run your task_complete: during your turn, files beat protects changed ${result.guarded.commanded ? `and beat's file tools did not write them (${named}); a command you ran with shell_run may have changed them` : `without going through beat's tools (${named})`}. The owner decides whether this Build goes on. Write files and run commands only with beat's tools${result.guarded.commanded ? ', and do not run commands that write these files' : ''}.`, generated: true }, runId);
+      const saved = d.conversations.append(conversationId, { role: 'user', content: `beat did not run your task_complete: during your turn, files beat protects changed ${result.guarded.commanded ? `and beat's file tools did not write them (${named}); either a command you ran with shell_run or something outside beat's tools changed them` : `without going through beat's tools (${named})`}. The owner decides whether this Build goes on. Write files and run commands only with beat's tools${result.guarded.commanded ? ', and do not run commands that write these files' : ''}.`, generated: true }, runId);
       d.bus.publish({ type: 'message.saved', runId, conversationId, messageId: saved.id, role: 'user' });
     }
     // 関門が task_complete を断ったら、その文を次の回の頼みの文へ入れる（実行役の回はもう閉じているので、同じ回の中では返せない。A7）

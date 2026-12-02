@@ -79,7 +79,7 @@ const en = {
   'reason.runtime_limit': 'The runtime {runtime} hit its usage limit ({detail}). This does not use up a try; beat tries again in {delay} min',
   'reason.complete_refused': 'After the reply, task_complete was run by beat and the checks did not accept it yet, so it continues now in a new run with what to fix',
   'guarded.question': "While “{title}” ran on {runtime}, files beat protects changed without going through beat's tools: {files}. The task was not marked done. Continue the Build?",
-  'guarded.question_command': "While “{title}” ran on {runtime}, files beat protects changed and beat's file tools did not write them: {files}. A command run during the turn may have changed them. The task was not marked done. Continue the Build?",
+  'guarded.question_command': "While “{title}” ran on {runtime}, files beat protects changed and beat's file tools did not write them: {files}. Either a command run with beat's shell_run during the turn or the runtime outside beat's tools changed them. The task was not marked done. Continue the Build?",
   'guarded.files_unseen': 'Which files changed after the turn could not be seen',
   'guarded.files_restart': 'The turn was cut off by a restart of beat, so which files changed could not be seen',
   'guarded.after_end': 'The task had already ended as {status} when the watch after the run saw that files beat protects changed: {files}. Check the files',
