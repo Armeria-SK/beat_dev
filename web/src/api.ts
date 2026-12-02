@@ -94,7 +94,9 @@ export interface QuestionAnswered { question: Question; kind: 'kept' | 'changed'
 export interface PendingQuery { status: 'waiting' | 'decided'; project?: string; before?: number; earlier?: true }
 export interface PlanDoc {
   content: string | null; hash: string | null; updated_at: number | null; updated_by: 'ai' | 'owner' | 'outside' | null; tainted: boolean; writing: boolean; reviewLocked: boolean; built_hash: string | null;
+  n?: number; sealed?: true; started?: number; build_task_id?: string | null; build_status?: TaskStatus | null;
 }
+export interface PlanEntry { n: number; title: string; current: boolean; updated_at: number | null; build_task_id: string | null; build_status: TaskStatus | null }
 export type AcceptanceSource =
   | { kind: 'owner_words'; quote: string; context?: string; messageId?: number; conversationId?: string }
   | { kind: 'owner_choice'; question: string; answer: string; questionMessageId?: number; answerMessageId?: number; conversationId?: string }
@@ -437,6 +439,8 @@ export const api = {
     call<{ research: ResearchRecord; replied: boolean; setupTask: string | null; libraries: ResearchRecord | null }>(`/api/research/${encodeURIComponent(researchId)}/confirm`, { method: 'POST', body: JSON.stringify({ shownHash, picks }) }),
   scoutRun: (id: string) => call<unknown>(`/api/projects/${encodeURIComponent(id)}/scout/run`, { method: 'POST', body: '{}' }),
   plan: (id: string, conversationId: string) => call<{ plan: PlanDoc }>(`/api/projects/${encodeURIComponent(id)}/plan?conversationId=${encodeURIComponent(conversationId)}`),
+  planAt: (id: string, conversationId: string, n: number) => call<{ plan: PlanDoc }>(`/api/projects/${encodeURIComponent(id)}/plan?conversationId=${encodeURIComponent(conversationId)}&n=${n}`),
+  plans: (id: string, conversationId: string) => call<{ plans: PlanEntry[] }>(`/api/projects/${encodeURIComponent(id)}/plans?conversationId=${encodeURIComponent(conversationId)}`),
   acceptance: (id: string, conversationId?: string, unreferencedBefore?: number) => {
     const query = new URLSearchParams({ ...(conversationId === undefined ? {} : { conversationId }), ...(unreferencedBefore === undefined ? {} : { unreferencedBefore: String(unreferencedBefore) }) }).toString();
     return call<{ acceptance: Acceptance; coverage?: Coverage }>(`/api/projects/${encodeURIComponent(id)}/acceptance${query ? `?${query}` : ''}`);

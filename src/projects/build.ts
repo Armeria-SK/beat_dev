@@ -129,7 +129,7 @@ export function startBuild(d: BuildDeps, projectId: string, wanted: { planHash: 
       acceptanceItems: only ?? doc.items.filter(entry => entry.removedIn === null).map(entry => entry.id),
       createdInConversation: wanted.conversationId,
     });
-    d.plans.markBuilt(projectId, wanted.conversationId, plan.hash!);
+    d.plans.markBuilt(projectId, wanted.conversationId, plan.hash!, task.id);
     if (untrusted) {
       d.tasks.markUntrusted(task.id, BUILD_ACTOR, taskText(d.language(), 'event.build_untrusted'));
       for (const run of marked) d.tasks.event(task.id, 'context', BUILD_ACTOR, null, run);

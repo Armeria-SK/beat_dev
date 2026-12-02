@@ -1,4 +1,4 @@
-import type { Conversation, PlanDoc } from '../api.ts';
+import type { Conversation, PlanDoc, PlanEntry } from '../api.ts';
 import type { Route } from './routes.ts';
 import { SCREEN_EDITS } from './unsaved.ts';
 
@@ -30,6 +30,8 @@ export function reviewClick(seen: ReviewSeen, hash: string | null): { send: stri
   if (seen.changed || seen.hash !== hash) return { send: null, seen: { hash, changed: false } };
   return { send: seen.hash, seen };
 }
+
+export const planChoices = (plans: readonly PlanEntry[] | null): PlanEntry[] => (plans && plans.length > 1 ? [...plans].sort((a, b) => b.n - a.n) : []);
 
 export const canEdit = (state: PlanState): boolean => state === 'ready' || state === 'empty';
 
