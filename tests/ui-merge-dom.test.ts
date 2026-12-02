@@ -206,7 +206,7 @@ test('ui/Kanban（DOM）: 失敗・取り消しのタスクに作業コピーの
   const failed = container.querySelector('[data-col="failed"] [data-task="t1"]')!;
   assert.ok(failed, '失敗のカードは Failed の列');
   assert.ok(failed.querySelector(`[data-branch="${BRANCH}"]`), 'ブランチの行');
-  assert.deepEqual([...failed.querySelectorAll('.bt-card__actions .bt-btn')].map(b => b.textContent), ['Mark merged', 'Discard']);
+  assert.deepEqual([...failed.querySelectorAll('.bt-card__actions .bt-btn')].map(b => b.textContent), ['Retry', 'Mark merged', 'Discard']);
   const plain = container.querySelector('[data-col="failed"] [data-task="t2"]')!;
   assert.equal(plain.querySelector('[data-branch]'), null);
   assert.equal(plain.querySelector('[data-discard-open]'), null, 'ブランチの無い失敗には出さない');

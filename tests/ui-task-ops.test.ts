@@ -3,8 +3,7 @@ import { test } from 'node:test';
 import { ApiError } from '../web/src/api.ts';
 import type { FeedbackItem } from '../web/src/feedback.ts';
 import { t } from '../web/src/i18n/index.ts';
-import { sheetActions } from '../web/src/task-meta.ts';
-import { answerTaskOp, editOverwrites, liveProductId, runTaskOp, taskButtons, undoAction, type TaskOpDeps } from '../web/src/ui/task-ops.ts';
+import { liveProductId, runTaskOp, undoAction, type TaskOpDeps } from '../web/src/ui/task-ops.ts';
 
 // 新しい画面のタスクの操作（Kanban のカードとタスクの画面。steps/p1-ui.md の 1-4a）。
 // 戻せる操作（承認 → unapprove、却下・取り消し → uncancel）のトーストにだけ Undo が付く。画面を持たない関数（web/src/ui/task-ops.ts）。
@@ -24,8 +23,6 @@ function harness(fail: Partial<Record<string, unknown>> = {}) {
       taskAction: (id, action) => reply(`${action} ${id}`),
       unapproveTask: id => reply(`unapprove ${id}`),
       cancelTask: (id, reason = '') => reply(`cancel ${id}${reason ? ` reason=${reason}` : ''}`),
-      answerTask: (id, text) => reply(`answer ${id} ${text}`),
-      stop: runId => reply(`stop ${runId}`),
     },
     toast: item => { toasts.push(item); },
   };
@@ -73,7 +70,7 @@ test('ui/task-ops: 却下は理由を付けて取り消し、トーストの Und
   assert.equal(plain.toasts[0]!.body, 'Tidy the notes');
 });
 
-test('ui/task-ops: 取り消しは Undo つき（uncancel）。完了・今すぐ実行・止める・戻すのトーストには Undo が無い（サーバーが戻せないため）', async () => {
+test('ui/task-ops: 取り消しは Undo つき（uncancel）。今すぐ実行・やり直しのトーストには Undo が無い（サーバーが戻せないため）', async () => {
   const h = harness();
   await runTaskOp('cancel', TASK, {}, h.deps);
   assert.equal(h.toasts[0]!.title, t('ui.task.toast.cancelled'));
@@ -82,7 +79,7 @@ test('ui/task-ops: 取り消しは Undo つき（uncancel）。完了・今す�
   assert.deepEqual(h.calls, ['cancel t1', 'uncancel t1']);
 
   for (const [op, call, title] of [
-    ['done', 'done t1', 'ui.task.toast.done'], ['runNow', 'run-now t1', 'ui.task.toast.started'], ['retry', 'run-now t1', 'ui.task.toast.started'], ['restore', 'uncancel t1', 'ui.task.toast.restored'],
+    ['runNow', 'run-now t1', 'ui.task.toast.started'], ['retry', 'run-now t1', 'ui.task.toast.started'],
   ] as const) {
     const one = harness();
     assert.equal(await runTaskOp(op, TASK, {}, one.deps), true, op);
@@ -93,13 +90,6 @@ test('ui/task-ops: 取り消しは Undo つき（uncancel）。完了・今す�
   const next = harness();
   await runTaskOp('runNow', TASK, { busyWithOther: true }, next.deps);
   assert.equal(next.toasts[0]!.title, t('ui.task.toast.runNext'));
-
-  const stop = harness();
-  assert.equal(await runTaskOp('stop', TASK, {}, stop.deps), false, '実行の id が無ければ何もしない');
-  assert.deepEqual(stop.calls, []);
-  assert.equal(await runTaskOp('stop', TASK, { runId: 'run-9' }, stop.deps), true);
-  assert.deepEqual(stop.calls, ['stop run-9']);
-  assert.equal(stop.toasts[0]!.action, undefined);
 });
 
 test('ui/task-ops: 失敗したら理由のトーストを出して false を返す（成功のトーストは出さない）', async () => {
@@ -117,42 +107,6 @@ test('ui/task-ops: 取り消し・却下の前にタスクが終わっていた�
   }
   const other = harness({ cancel: new ApiError(409, { code: 'task.error.other', message: 'no' }) });
   assert.equal(await runTaskOp('cancel', TASK, {}, other.deps), false);
-});
-
-test('ui/task-ops: Mark done の前にタスクが終わっていた（409 http.already_finished）ときも、「もう終わっていた」と知らせて読み直させる（true）', async () => {
-  const h = harness({ done: new ApiError(409, { error: 'task', code: 'http.already_finished', message: 'finished' }) });
-  assert.equal(await runTaskOp('done', TASK, {}, h.deps), true);
-  assert.deepEqual(h.toasts.map(item => [item.title, item.body]), [[t('ui.task.toast.alreadyFinished'), 'Tidy the notes']]);
-});
-
-test('ui/task-ops: 返事待ちのタスクに答える', async () => {
-  const h = harness();
-  assert.equal(await answerTaskOp(TASK, 'export.csv', h.deps), true);
-  assert.deepEqual(h.calls, ['answer t1 export.csv']);
-  assert.equal(h.toasts[0]!.title, t('ui.task.toast.answered'));
-  const bad = harness({ answer: new Error('x') });
-  assert.equal(await answerTaskOp(TASK, 'y', bad.deps), false);
-  assert.equal(bad.toasts[0]!.icon, 'alert');
-});
-
-test('ui/task-ops: タスクの画面のボタン。提案は Approve と Reject、取り消したタスクには Restore、動いている実行にだけ Stop', () => {
-  const ops = (status: Parameters<typeof sheetActions>[0], runningHere = false) => taskButtons(status, sheetActions(status), runningHere).map(b => `${b.op}${b.primary ? '*' : ''}`);
-  assert.deepEqual(ops('inbox'), ['approve*', 'reject']);
-  assert.deepEqual(ops('ready'), ['runNow*', 'done', 'cancel']);
-  assert.deepEqual(ops('running'), ['done', 'cancel']);
-  assert.deepEqual(ops('running', true), ['stop', 'done', 'cancel']);
-  assert.deepEqual(ops('waiting'), ['done', 'cancel']);
-  assert.deepEqual(ops('failed'), ['retry*']);
-  assert.deepEqual(ops('done'), ['retry']);
-  assert.deepEqual(ops('cancelled'), ['restore*', 'retry']);
-});
-
-test('ui/task-ops: 欄を書き換えている最中に下でその欄が変わったら、Save の前に知らせる（開いたときの値と今の値が違い、書いた値とも違うとき）', () => {
-  assert.equal(editOverwrites('old', 'old', 'mine'), false, '下は変わっていない');
-  assert.equal(editOverwrites('old', 'theirs', 'mine'), true);
-  assert.equal(editOverwrites('old', 'theirs', 'old'), true, '書き換えていなくても、Save すれば新しい値を戻してしまう');
-  assert.equal(editOverwrites('old', 'mine', 'mine'), false, '同じ値になるなら上書きにならない');
-  assert.equal(editOverwrites('', 'now set', ''), true);
 });
 
 test('ui/task-ops（backlog 315）: 新しいタスクに付ける製品は、しまわれていない製品だけ。しまわれた製品・一覧に無い製品・製品なしは null', () => {

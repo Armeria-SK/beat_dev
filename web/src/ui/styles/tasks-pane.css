@@ -10,6 +10,6 @@
 .ui-taskpane__title { flex: 1 1 100%; white-space: normal; }
 .ui-taskpane__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .ui-taskpane__note { display: flex; align-items: center; gap: var(--space-1); margin: 0; }
-.ui-taskpane__thread { display: flex; flex: 1; flex-direction: column; min-height: 240px; border-top: 1px solid var(--line); padding-top: var(--space-2); }
-.ui-taskpane__thread > .bt-thread { flex: 1; }
-.ui-linkbtn { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
+.ui-taskview__tabs { align-self: flex-start; }
+.ui-taskview__panel { display: flex; flex-direction: column; gap: var(--space-3); min-height: 0; overflow-y: auto; }
+.ui-taskview__text { margin: 0; color: var(--ink); overflow-wrap: anywhere; }

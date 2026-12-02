@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSPrope
 import { api, ApiError, type Acceptance, type BranchCommits, type ChecklistItem, type Conversation, type DeviationRow, type FinishedCursor, type PreFix, type Project, type RunRow, type Task, type WaitReason } from '../../api.ts';
 import { waitText } from '../wait.ts';
 import { toast } from '../../feedback.ts';
+import { Markdown } from '../../Markdown.tsx';
 import { formatDateTimeSmart, formatElapsed, formatRelative, timezoneLabel, useT } from '../../i18n/index.ts';
 import { buildNewTask, emptyDraft, PRIORITIES, type TaskDraft } from '../../task-form.ts';
 import { plainLine } from '../../task-meta.ts';
@@ -19,6 +20,7 @@ import { ALL_PRODUCTS, filterOptions, filterQuery, sidebarOrder, type ProductFil
 import '../styles/product-filter.css';
 import { routeHash } from '../routes.ts';
 import { checkOp, liveProductId, reportOpError, runTaskOp } from '../task-ops.ts';
+import { sourceRoute } from '../tasks-pane.ts';
 
 type T = ReturnType<typeof useT>;
 
@@ -34,6 +36,7 @@ export interface KanbanProps {
   productId?: string | undefined;
   emptyProposed?: ReactNode;
   onOpenChanges?: ((target: ChangesTarget) => void) | undefined;
+  focusTask?: string | undefined;
 }
 
 interface Loaded {
@@ -221,16 +224,17 @@ function CheckItems({ task, list }: { task: Task; list: Acceptance | null }) {
   );
 }
 
-function TaskCardView({ card, now, index, first, busy, rejecting, product, pending, questions, list, wait, deviations, onApprove, onReject, onRejecting, onChecked, onMerged, onDiscard, onOpenChanges }: {
-  card: TaskCard; now: number; index: number; first: boolean; busy: boolean; rejecting: boolean; product: string | null; pending: number; questions: number; list: Acceptance | null; wait: WaitReason | undefined;
+function TaskCardView({ card, now, index, first, busy, rejecting, focused, product, pending, questions, list, wait, deviations, onApprove, onReject, onRejecting, onChecked, onRunNow, onCancel, onRetry, onMerged, onDiscard, onOpenChanges }: {
+  card: TaskCard; now: number; index: number; first: boolean; busy: boolean; rejecting: boolean; focused: boolean; product: string | null; pending: number; questions: number; list: Acceptance | null; wait: WaitReason | undefined;
   deviations: readonly DeviationRow[];
-  onApprove: () => void; onReject: (reason: string) => void; onRejecting: (on: boolean) => void; onChecked: () => void;
+  onApprove: () => void; onReject: (reason: string) => void; onRejecting: (on: boolean) => void; onChecked: () => void; onRunNow: () => void; onCancel: () => void; onRetry: () => void;
   onMerged: (confirmed?: { tip: string; files: string }) => Promise<MergeResult>; onDiscard: (tip: string, files: string) => Promise<DiscardResult>; onOpenChanges?: (() => void) | undefined;
 }) {
   const t = useT();
   const { task, column } = card;
   const [reason, setReason] = useState('');
   const [discarding, setDiscarding] = useState<Discarding | null>(null);
+  const [whole, setWhole] = useState(false);
   const discardButton = useRef<HTMLButtonElement>(null);
   const running = task.status === 'running';
   const proposal = proposalOf(task);
@@ -264,7 +268,10 @@ function TaskCardView({ card, now, index, first, busy, rejecting, product, pendi
     : task.status === 'failed' ? <Pill tone="danger">{t('ui.kanban.failed')}</Pill>
     : task.status === 'cancelled' ? <span className="bt-tag">{t(task.cancelled_from === 'inbox' ? 'ui.kanban.rejected' : 'ui.kanban.cancelled')}</span> : undefined;
   const onPending = pendingWait(task);
-  const body = column === 'proposed' ? (proposal ? firstSentences(proposal.why, pendingFix ? 1 : 2) : plainLine(task.body, 200)) : onPending ? '' : task.status === 'waiting' ? plainLine(task.waiting_text, 200) : column === 'failed' ? plainLine(task.result_summary, 120) : '';
+  const source = sourceRoute(task);
+  const result = !source && (column === 'done' || column === 'failed') ? task.result_summary : null;
+  const short = result ? plainLine(result, 120) : '';
+  const body = column === 'proposed' ? (proposal ? firstSentences(proposal.why, pendingFix ? 1 : 2) : plainLine(task.body, 200)) : onPending ? '' : task.status === 'waiting' ? plainLine(task.waiting_text, 200) : column === 'failed' && source ? plainLine(task.result_summary, 120) : '';
   const timed = task.run_at !== null && task.run_at > now;
   const meta: Array<string | false | null> = column === 'approved'
     ? [timed ? t('ui.kanban.starts', formatDateTimeSmart(task.run_at, now)) : first && t('ui.kanban.next'), task.status === 'ready' && wait !== undefined && waitText(wait, now), card.repeating && t('ui.kanban.repeating')]
@@ -274,10 +281,12 @@ function TaskCardView({ card, now, index, first, busy, rejecting, product, pendi
     : column === 'proposed' ? [task.origin !== 'user' && t('ui.kanban.byBeat'), card.repeating && t('ui.kanban.repeating')]
     : [formatRelative(card.at, now), column === 'check' && task.items !== undefined && t('ui.check.met', task.items.met, task.items.owned), card.repeating && t('ui.kanban.repeating')];
   return (
-    <article className={`bt-card ${running ? 'bt-sheen' : 'bt-rise'}${rejecting || discarding ? ' is-rejecting' : ''}`} style={{ '--bt-i': index } as CSSProperties} data-task={task.id}>
+    <article className={`bt-card ${running ? 'bt-sheen' : 'bt-rise'}${rejecting || discarding ? ' is-rejecting' : ''}`} style={{ '--bt-i': index } as CSSProperties} data-task={task.id} {...(focused ? { 'data-focus': '' } : {})}>
       <Head label={label} dot={card.waiting} right={right} product={running ? null : product} />
-      <h3 className="bt-card__title"><a className="ui-card__link" href={routeHash({ view: 'task', id: task.id })}>{task.title}</a></h3>
+      <h3 className="bt-card__title">{source ? <a className="ui-card__link" href={routeHash(source)}>{task.title}</a> : task.title}</h3>
       {body && <p className="bt-card__body">{body}</p>}
+      {result && (whole ? <div className="ui-task__result" data-result="whole"><Markdown text={result} /></div> : <p className="bt-card__body" data-result="short">{short}</p>)}
+      {result && short !== result.trim() && <button type="button" className="bt-tool__link bt-meta ui-more" aria-expanded={whole} data-result-toggle={task.id} onClick={() => setWhole(open => !open)}>{t(whole ? 'ui.kanban.resultLess' : 'ui.cov.more')}</button>}
       {onPending && <p className="bt-card__body"><a className="bt-tool__link" href={routeHash(onPending.route)} data-pending-wait={task.id}>{t('ui.kanban.waitingPending', onPending.refs)}</a></p>}
       {pendingFix && <PrefixDiff prefix={pendingFix} />}
       {column === 'progress' && <StepBar step={card.step} label={t('ui.kanban.progress')} />}
@@ -297,14 +306,21 @@ function TaskCardView({ card, now, index, first, busy, rejecting, product, pendi
           {checking && <Button variant={merge ? undefined : 'primary'} small disabled={busy || !list} onClick={onChecked}>{t('ui.check.markChecked')}</Button>}
           {onOpenChanges && <Button small onClick={onOpenChanges}>{t('ui.kanban.openChanges')}</Button>}
           {merge ? <Button ref={discardButton} variant="ghost" small disabled={busy} data-discard-open={task.id} onClick={() => void startDiscard()}>{t('ui.kanban.discard')}</Button>
-            : <a className="bt-btn bt-btn--sm" href={routeHash({ view: 'task', id: task.id })}>{t('ui.kanban.open')}</a>}
+            : source && <a className="bt-btn bt-btn--sm" href={routeHash(source)}>{t('ui.kanban.open')}</a>}
         </div>
       )}
-      {column === 'failed' && branchy && (
+      {column === 'approved' && (
         <div className="bt-card__actions">
-          <Button small disabled={busy} onClick={markMerged}>{t('ui.kanban.markMerged')}</Button>
-          {onOpenChanges && <Button small onClick={onOpenChanges}>{t('ui.kanban.openChanges')}</Button>}
-          <Button ref={discardButton} variant="ghost" small disabled={busy} data-discard-open={task.id} onClick={() => void startDiscard()}>{t('ui.kanban.discard')}</Button>
+          <Button small disabled={busy} onClick={onRunNow}>{t('ui.task.runNow')}</Button>
+          <Button variant="ghost" small disabled={busy} onClick={onCancel}>{t('ui.task.cancel')}</Button>
+        </div>
+      )}
+      {column === 'failed' && (branchy || !source) && (
+        <div className="bt-card__actions">
+          {!source && <Button small disabled={busy} data-retry={task.id} onClick={onRetry}>{t('ui.task.retry')}</Button>}
+          {branchy && <Button small disabled={busy} onClick={markMerged}>{t('ui.kanban.markMerged')}</Button>}
+          {branchy && onOpenChanges && <Button small onClick={onOpenChanges}>{t('ui.kanban.openChanges')}</Button>}
+          {branchy && <Button ref={discardButton} variant="ghost" small disabled={busy} data-discard-open={task.id} onClick={() => void startDiscard()}>{t('ui.kanban.discard')}</Button>}
         </div>
       )}
       {branchy && discarding && <DiscardPanel task={task} discarding={discarding} busy={busy} onCancel={stopDiscard}
@@ -391,7 +407,7 @@ function NewTask({ projects, product: initial, onClose }: { projects: readonly P
 
 function columnName(t: T, id: ColumnId): string { return t(COLUMN_KEY[id]); }
 
-export function Kanban({ conversations, drafts, checklists, revision, projects, pendingByTask, questionsByTask, waits, productId, emptyProposed, onOpenChanges }: KanbanProps) {
+export function Kanban({ conversations, drafts, checklists, revision, projects, pendingByTask, questionsByTask, waits, productId, emptyProposed, onOpenChanges, focusTask }: KanbanProps) {
   const t = useT();
   const [picked, setPicked] = useState<ProductFilter>(ALL_PRODUCTS);
   const pane = productId !== undefined;
@@ -412,6 +428,8 @@ export function Kanban({ conversations, drafts, checklists, revision, projects, 
   const first = useRef(true);
   const newButton = useRef<HTMLButtonElement>(null);
   const lastRejecting = useRef<string | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const [lit, setLit] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const ticket = loads.current.begin();
@@ -462,6 +480,16 @@ export function Kanban({ conversations, drafts, checklists, revision, projects, 
     [data, filter, sessions, checklists],
   );
   const settled = data?.filter === filter;
+  useEffect(() => {
+    if (!focusTask || focusTask === lit) return;
+    const column = board?.columns.find(c => c.cards.some(card => card.kind === 'task' && card.task.id === focusTask));
+    if (!column) return;
+    setTab(column.id);
+    setLit(focusTask);
+  }, [focusTask, board, lit]);
+  useEffect(() => {
+    if (lit) root.current?.querySelector(`[data-task="${CSS.escape(lit)}"]`)?.scrollIntoView({ block: 'center' });
+  }, [lit]);
   const options = projects.some(p => p.archived_at === null) ? filterOptions(projects) : [];
   const ticking = sessions.some(card => card.outcome === 'running');
   const now = useNow(ticking ? 1000 : 30_000);
@@ -494,10 +522,13 @@ export function Kanban({ conversations, drafts, checklists, revision, projects, 
     const worktree = branchLeft(task) || prefix ? task.worktree : null;
     const changes = onOpenChanges && project && (!prefix || worktree) ? () => onOpenChanges({ productId: project, ...(worktree ? { worktreeId: worktree.id, branch: worktree.branch } : {}) }) : undefined;
     return (
-      <TaskCardView key={card.key} card={card} now={now} index={index} first={firstTask} busy={busy.has(task.id)} rejecting={rejecting === task.id} product={product} pending={pendingByTask.get(task.id) ?? 0} questions={questionsByTask.get(task.id) ?? 0} wait={waits?.[task.id]}
+      <TaskCardView key={card.key} card={card} now={now} index={index} first={firstTask} busy={busy.has(task.id)} rejecting={rejecting === task.id} focused={lit === task.id} product={product} pending={pendingByTask.get(task.id) ?? 0} questions={questionsByTask.get(task.id) ?? 0} wait={waits?.[task.id]}
         onApprove={() => void act(task.id, () => runTaskOp('approve', task))}
         onReject={reason => void act(task.id, async () => { const ok = await runTaskOp('reject', task, { reason }); if (ok) setRejecting(null); return ok; })}
         onRejecting={on => setRejecting(on ? task.id : null)}
+        onRunNow={() => void act(task.id, () => runTaskOp('runNow', task))}
+        onCancel={() => void act(task.id, () => runTaskOp('cancel', task))}
+        onRetry={() => void act(task.id, () => runTaskOp('retry', task))}
         list={(task.project_id && data?.lists.get(task.project_id)) || null}
         deviations={(task.project_id && data?.deviations.get(task.project_id)?.filter(row => row.by === 'task' && row.task === task.id)) || []}
         onMerged={async confirmed => {
@@ -536,7 +567,7 @@ export function Kanban({ conversations, drafts, checklists, revision, projects, 
   };
 
   return (
-    <div className={pane ? 'ui-kanban ui-kanban--pane' : 'bt-screen__inner bt-screen__inner--wide ui-kanban'} data-kanban={pane ? 'pane' : 'screen'}>
+    <div ref={root} className={pane ? 'ui-kanban ui-kanban--pane' : 'bt-screen__inner bt-screen__inner--wide ui-kanban'} data-kanban={pane ? 'pane' : 'screen'}>
       {!pane && <header className="bt-screen__head bt-rise">
         <h1 className="bt-screen__title">{t('ui.nav.kanban')}</h1>
         <div className="bt-screen__tools">

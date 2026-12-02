@@ -1,15 +1,14 @@
 import { api, ApiError, type Project, type Task } from '../api.ts';
 import { toast, type FeedbackItem } from '../feedback.ts';
 import { t } from '../i18n/index.ts';
-import type { SheetAction } from '../task-meta.ts';
 import { routeHash } from './routes.ts';
 
-export type TaskOp = SheetAction | 'reject' | 'restore' | 'stop';
+export type TaskOp = 'approve' | 'runNow' | 'retry' | 'cancel' | 'reject';
 
-export interface TaskOpOptions { reason?: string; runId?: string | undefined; busyWithOther?: boolean }
+export interface TaskOpOptions { reason?: string; busyWithOther?: boolean }
 
 export interface TaskOpDeps {
-  api: Pick<typeof api, 'taskAction' | 'unapproveTask' | 'cancelTask' | 'answerTask' | 'stop'>;
+  api: Pick<typeof api, 'taskAction' | 'unapproveTask' | 'cancelTask'>;
   toast: (item: FeedbackItem) => void;
 }
 
@@ -49,22 +48,9 @@ export async function runTaskOp(op: TaskOp, task: Pick<Task, 'id' | 'title'> & P
         await deps.api.taskAction(task.id, 'run-now');
         deps.toast({ icon: 'check', title: t(options.busyWithOther ? 'ui.task.toast.runNext' : 'ui.task.toast.started'), body: task.title });
         return true;
-      case 'done':
-        await deps.api.taskAction(task.id, 'done');
-        deps.toast({ kind: 'done', icon: 'check', title: t('ui.task.toast.done'), body: task.title });
-        return true;
-      case 'restore':
-        await deps.api.taskAction(task.id, 'uncancel');
-        deps.toast({ kind: 'done', icon: 'undo', title: t('ui.task.toast.restored'), body: task.title });
-        return true;
-      case 'stop':
-        if (!options.runId) return false;
-        await deps.api.stop(options.runId);
-        deps.toast({ icon: 'square', title: t('ui.task.toast.stopped'), body: t('ui.task.toast.stoppedBody') });
-        return true;
     }
   } catch (error) {
-    if ((op === 'cancel' || op === 'reject' || op === 'done') && alreadyFinished(error)) {
+    if ((op === 'cancel' || op === 'reject') && alreadyFinished(error)) {
       deps.toast({ icon: 'alert', title: t('ui.task.toast.alreadyFinished'), body: task.title });
       return true;
     }
@@ -78,28 +64,6 @@ export const liveProductId = (projects: readonly Pick<Project, 'id' | 'archived_
 
 export const alreadyFinished = (error: unknown): boolean =>
   error instanceof ApiError && error.status === 409 && (error.body as { code?: unknown } | null)?.code === 'http.already_finished';
-
-export async function answerTaskOp(task: Pick<Task, 'id' | 'title'>, text: string, deps: TaskOpDeps = REAL): Promise<boolean> {
-  try {
-    await deps.api.answerTask(task.id, text);
-    deps.toast({ kind: 'done', icon: 'check', title: t('ui.task.toast.answered'), body: task.title });
-    return true;
-  } catch (error) {
-    reportOpError(error, deps);
-    return false;
-  }
-}
-
-export const editOverwrites = (opened: string, current: string, draft: string): boolean => current !== opened && current !== draft;
-
-export interface OpButton { op: TaskOp; primary: boolean }
-
-export function taskButtons(status: Task['status'], actions: ReadonlyArray<{ action: SheetAction; primary: boolean }>, runningHere: boolean): OpButton[] {
-  const buttons: OpButton[] = actions.map(({ action, primary }) => ({ op: status === 'inbox' && action === 'cancel' ? 'reject' : action, primary }));
-  if (status === 'running' && runningHere) buttons.unshift({ op: 'stop', primary: false });
-  if (status === 'cancelled') buttons.unshift({ op: 'restore', primary: true });
-  return buttons;
-}
 
 export interface CheckChoice { item: string; result: 'checked' | 'insufficient'; note?: string }
 

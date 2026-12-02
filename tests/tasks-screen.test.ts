@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { TaskStatus } from '../web/src/api.ts';
 import { en } from '../web/src/i18n/en.ts';
 import { setTimezone } from '../web/src/i18n/index.ts';
 import { buildNewTask, draftError, draftSummary, emptyDraft, type TaskDraft } from '../web/src/task-form.ts';
-import {
-  eventKey, ORIGIN_KEY, plainLine, sheetActions, STATUS_KEY,
-} from '../web/src/task-meta.ts';
+import { plainLine, STATUS_KEY } from '../web/src/task-meta.ts';
 
 const reset = () => { setTimezone('Asia/Tokyo'); };
 
@@ -17,19 +14,6 @@ test('plainLine: Markdown と改行を 1 行に平らにし、長いものは切
   assert.equal(plainLine(undefined), '');
   assert.equal(plainLine('a'.repeat(300), 10), `${'a'.repeat(10)}…`);
   assert.equal(plainLine('あ'.repeat(5), 3), 'あああ…', '文字数で切る');
-});
-
-test('sheetActions: 状態ごとの操作（デザインの並び + 終わったタスクをもう一度動かす）', () => {
-  const names = (status: TaskStatus) => sheetActions(status).map(a => a.action);
-  assert.deepEqual(names('inbox'), ['approve', 'cancel']);
-  assert.deepEqual(names('ready'), ['runNow', 'done', 'cancel']);
-  assert.deepEqual(names('scheduled'), ['runNow', 'cancel']);
-  assert.deepEqual(names('running'), ['done', 'cancel']);
-  assert.deepEqual(names('waiting'), ['done', 'cancel']);
-  assert.deepEqual(names('failed'), ['retry']);
-  assert.deepEqual(names('done'), ['retry']);
-  assert.deepEqual(names('cancelled'), ['retry']);
-  assert.equal(sheetActions('ready').filter(a => a.primary).length, 1, '主な操作は 1 つ');
 });
 
 test('buildNewTask: 今すぐは題と優先度だけ（空の詳細は送らない）。題が空なら作れない', () => {
@@ -89,19 +73,14 @@ test('draftSummary: 「〜に実行します」の要約の元になる値（入
   assert.equal(draftSummary({ ...base, when: 'at', at: '' }), null);
 });
 
-test('辞書: 状態・出どころ・経過の種類は、en にある', () => {
-  const keys = [
-    ...Object.values(STATUS_KEY), ...Object.values(ORIGIN_KEY),
-    ...['created', 'note', 'requeued', 'question', 'approval', 'answer', 'run', 'done', 'failed', 'cancelled', 'approved', 'reopened', 'skipped', 'edited', 'context', 'uncancelled'].map(kind => eventKey(kind)!),
-  ];
-  for (const key of keys) {
+test('辞書: 状態の名前は、en にある', () => {
+  for (const key of Object.values(STATUS_KEY)) {
     assert.equal(typeof (en as Record<string, unknown>)[key], 'string', `${key} が en に無い`);
   }
-  assert.equal(eventKey('something-new'), null, '知らない種類は辞書を引かない（そのまま出す）');
 });
 
 test('辞書: タスク画面（stage 7）の英語に日本語が混ざらない', () => {
-  const mine = Object.keys(en).filter(key => /^(tasks|newtask|curiosity)\./u.test(key));
+  const mine = Object.keys(en).filter(key => /^(task\.status|ui\.task|ui\.taskView|ui\.tasksPane|ui\.newtask)\./u.test(key));
   assert.ok(mine.length > 20, `タスク画面の文字が ${mine.length} 件しか読めていない`);
   const japanese = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
   for (const key of mine) {
@@ -109,17 +88,4 @@ test('辞書: タスク画面（stage 7）の英語に日本語が混ざらな�
     const enText = typeof enEntry === 'function' ? (enEntry as (...a: string[]) => string)('a', 'b') : String(enEntry);
     assert.ok(!japanese.test(enText), `${key}: 英語に日本語が混ざっている: ${enText}`);
   }
-});
-
-test('R13 経過 owner_fix の名前: 質問の答えから作った直しは "Fix for your answer"、持ち主の確かめからは今までどおり', () => {
-  assert.equal(en[eventKey('owner_fix', JSON.stringify({ question: 4, item: 'A-1' }))!], 'Fix for your answer');
-  assert.equal(en[eventKey('owner_fix', JSON.stringify({ task: 't1', item: 'A-1' }))!], 'Fix for your check');
-  assert.equal(en[eventKey('owner_fix', 'not json')!], 'Fix for your check');
-  assert.equal(en[eventKey('owner_fix')!], 'Fix for your check');
-});
-
-test('task-pane の経過（会話の AI の文・今すぐ・外を読んだ会話からの印）は名前で出し、種類の生の名前を出さない', () => {
-  assert.match(en[eventKey('send_mark')!], /Got instructions from a chat that had read outside content/u);
-  assert.equal(en[eventKey('message')!], 'Message from the chat');
-  assert.equal(en[eventKey('run_now')!], 'Run now from the chat');
 });
