@@ -104,10 +104,10 @@ export class TaskPlaces {
   }
 
   // build-wait P7（持ち主の Q1 = A）: 同じ製品で Build が開いている間（ready・running・waiting）、本体はその Build の家族のもの。家族でないタスクにはその Build を返す。
-  // 先に本体で動いたタスク（#mainClaim）は返さない（Build のほうが待つ）
+  // Build が始まる前に本体を先に取ったタスクとその子（#holdsMain）には返さない（Build のほうが待つ）
   openBuildFor(task: Task): Task | undefined {
     const build = this.#openBuild(task.project_id);
-    if (!build || build.family.includes(task.id) || this.#mainClaim(task)) return undefined;
+    if (!build || build.family.includes(task.id) || (!this.#started(build.family) && this.#holdsMain(task))) return undefined;
     return this.#d.tasks.get(build.id);
   }
 
@@ -116,10 +116,28 @@ export class TaskPlaces {
     return this.#ranBefore(task) && !this.#hadWorktree(task) && this.#onMain(task);
   }
 
-  // Build の家族のタスクにとって、本体を先に取っている家族でないタスク（ready・waiting）
+  // 自分か、開いている生んだタスクが本体を先に取っている（子は親の場所で動く。D-13）
+  #holdsMain(task: Task): boolean {
+    if (this.#mainClaim(task)) return true;
+    let id = task.spawned_by;
+    for (let i = 0; id && i < CHAIN_MAX; i++) {
+      const parent = this.#d.tasks.get(id);
+      if (!parent) return false;
+      if ((parent.status === 'ready' || parent.status === 'running' || parent.status === 'waiting') && this.#mainClaim(parent)) return true;
+      id = parent.spawned_by;
+    }
+    return false;
+  }
+
+  // Build の家族のどれかがもう動いた（そのあとは本体の先取りを認めない）
+  #started(family: readonly string[]): boolean {
+    return this.#d.db.prepare(`SELECT 1 FROM task_events WHERE kind = 'run' AND task_id IN (${family.map(() => '?').join(', ')}) LIMIT 1`).get(...family) !== undefined;
+  }
+
+  // Build の家族のタスクにとって、本体を先に取っている家族でないタスク（ready・waiting）。Build が始まる前だけ
   #claimant(task: Task): Task | undefined {
     const build = this.#openBuild(task.project_id);
-    if (!build || !build.family.includes(task.id)) return undefined;
+    if (!build || !build.family.includes(task.id) || this.#started(build.family)) return undefined;
     return this.#d.tasks.list({ statuses: ['ready', 'waiting'], project: task.project_id }).find(other => !build.family.includes(other.id) && !isScoutRun(other) && this.#mainClaim(other));
   }
 

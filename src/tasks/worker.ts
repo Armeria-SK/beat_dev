@@ -94,7 +94,7 @@ export interface WorkerDeps {
 
 export type WaitReason = { kind: 'owner' } | { kind: 'off' } | { kind: 'paused' } | { kind: 'chat' } | { kind: 'budget'; at: number }
   | { kind: 'children'; ids: string[]; title: string; at: number | null }
-  | { kind: 'product'; by: string; title: string; pending: number[]; hold?: 'build' | 'changes'; copy?: Exclude<CopyBlock, 'family'> } | { kind: 'slots' } | { kind: 'no_provider' };
+  | { kind: 'product'; by: string; title: string; pending: number[]; hold?: 'build' | 'changes'; at?: number; question?: true; copy?: Exclude<CopyBlock, 'family'> } | { kind: 'slots' } | { kind: 'no_provider' };
 
 // 開いた Pending のせいで置き場が空かず待っているタスク（Pending の番号ごとに status() の blocking へ）
 export interface PendingBlock { id: string; title: string; build: boolean }
@@ -395,7 +395,7 @@ export class Worker {
     const held = this.#placeHold(task);
     if (held) {
       const { by } = held;
-      return { kind: 'product', by: by.id, title: by.title, pending: openPendingIds(this.#d.db, by.id), ...(held.hold !== 'running' ? { hold: held.hold } : {}), ...(held.copy && held.copy !== 'family' ? { copy: held.copy } : {}) };
+      return { kind: 'product', by: by.id, title: by.title, pending: openPendingIds(this.#d.db, by.id), ...(held.hold !== 'running' ? { hold: held.hold } : {}), ...(held.hold === 'changes' && by.status === 'waiting' && by.waiting_kind === 'question' ? { question: true as const } : {}), ...(held.hold === 'changes' && by.status === 'ready' && by.run_at !== null && by.run_at > now ? { at: by.run_at } : {}), ...(held.copy && held.copy !== 'family' ? { copy: held.copy } : {}) };
     }
     if (this.#running.size >= c.worker.maxParallel || !room) return { kind: 'slots' };
     return null;

@@ -538,6 +538,8 @@ export const EXPLAIN_KEYS = [
   'ui.wait.buildPending',
   'ui.wait.changes',
   'ui.wait.changesPending',
+  'ui.wait.changesQuestion',
+  'ui.wait.changesAt',
   'ui.wait.copy.cap',
   'ui.wait.copy.not_git',
   'ui.wait.copy.off',

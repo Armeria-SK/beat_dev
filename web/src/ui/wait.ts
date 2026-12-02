@@ -16,7 +16,8 @@ export function waitText(reason: WaitReason, now = Date.now()): string {
     case 'product': {
       const ids = reason.pending.map(id => `#${id}`).join(', ');
       const main = reason.hold === 'build' ? (ids ? t('ui.wait.buildPending', reason.title, ids) : t('ui.wait.build', reason.title))
-        : reason.hold === 'changes' ? (ids ? t('ui.wait.changesPending', reason.title, ids) : t('ui.wait.changes', reason.title))
+        : reason.hold === 'changes' ? (ids ? t('ui.wait.changesPending', reason.title, ids) : reason.question ? t('ui.wait.changesQuestion', reason.title)
+          : reason.at !== undefined ? t('ui.wait.changesAt', reason.title, formatDateTimeSmart(reason.at, now)) : t('ui.wait.changes', reason.title))
         : ids ? t('ui.wait.productPending', reason.title, ids) : t('ui.wait.product', reason.title);
       return reason.copy ? `${main} · ${t(COPY[reason.copy])}` : main;
     }

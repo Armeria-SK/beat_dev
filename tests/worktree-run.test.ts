@@ -1245,3 +1245,47 @@ test('build-wait P7（持ち主の答え「Build が待つ」）: 先に本体�
   assert.equal(existsSync(join(s.root, 'build.txt')), true, 'Build は本体で始まる');
   assert.equal(s.rows().length, 0);
 });
+
+test('build-wait P7 見直し: 本体を先に取ったタスクの子（後の時刻）は親と同じく本体で動き、親が終わってから Build が本体で始まる（待ち合いにならない）', { skip: !gitAvailable }, async t => {
+  const s = await appRig(t);
+  const x = s.task('Refactor the cache');
+  let child = '';
+  s.adapter().scripts.push(toolCall('file_write', { path: 'x.txt', content: 'x\n' }), toolCall('task_yield', { reason: 'wait for the part' }, () => {
+    child = s.app.tasks.create({ title: 'Cache part', origin: 'user', actor: 'beat', spawnedBy: x.id, projectId: s.product.id, runAt: Date.now() + 3_600_000 }).id;
+  }));
+  assert.equal(await s.app.worker.tick(), 'ran');
+  assert.equal(s.app.tasks.get(x.id)!.status, 'ready');
+  const build = s.app.tasks.create({ title: 'Build: shop', origin: 'user', actor: 'user', projectId: s.product.id, acceptanceItems: ['A-1'] });
+  assert.equal(s.app.worker.status().waiting[build.id]?.kind, 'product');
+  s.app.db.prepare('UPDATE tasks SET run_at = NULL WHERE id = ?').run(child);
+  s.adapter().scripts.push(toolCall('file_write', { path: 'part.txt', content: 'part\n' }), toolCall('task_complete', { summary: 'part', notify: false }));
+  assert.equal(await s.app.worker.tick(), 'ran', '子は動く');
+  assert.equal(s.app.tasks.get(child)!.status, 'done');
+  assert.equal(existsSync(join(s.root, 'part.txt')), true, '子は本体で動く');
+  s.adapter().scripts.push(toolCall('task_complete', { summary: 'done', notify: false }));
+  assert.equal(await s.app.worker.tick(), 'ran');
+  assert.equal(s.app.tasks.get(x.id)!.status, 'done', '親が終わる');
+  s.adapter().scripts.push(toolCall('file_write', { path: 'build.txt', content: 'built\n' }), toolCall('task_yield', { reason: 'later' }));
+  assert.equal(await s.app.worker.tick(), 'ran');
+  assert.equal(existsSync(join(s.root, 'build.txt')), true, 'Build は本体で始まる');
+  assert.equal(s.rows().length, 0);
+});
+
+test('build-wait P7 見直し: Build が本体で動き始めたあとに開き直した、前に本体で動いたタスクは、Build が終わるまで待つ（Build の書きかけの上で動かない）', { skip: !gitAvailable }, async t => {
+  const s = await appRig(t);
+  const x = s.task('Old fix');
+  s.adapter().scripts.push(toolCall('file_write', { path: 'old.txt', content: 'old\n' }), toolCall('task_complete', { summary: 'old', notify: false }));
+  assert.equal(await s.app.worker.tick(), 'ran');
+  assert.equal(s.app.tasks.get(x.id)!.status, 'done');
+  const build = s.app.tasks.create({ title: 'Build: shop', origin: 'user', actor: 'user', projectId: s.product.id, acceptanceItems: ['A-1'] });
+  s.adapter().scripts.push(toolCall('file_write', { path: 'build.txt', content: 'half\n' }), toolCall('task_yield', { reason: 'later' }));
+  assert.equal(await s.app.worker.tick(), 'ran');
+  assert.equal(s.app.tasks.get(build.id)!.status, 'ready', 'Build は動き始めて開いたまま');
+  s.app.tasks.reopen(x.id, 'user');
+  assert.deepEqual(s.app.worker.status().waiting[x.id], { kind: 'product', by: build.id, title: 'Build: shop', pending: [], hold: 'build', copy: 'ran_main' });
+  assert.equal(s.app.worker.status().waiting[build.id], undefined, 'Build は開き直したタスクを待たない');
+  s.adapter().scripts.push(toolCall('file_write', { path: 'build.txt', content: 'built\n' }), toolCall('task_yield', { reason: 'later' }));
+  assert.equal(await s.app.worker.tick(), 'ran');
+  assert.equal(readFileSync(join(s.root, 'build.txt'), 'utf8'), 'built\n', '動いたのは Build');
+  assert.equal(s.app.tasks.get(x.id)!.status, 'ready', '開き直したタスクは待つ');
+});
