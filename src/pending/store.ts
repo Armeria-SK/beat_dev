@@ -410,6 +410,7 @@ export class PendingStore {
     if (!tool) throw new PendingError('unknown_tool', { tool: input.tool });
     if (tool.replayable === false) throw new PendingError('not_replayable', { tool: input.tool });
     if (tool.preCheck && !input.check) throw new PendingError('check_required', { tool: input.tool });
+    if (input.pushes?.some(p => p.dir === null)) throw new PendingError('push_not_parked');
     if (input.taskId) {
       const same = this.#db.prepare(`SELECT * FROM pending_actions WHERE task_id = ? AND status = 'waiting' AND tool = ? AND input = ? AND cwd = ? AND bind IS ? ORDER BY id LIMIT 1`)
         .get(input.taskId, input.tool, JSON.stringify(input.input), input.cwd, input.bind ?? input.check?.bind ?? null) as PendingRow | undefined;

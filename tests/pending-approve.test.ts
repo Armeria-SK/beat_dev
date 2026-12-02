@@ -472,7 +472,17 @@ function pushRig(t: { after: (fn: () => void) => void }, base?: string, mutate?:
     assert.equal(parked.decidedBy, 'pending', `${command}\n${parked.output.content}`);
     return r.latest();
   };
-  return { r, git, remote, late, park, q: JSON.stringify(remote) };
+  // 承認しても確かめられない push は、積まずにモデルへ返す（build-wait 段 3）
+  const refused = async (command: string, ctx: ToolContext = { ...r.ctx, project: project ??= r.project() }) => {
+    const count = () => (r.db.prepare('SELECT COUNT(*) AS n FROM pending_actions').get() as { n: number }).n;
+    const before = count();
+    const out = await r.call('shell_run', { command }, ctx);
+    assert.equal(out.decision, 'deny', `${command}\n${out.output.content}`);
+    assert.equal(out.output.isError, true, command);
+    assert.match(out.output.content, /^Not run and not parked: .*Send `git push` on its own as one command/su, command);
+    assert.equal(count(), before, `${command}: Pending に積まない`);
+  };
+  return { r, git, remote, late, park, refused, q: JSON.stringify(remote) };
 }
 
 const AND = WINDOWS ? '; ' : ' && ';
@@ -692,13 +702,9 @@ for (const [name, template] of [
   ] as const),
   ['背景で動く push', WINDOWS ? 'Start-Job { git push {U} feature }' : 'git push {U} feature > o.txt 2>&1 &'],
 ] as const) {
-  test(`承認（W1-11 作り直し）: フックを外しうる形は確かめられない（push_unconfirmed）: ${name}`, { skip: !gitAvailable }, async t => {
+  test(`承認（W1-11 作り直し・build-wait 段 3）: フックを外しうる形は確かめられないので、積まずに断る（push_not_parked）: ${name}`, { skip: !gitAvailable }, async t => {
     const p = pushRig(t);
-    const row = await p.park(template.replace('{U}', p.q));
-    p.late('feature');
-    const outcome = await p.r.approve(row.id);
-    assert.equal(outcome.status, 'stale', outcome.output);
-    assert.match(outcome.output ?? '', /could not confirm what the push would send/u);
+    await p.refused(template.replace('{U}', p.q));
     assert.equal(remoteRefs(p.remote), '');
   });
 }
@@ -757,26 +763,20 @@ for (const [name, template] of [
   ['http-push', 'git http-push https://example.invalid/r.git feature'],
   ['send-email', 'git send-email --to=a@example.invalid HEAD~1'],
 ] as const) {
-  test(`承認（W1-11 作り直し）: pre-push を動かさない git の送りは確かめられない（push_unconfirmed）: ${name}`, { skip: !gitAvailable }, async t => {
+  test(`承認（W1-11 作り直し・build-wait 段 3）: pre-push を動かさない git の送りは確かめられないので、積まずに断る（push_not_parked）: ${name}`, { skip: !gitAvailable }, async t => {
     const p = pushRig(t);
     writeRoot(p.r, 'X-Y', p.git('rev-parse', 'HEAD'));
-    const row = await p.park(template.replace('{U}', p.q));
-    const outcome = await p.r.approve(row.id);
-    assert.equal(outcome.status, 'stale', outcome.output);
-    assert.match(outcome.output ?? '', /could not confirm what the push would send/u);
+    await p.refused(template.replace('{U}', p.q));
     assert.equal(remoteRefs(p.remote), '');
   });
 }
 
-test('承認（W1-11 作り直し）: commit と push を 1 つの行にすると確かめられず、何も動かない。push だけを頼み直せば送れる', { skip: !gitAvailable }, async t => {
+test('承認（W1-11 作り直し・build-wait 段 3）: commit と push を 1 つの行にすると確かめられないので積まず、何も動かない。push だけを頼み直せば送れる', { skip: !gitAvailable }, async t => {
   const p = pushRig(t);
   p.git('config', 'user.name', 't');
   p.git('config', 'user.email', 't@example.invalid');
   writeFileSync(join(p.r.ws, 'work.txt'), 'new work');
-  const row = await p.park(`git add work.txt${AND}git commit -q -m work${AND}git push ${p.q} side`);
-  const outcome = await p.r.approve(row.id);
-  assert.equal(outcome.status, 'stale', outcome.output);
-  assert.match(outcome.output ?? '', /could not confirm what the push would send/u);
+  await p.refused(`git add work.txt${AND}git commit -q -m work${AND}git push ${p.q} side`);
   assert.equal(p.git('log', '-1', '--format=%s'), 'first');
   p.git('add', 'work.txt');
   p.git('commit', '-q', '-m', 'work');
@@ -784,6 +784,28 @@ test('承認（W1-11 作り直し）: commit と push を 1 つの行にする�
   const again = await p.park(`git push ${p.q} side`);
   assert.equal((await p.r.approve(again.id)).status, 'ran');
   assert.match(remoteRefs(p.remote), /refs\/heads\/side/u);
+});
+
+test('build-wait P3: 本物の形（push のあとに if ($?) { gh pr create } / && gh pr create）は積まずに「git push だけを 1 つのコマンドで」と返す。push だけを頼み直せば積まれ、承認で送れる', { skip: !gitAvailable }, async t => {
+  const p = pushRig(t);
+  await p.refused(WINDOWS ? `git push -u ${p.q} feature; if ($?) { gh pr create --fill }` : `git push -u ${p.q} feature && gh pr create --fill`);
+  assert.equal(remoteRefs(p.remote), '');
+  const row = await p.park(`git push -u ${p.q} feature`);
+  const outcome = await p.r.approve(row.id);
+  assert.equal(outcome.status, 'ran', outcome.output);
+  assert.match(remoteRefs(p.remote), /refs\/heads\/feature/u);
+});
+
+test('build-wait P3 の対照: 前の版で積まれた、確かめられない push の行（pushed が unconfirmed:）は、承認しても今までどおり動かず stale', { skip: !gitAvailable }, async t => {
+  const p = pushRig(t);
+  const row = await p.park(`git push ${p.q} feature`);
+  const state = JSON.parse((p.r.db.prepare('SELECT state FROM pending_actions WHERE id = ?').get(row.id) as { state: string }).state) as { pushed?: string };
+  assert.ok(state.pushed);
+  p.r.db.prepare('UPDATE pending_actions SET state = ? WHERE id = ?').run(JSON.stringify({ ...state, pushed: `${PUSH_UNCONFIRMED}legacy` }), row.id);
+  const outcome = await p.r.approve(row.id);
+  assert.equal(outcome.status, 'stale', outcome.output);
+  assert.match(outcome.output ?? '', /could not confirm what the push would send/u);
+  assert.equal(remoteRefs(p.remote), '');
 });
 
 const UNPINNED_CASES: Array<[string, string]> = [
@@ -794,13 +816,9 @@ const UNPINNED_CASES: Array<[string, string]> = [
 ];
 
 for (const [name, template] of UNPINNED_CASES) {
-  test(`承認（W1-11 改）: どのリポジトリか決められない git の送りは、何も変わらなくても必ず stale: ${name}`, { skip: !gitAvailable }, async t => {
-    const { r, park, q } = pushRig(t);
-    const row = await park(template.replace('{U}', q));
-    const outcome = await r.approve(row.id);
-    assert.equal(outcome.status, 'stale', outcome.output);
-    assert.match(outcome.output ?? '', /could not confirm what the push would send/u);
-    assert.doesNotMatch(outcome.output ?? '', /commits it would push changed/u);
+  test(`承認（W1-11 改・build-wait 段 3）: どのリポジトリか決められない git の送りは、積まずに断る（push_not_parked）: ${name}`, { skip: !gitAvailable }, async t => {
+    const { refused, q } = pushRig(t);
+    await refused(template.replace('{U}', q));
   });
 }
 
@@ -860,8 +878,8 @@ for (const [name, template] of [
   ['宛先の後ろ', 'git push origin main -o "$(cat notes.txt)"'],
   ['宛先の前', 'git push -o "$(cat notes.txt)" origin main'],
 ] as const) {
-  test(`外へ送る（W1-8 の見落とし）: 記録した宛先への push でも、-o の値が実行時に決まるなら Pending に積み、読むファイルを控える: ${name}`, { skip: !gitAvailable }, async t => {
-    const { r, git, remote } = pushRig(t);
+  test(`外へ送る（W1-8 の見落とし・build-wait 段 3）: 記録した宛先への push でも、-o の値が実行時に決まるなら確かめられないので、積まずに断る: ${name}`, { skip: !gitAvailable }, async t => {
+    const { r, git, remote, refused } = pushRig(t);
     git('remote', 'add', 'origin', remote);
     const projects = new ProjectStore(r.db, r.paths.projects);
     const row = projects.create({ name: 'Recorded', root: r.ws, rootKey: rootKeyOf(r.ws), checkCommand: null, remotes: [{ name: 'origin', url: remote, pushUrl: null }] });
@@ -869,12 +887,8 @@ for (const [name, template] of [
     writeFileSync(join(r.ws, 'notes.txt'), 'owner notes');
     const check = await shellPreCheck({ command: template }, ctx);
     assert.equal(check?.outbound?.kind, 'send', JSON.stringify(check?.outbound));
-    const parked = await r.call('shell_run', { command: template }, ctx);
-    assert.equal(parked.decidedBy, 'pending', parked.output.content);
-    writeFileSync(join(r.ws, 'notes.txt'), 'something else');
-    const outcome = await r.approve(r.latest().id);
-    assert.equal(outcome.status, 'stale', outcome.output);
-    assert.match(outcome.output ?? '', /notes\.txt/u);
+    await refused(template, ctx);
+    assert.equal(remoteRefs(remote), '');
   });
 }
 
