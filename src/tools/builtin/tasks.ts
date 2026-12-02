@@ -172,7 +172,7 @@ export const taskCheckpoint: ToolDef<{ tried: string; result: string; next_actio
 
 export const taskComplete: ToolDef<{ summary: string; notify?: boolean; items?: GateItemInput[] }> = {
   name: 'task_complete',
-  description: 'Finish the task you are working on now. Write the result in summary. If there is nothing to tell the user, notify=false (finish quietly). While tasks you made from this task are unfinished (including ones set to start later with when), this only pauses the task until they finish. If the product has a check command, beat runs it first; when it fails, fix the cause and call this again. For acceptance items this task covers, beat runs the item commands; for the other items pass items: the tag (E-3) of a successful tool call as evidence, or not_done with the reason.',
+  description: 'Finish the task you are working on now. Write the result in summary. If there is nothing to tell the user, notify=false (finish quietly). While tasks you made from this task are unfinished (including ones set to start later with when), this only pauses the task until they finish. If the product has a check command, beat runs it first; when it fails, fix the cause and call this again. For acceptance items this task covers, beat runs the item commands; for the other items pass items: the tag (E-3) of a successful tool call as evidence, or not_done with the reason. not_done is only for items that are not command items: a command item is met only when its command passes.',
   input: Type.Object({
     summary: Type.String({ minLength: 1, maxLength: 4000 }),
     notify: Type.Optional(Type.Boolean()),

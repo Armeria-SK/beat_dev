@@ -303,6 +303,7 @@ test('3-2-s Build: 一覧が無くても Build でき、空の v1 と acceptance
   assert.equal(languageName('en'), 'English');
   assert.match(BUILD_BODY(null), /mesh_read\("plan\.md"\).*mesh_read\("acceptance\.json"\)/u);
   assert.doesNotMatch(BUILD_BODY(null), /Owner-facing/u);
+  assert.match(BUILD_BODY(null), /Do not create a task only to wait: .*call task_complete and beat waits for them/u, 'build-wait P1: no waiting child tasks');
   const doc = JSON.parse(readFileSync(join(s.paths.projects, shop.id, 'acceptance.json'), 'utf8')) as AcceptanceDoc;
   assert.deepEqual({ version: doc.version, items: doc.items, notDoing: doc.notDoing, language: doc.language }, { version: 1, items: [], notDoing: [], language: 'ja' });
   assert.equal(s.app.acceptance.verifyFrozen(shop.id), 'ok');

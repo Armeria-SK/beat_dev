@@ -3,6 +3,7 @@ import { ownerSpeech } from '../../db/conversations.ts';
 import {
   AcceptanceError, askedCards, buildDraft, checkedSource, prepareSpeech, SCAN_BUDGET, type AcceptanceCheck, type ChangeOp, type ChangeOpKind, type ClaimedSource, type Speech,
 } from '../../projects/acceptance.ts';
+import { itemCommandNote } from '../../projects/gate.ts';
 import { CHECK_COMMAND_MAX, languageTagOf } from '../../projects/store.ts';
 import { confirmedPicks } from '../../research/store.ts';
 import { languageOf } from '../../shared/language.ts';
@@ -61,6 +62,7 @@ function changeOf(entry: ChangeEntry, speech: Speech): ChangeOp {
 export const acceptanceChange: ToolDef<Static<typeof CHANGE_INPUT>> = {
   name: 'acceptance_change',
   description: "Propose changes to the locked acceptance list; nothing changes until the owner approves. Write in the owner-facing documents language and pass its tag as language. op: add, change (id) or remove (id). result: one checkable result, not how to build it. quote: the owner's words copied verbatim (never translate or paraphrase); omit when you add it. check: command (with command) that succeeds only when the item holds, whenever possible; else look or read.",
+  describe: config => `${acceptanceChange.description} ${itemCommandNote(config)}`,
   input: CHANGE_INPUT,
   effect: 'meta',
   allowedIn: ['chat'],
@@ -99,6 +101,7 @@ function unconfirmedText(changed: Partial<Record<string, number>>): string {
 export const acceptanceWrite: ToolDef<Static<typeof INPUT>> = {
   name: 'acceptance_write',
   description: "Replace this conversation's draft acceptance list (owner-facing documents language): one checkable result per item, not how to build it. source: owner_words with quote (the owner's exact words; never translate) or ai_added. An option picked on an ask_owner card is owner_choice with the card's question and that option (typed text stays owner_words). check: a command that succeeds only when the item holds, whenever possible; else look or read (keep these few; split mixed items). notDoing: what the owner ruled out. Quotes are checked against what the owner said in this product's conversations.",
+  describe: config => `${acceptanceWrite.description} ${itemCommandNote(config)}`,
   input: INPUT,
   effect: 'meta',
   allowedIn: ['chat'],
