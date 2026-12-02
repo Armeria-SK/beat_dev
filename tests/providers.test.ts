@@ -230,11 +230,30 @@ test('Anthropic: 開いたストリームの中の error イベントは、型�
   const server = await failWith('api_error');
   assert.equal(server.kind, 'provider_error'); assert.equal(server.retryable, true); assert.equal(server.status, 500);
   const rate = await failWith('rate_limit_error');
-  assert.equal(rate.kind, 'rate_limit');
+  assert.equal(rate.kind, 'rate_limit'); assert.equal(rate.retryable, true); assert.equal(rate.status, 429);
   const unknown = await failWith('something_new_error');
   assert.equal(unknown.kind, 'provider_error'); assert.equal(unknown.retryable, true);
   const bad = await failWith('invalid_request_error');
   assert.equal(bad.kind, 'provider_error'); assert.equal(bad.retryable, false);
+});
+
+test('Anthropic: ストリームの中の error の data が中身だけ・JSON でない・型名が素のオブジェクトの名前でも、数の状態で分ける', async () => {
+  const started = { type: 'message_start', message: { id: 'msg', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } };
+  const failWithData = async (data: string) => {
+    const body = `event: message_start\ndata: ${JSON.stringify(started)}\n\nevent: error\ndata: ${data}\n\n`;
+    const fetchImpl = (async () => new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })) as unknown as typeof fetch;
+    return rejection(collect(new AnthropicAdapter(anthropicProvider, { ANTHROPIC_API_KEY: 'k' }, fetchImpl).stream(request(model()))));
+  };
+  const bare = await failWithData(JSON.stringify({ type: 'overloaded_error', message: 'busy' }));
+  assert.equal(bare.kind, 'provider_error'); assert.equal(bare.retryable, true); assert.equal(bare.status, 529);
+  const bareBad = await failWithData(JSON.stringify({ type: 'invalid_request_error', message: 'bad' }));
+  assert.equal(bareBad.retryable, false); assert.equal(bareBad.status, 400);
+  const plain = await failWithData('not json at all');
+  assert.equal(plain.kind, 'provider_error'); assert.equal(plain.retryable, true); assert.equal(plain.status, 500);
+  for (const name of ['constructor', 'toString', '__proto__']) {
+    const odd = await failWithData(JSON.stringify({ type: 'error', error: { type: name, message: 'odd' } }));
+    assert.equal(odd.status, 500, name); assert.equal(odd.retryable, true, name);
+  }
 });
 
 test('Anthropic: probe は max_input_tokens を上限として使う', async () => {

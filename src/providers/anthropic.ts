@@ -142,7 +142,8 @@ export function classifyAnthropicError(error: unknown, signal: AbortSignal, secr
     // 本文はふつう { type: 'error', error: { type, message } }。中身だけのときはそれ自体を読む
     const detail: { type?: string; message?: string } | undefined = typeof body === 'object' && body ? body.error ?? body as { type?: string; message?: string } : undefined;
     // 状態が無い APIError は、SDK がストリームの中の error イベント（HTTP の状態は 200 のまま）から作ったもの。型を HTTP で返すときの状態に置き換える
-    const status = typeof error.status === 'number' ? error.status : STREAM_ERROR_STATUS[detail?.type ?? ''] ?? 500;
+    const type = detail?.type ?? '';
+    const status = typeof error.status === 'number' ? error.status : Object.hasOwn(STREAM_ERROR_STATUS, type) ? STREAM_ERROR_STATUS[type]! : 500;
     const raw: unknown = error.error;
     const message = detail?.message ?? (typeof raw === 'string' ? raw : undefined) ?? error.message ?? '';
     if (status === 529 || detail?.type === 'overloaded_error') {
