@@ -690,3 +690,109 @@ test('3-3-s acceptance_change（札の答え）: 札が開いている間に持�
   assert.deepEqual(ops.map(op => op.source.kind), ['owner_words', 'owner_words', 'ai_added']);
   assert.deepEqual(ops[2]!.source, { kind: 'ai_added', claimed: 'owner_words', reason: 'not_found', quote: 'Expire after one day' });
 });
+
+const taskCount = (s: Awaited<ReturnType<typeof setup>>, id: string) => (s.app.db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE project_id = ?').get(id) as { n: number }).n;
+const approveBuild = async (s: Awaited<ReturnType<typeof setup>>, id: string, changeId: string, over: Record<string, unknown> = {}) =>
+  s.json(`/api/projects/${id}/build`, 'POST', { planHash: (await s.plan(id)).hash, acceptanceHash: (await s.list(id)).acceptance.hash, conversationId: planChat(s.app, id), changeId, ...over });
+
+test('build-wait 8: 案が承認待ちのあいだ、一覧の口は案を当てた版（proposed）を返し、Before you build の数も案の版で数える。古い案には proposed が無い', async t => {
+  const s = await setup(t);
+  const shop = await s.frozen();
+  assert.equal((await s.list(shop.id)).acceptance.proposed, null, '案が無ければ null');
+  await s.propose(shop.id, uuid(2), 'change', { changes: [
+    { op: 'add', result: 'Share links expire', source: 'ai_added', check: 'look' },
+    { op: 'remove', id: 'A-3', source: 'ai_added' },
+  ] });
+  const listed = await s.list(shop.id);
+  assert.equal(listed.acceptance.version, 1, '一覧そのものは承認まで v1');
+  assert.equal(listed.acceptance.proposed.version, 2);
+  assert.deepEqual(listed.acceptance.proposed.items.filter((i: { removedIn: number | null }) => i.removedIn === null).map((i: { id: string }) => i.id), ['A-1', 'A-2', 'A-4']);
+  assert.deepEqual({ ai: listed.coverage.ai_added, byHand: listed.coverage.by_hand }, { ai: 3, byHand: 1 }, '数は案の版（A-3 を外し、目で見る A-4 を足した）');
+  s.app.acceptance.applyOwnerDecision(shop.id, [{ op: 'add', item: { result: 'Answered', check: { kind: 'look' } }, source: { kind: 'owner_edit' } }], 'question');
+  assert.equal((await s.list(shop.id)).acceptance.proposed, null, '古い版に向けた案は当てない');
+});
+
+test('build-wait 8: 「変更を承認して Build」は、Approve と同じ口で案を承認してから、新しい版の変わった項目で Build を始める', async t => {
+  const s = await setup(t);
+  const shop = await s.frozen();
+  s.app.db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(shop.task.id);
+  await s.propose(shop.id, uuid(2), 'change', { changes: [
+    { op: 'add', result: 'Share links expire', source: 'ai_added', check: 'look' },
+    { op: 'change', id: 'A-2', result: 'Files are listed oldest first', source: 'ai_added', check: 'command', command: 'npm test -- order' },
+  ] });
+  const cid = String(s.rows(shop.id).at(-1)!.id);
+  const before = taskCount(s, shop.id);
+  const built = await approveBuild(s, shop.id, cid);
+  assert.equal(built.status, 201, JSON.stringify(built.body));
+  assert.equal(built.body.version, 2, 'Build は承認した版で動く');
+  assert.deepEqual(JSON.parse(built.body.task.acceptance_items), ['A-2', 'A-4']);
+  assert.equal(s.rows(shop.id).at(-1)!.status, 'approved');
+  assert.equal(s.app.acceptance.latest(shop.id)!.source, 'change');
+  assert.equal(s.file(shop.id).version, 2);
+  assert.equal(taskCount(s, shop.id), before + 1);
+  const after = (await s.list(shop.id)).acceptance;
+  assert.deepEqual({ change: after.change, proposed: after.proposed, open: after.open_build_task_id }, { change: null, proposed: null, open: built.body.task.id });
+  assert.ok(s.events.some(e => e.type === 'acceptance.changed' && e.projectId === shop.id && e.version === 2));
+});
+
+test('build-wait 8: 承認できなければ Build を始めない（古い案は 409 acceptance.stale、決めた案は 409 acceptance.not_pending、無い案は 404）。理由はそのまま返る', async t => {
+  const s = await setup(t);
+  const shop = await s.frozen();
+  s.app.db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(shop.task.id);
+  await s.propose(shop.id, uuid(2), 'change', { changes: [{ op: 'add', result: 'Two', source: 'ai_added', check: 'look' }] });
+  const rejected = String(s.rows(shop.id).at(-1)!.id);
+  await s.json(`/api/projects/${shop.id}/acceptance/changes/${rejected}/reject`, 'POST', {});
+  const count = taskCount(s, shop.id);
+  const notPending = await approveBuild(s, shop.id, rejected);
+  assert.equal(notPending.status, 409);
+  assert.equal(notPending.body.code, 'acceptance.not_pending');
+  const missing = await approveBuild(s, shop.id, 'nope');
+  assert.equal(missing.status, 404);
+  assert.equal(missing.body.code, 'acceptance.no_change');
+
+  await s.propose(shop.id, uuid(2), 'change', { changes: [{ op: 'add', result: 'Three', source: 'ai_added', check: 'look' }] });
+  const stale = String(s.rows(shop.id).at(-1)!.id);
+  s.app.acceptance.applyOwnerDecision(shop.id, [{ op: 'add', item: { result: 'Answered', check: { kind: 'look' } }, source: { kind: 'owner_edit' } }], 'question');
+  const late = await approveBuild(s, shop.id, stale);
+  assert.equal(late.status, 409);
+  assert.equal(late.body.code, 'acceptance.stale');
+  assert.equal(s.app.acceptance.latest(shop.id)!.version, 2, '版は Answered の分だけ');
+  assert.equal(taskCount(s, shop.id), count, 'どの断りでも Build のタスクはできない');
+});
+
+test('build-wait 8: Build を始められないと先に分かるとき（計画か一覧が変わった・Build が動いている・案を当てても作るものが無い）は、案を承認しない', async t => {
+  const s = await setup(t);
+  const shop = await s.frozen();
+  await s.propose(shop.id, uuid(2), 'change', { changes: [{ op: 'add', result: 'Share links expire', source: 'ai_added', check: 'look' }] });
+  const cid = String(s.rows(shop.id).at(-1)!.id);
+  const running = await approveBuild(s, shop.id, cid);
+  assert.equal(running.status, 409);
+  assert.equal(running.body.code, 'build.running');
+  s.app.db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(shop.task.id);
+  const changed = await approveBuild(s, shop.id, cid, { acceptanceHash: 'not-what-was-shown' });
+  assert.equal(changed.status, 409);
+  assert.equal(changed.body.code, 'build.changed');
+  assert.equal(s.rows(shop.id).at(-1)!.status, 'pending');
+  assert.equal(s.versionCount(shop.id), 1);
+
+  await s.propose(shop.id, uuid(2), 'change', { changes: [{ op: 'remove', id: 'A-3', source: 'ai_added' }] });
+  const removeOnly = String(s.rows(shop.id).at(-1)!.id);
+  const nothing = await approveBuild(s, shop.id, removeOnly);
+  assert.equal(nothing.status, 409);
+  assert.equal(nothing.body.code, 'build.frozen', '外すだけの案では作るものが無い');
+  assert.equal(s.rows(shop.id).at(-1)!.status, 'pending');
+  assert.equal(s.versionCount(shop.id), 1);
+});
+
+test('build-wait 8: 承認して Build でも、Approve と同じ後始末をする（別の言語の案なら自動の製品の doc_language が移り、project.changed が流れる）', async t => {
+  const s = await setup(t);
+  const auto = await s.frozen('auto');
+  s.app.db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(auto.task.id);
+  await s.propose(auto.id, uuid(2), 'change', { changes: [{ op: 'add', result: '共有リンクは期限で切れる', source: 'ai_added', check: 'look' }], language: 'ja' });
+  const from = s.events.length;
+  const built = await approveBuild(s, auto.id, String(s.rows(auto.id).at(-1)!.id));
+  assert.equal(built.status, 201, JSON.stringify(built.body));
+  assert.equal(s.app.projects.get(auto.id)!.doc_language, 'ja');
+  assert.ok(s.events.slice(from).some(e => e.type === 'project.changed' && e.projectId === auto.id && e.change === 'updated'), 'decided() の知らせ');
+  assert.ok(s.events.slice(from).some(e => e.type === 'acceptance.changed' && e.projectId === auto.id && e.version === 2));
+});
