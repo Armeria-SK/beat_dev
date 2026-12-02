@@ -178,6 +178,14 @@ test('記録の形: 8,000 文字の切れ目をまたぐ鍵は、決めたあと
   });
   s.store.reject(kept.id);
   assert.ok(s.store.view(kept.id)!.preview[0]!.text.endsWith(heldMark('env ANTHROPIC_API_KEY')));
+  // rest が切れていなければ、待ちの下見が切れていても、rest の頭の部分と同じ文字で終わる文には印を付けない（rest の truncated を使う）
+  const restWhole = await s.store.park({
+    tool: 'shell_run', input: { command: 'pwsh ./run.ps1' }, cwd: s.dir, kind: 'judge', reason: 'r',
+    preview: [{ path: 'run.ps1', text: cut, truncated: true, chars: 9000, rest: { text: `echo ${head}`, truncated: false } }],
+    runId: 'r', runKind: 'chat', conversationId: 'c', check: { decision: 'ask', reasons: ['r'] },
+  });
+  s.store.reject(restWhole.id);
+  assert.equal(s.store.view(restWhole.id)!.preview[0]!.text, `echo ${head}`);
   // 切れていない下見の、頭の部分と同じ文字で終わる文には印を付けない
   const whole = await s.park('pwsh ./run.ps1', `echo ${head}`, false);
   s.store.reject(whole.id);
