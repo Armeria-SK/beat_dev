@@ -528,6 +528,7 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
       if (signal.aborted) return cancelled();
       const detail = clean((error as Error).message);
       log(`[WARN] Runtime ${runtimeId} stopped with an error: ${detail}`);
+      if ((error as { reason?: unknown }).reason === 'build_unverified') return fail('provider_error', 'runtime.build_unverified', { detail });
       return fail('provider_error', 'runtime.process', { detail });
     } finally { clearTimeout(graceTimer); }
   };

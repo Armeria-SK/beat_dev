@@ -312,7 +312,10 @@ class CodexSession {
       }
       default:
         if (WARNING_NOTIFICATIONS.has(method)) {
-          if (this.build && !this.turnStarted && BUILD_REFUSING_WARNINGS.has(method) && BUILD_OVERRIDE_IGNORED.test(JSON.stringify(p ?? {}))) this.build.warned ??= safeLabel(method, 40);
+          if (this.build && BUILD_REFUSING_WARNINGS.has(method) && BUILD_OVERRIDE_IGNORED.test(JSON.stringify(p ?? {}))) {
+            this.build.warned ??= safeLabel(method, 40);
+            if (this.turnStarted) this.#buildStop(`Codex said (${this.build.warned}) that it ignored settings beat gives a Build`);
+          }
           this.#log(`[WARN] Codex said (${safeLabel(method)}): ${safeLabel(JSON.stringify(p ?? {}), 300)}`);
           const issue = method === 'windows/worldWritableWarning' ? worldWritableIssue(p) : undefined;
           if (issue && !this.finished) this.queue.push({ type: 'issue', issue });
@@ -666,15 +669,16 @@ export class CodexRuntime implements AgentRuntime {
     if (session.turnStarted) throw new CodexRefused('busy', 'This Codex process already has a reply. Each reply starts its own process');
     session.turnStarted = true;
     const { approvalPolicy, approvalsReviewer, sandboxPolicy } = session.wire;
-    if (!(await session.beatReady(BEAT_READY_TIMEOUT_MS))) {
-      const why = session.build?.foreign !== undefined ? `Codex started an MCP server other than beat's (${session.build.foreign})` : "beat's tools did not connect to Codex";
-      session.fail(`${why}, so the Build was not started`);
-      throw new CodexRefused('config_mismatch', `${why}, so the Build was not started`);
-    }
+    const ready = await session.beatReady(BEAT_READY_TIMEOUT_MS);
     if (session.build?.warned !== undefined) {
       const why = `Codex said (${session.build.warned}) that it ignored settings beat gives a Build, so beat did not start it`;
       session.fail(why);
       throw new CodexRefused('build_unverified', why);
+    }
+    if (!ready) {
+      const why = session.build?.foreign !== undefined ? `Codex started an MCP server other than beat's (${session.build.foreign})` : "beat's tools did not connect to Codex";
+      session.fail(`${why}, so the Build was not started`);
+      throw new CodexRefused('config_mismatch', `${why}, so the Build was not started`);
     }
     try {
       const reply = asRecord(await session.conn.request('turn/start', {

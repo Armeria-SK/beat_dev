@@ -60,6 +60,7 @@ async function connectBeat(config) {
   await beatRpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-codex', version: '0' } });
   const listed = await beatRpc('tools/list', {});
   note({ dir: 'tools', names: listed.result.tools.map(tool => tool.name), url: beat.url });
+  if (flag('late-override-warning')) { setTimeout(() => { notify('configWarning', { summary: 'Codex is ignoring 1 unrecognized configuration setting.\n  session-flags: \eatures.x\ is ignored.', details: null }); mcpStatus('beat', 'ready'); }, 1000); return; }
   if (flag('beat-silent-exit')) { setTimeout(() => process.exit(0), 1500); return; }
   mcpStatus('beat', flag('beat-fails') ? 'failed' : 'ready');
 }
@@ -217,6 +218,10 @@ async function play() {
       break;
     case 'build-other-mcp':
       started(item('mcpToolCall', 'm9', { server: 'node_repl', tool: 'js', arguments: {}, status: 'inProgress' }));
+      await sleep(800); finish();
+      break;
+    case 'build-late-warning':
+      notify('warning', { threadId: THREAD, message: 'Codex is ignoring 1 unrecognized configuration setting.\n  session-flags: \eatures.x\ is ignored.' });
       await sleep(800); finish();
       break;
     case 'build-late-foreign':

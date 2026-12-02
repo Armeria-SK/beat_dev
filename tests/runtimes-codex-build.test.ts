@@ -230,6 +230,14 @@ test('Build: Codex saying it ignored a setting beat gave the thread stops the Bu
   assert.equal(events.at(-1)?.type, 'done');
 });
 
+test('Build: Codex saying it ignored a Build setting while beat waits for its tools still stops the Build before the turn', { timeout: 60_000 }, async t => {
+  const r = buildRig(t, 'build', ['--late-override-warning']);
+  const session = await r.runtime.start(r.request(), { buildTools: r.tools });
+  await assert.rejects(r.runtime.send(session.id, { text: 'x' }), (error: unknown) => error instanceof CodexRefused && error.reason === 'build_unverified');
+  assert.equal(r.requests().filter(message => message.method === 'turn/start').length, 0);
+  await r.runtime.close(session.id);
+});
+
 test('Build: when Codex ends while beat waits for its tools to connect, the wait ends at once', { timeout: 60_000 }, async t => {
   const r = buildRig(t, 'build', ['--beat-silent-exit']);
   const session = await r.runtime.start(r.request(), { buildTools: r.tools });
@@ -251,7 +259,7 @@ test('Build: another MCP server starting, or beat\'s failing, keeps the turn fro
 });
 
 test('Build: Codex using its own shell, writing with its own tool, another MCP server\'s tool, or a late MCP server stops the reply', { timeout: 60_000 }, async t => {
-  for (const scenario of ['build-shell', 'build-own-write', 'build-other-mcp', 'build-late-foreign']) {
+  for (const scenario of ['build-shell', 'build-own-write', 'build-other-mcp', 'build-late-foreign', 'build-late-warning']) {
     const r = buildRig(t, scenario);
     const session = await r.runtime.start(r.request(), { buildTools: r.tools });
     await r.runtime.send(session.id, { text: 'x' });
