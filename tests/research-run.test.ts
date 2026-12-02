@@ -627,8 +627,27 @@ test('言語: 調べる頼みは、持ち主が読む言語（説明の言語、
     await s.settle(label);
     const part = s.app.research.store.parts(s.records()[0]!.id)[0]!;
     const prompt = s.users(part.conversationId)[0]!.content;
-    assert.ok(prompt.includes(`The owner reads ${expected}. Write feature names, details and your final line in ${expected}, even though these instructions and the pages are in another language. Product and library names, URLs and sentences copied from pages stay exactly as they are.`), label);
+    assert.ok(prompt.includes(`The owner reads ${expected}. Write feature names, details and your final line in ${expected}, even though these instructions and the pages are in another language. A feature's term, product and library names, URLs and sentences copied from pages stay in the pages' own words.`), label);
+    assert.match(prompt, /name is a short name a user would recognise \(the same name for the same feature across products\) and term is the words the pages use for it, giving for each product that has it the sentence from its page that contains term\./u, label);
     assert.equal(prompt.match(/The owner reads/gu)!.length, 1, label);
     assert.ok(prompt.indexOf('The owner reads') < prompt.indexOf("The owner's own words"), `${label}: 持ち主の言葉の枠の外`);
   }
+});
+
+test('言語: 持ち主の言語の機能の名前（タグ検索）に、英語のページの言い方（term）を添えて記録すると、2 つのページの抜き書きで定番になり、名前は持ち主の言語のまま', async t => {
+  const s = await researchApp(t, { configure: c => { c.ui.explainLanguage = 'ja'; } });
+  const quote = 'It has Live Markdown preview and Tag search for notes.';
+  s.adapter().scripts.push(reply('Tell me more.'),
+    toolCall('web_search', { query: 'markdown notes app' }),
+    toolCall('web_fetch', { url: ALPHA }),
+    toolCall('web_fetch', { url: BETA }),
+    toolCall('research_record', { kind: 'similar', name: 'Alpha Notes', url: ALPHA }),
+    toolCall('research_record', { kind: 'similar', name: 'Beta App', url: BETA }),
+    toolCall('research_record', { kind: 'feature', name: 'タグ検索', term: 'Tag search', evidence: [{ url: ALPHA, quote }, { url: BETA, quote }] }),
+    toolCall('research_record', { kind: 'feature', name: 'プレビュー', evidence: [{ url: ALPHA, quote }, { url: BETA, quote }] }),
+    reply('記録しました。'));
+  await s.send(1, 'Markdown のメモアプリが欲しい');
+  await s.settle();
+  const features = s.app.research.store.items(s.records()[0]!.id).filter(i => i.kind === 'feature');
+  assert.deepEqual(features.map(f => [f.name_or_label, f.default_checked, f.default_reason]), [['タグ検索', 1, 'standard'], ['プレビュー', 0, null]]);
 });

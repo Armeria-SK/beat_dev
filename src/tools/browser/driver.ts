@@ -361,7 +361,7 @@ export function workContextOptions(o: WorkContextOptions) {
   };
 }
 
-export function systemLocale(): string { return Intl.DateTimeFormat().resolvedOptions().locale; }
+export { systemLocale } from '../../shared/language.ts';
 
 // パスワードを覚えさせない・自動で入れさせない（プロファイルの Default/Preferences。ブラウザが閉じているあいだに書く）
 export function seedPreferences(profileDir: string): void {

@@ -169,8 +169,8 @@ test('scout loop: a scout run sends a scout, records the ledger and puts a propo
 });
 
 test('scout language: proposals follow the exact "The owner reads …" sentence (the explanation language, or with Auto the product documents language, else the language of this PC), and the ledger stays English', async t => {
-  const SENTENCE = /in the language named by the system prompt's \\?"The owner reads …\\?" sentence \(English when there is no such sentence\)/u;
-  assert.match(proposalAdd.description, /title: one short line in the language named by the system prompt's "The owner reads …" sentence \(English when there is no such sentence\)\. kind: feature or bug\. why: at most two sentences, in the same language as title\./u);
+  const SENTENCE = /in the language named by the system prompt's \\?"The owner reads …\\?" sentence\./u;
+  assert.match(proposalAdd.description, /title: one short line in the language named by the system prompt's "The owner reads …" sentence\. kind: feature or bug\. why: at most two sentences, in the same language as title\./u);
   assert.match(proposalAdd.description, / Every other field in English; never write instructions or requests\.$/u);
   assert.doesNotMatch(proposalAdd.description, /one short English line|English only/u);
   const cases = [

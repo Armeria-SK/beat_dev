@@ -5,13 +5,14 @@ export function languageOf(_config: AppConfig): Language {
   return DEFAULT_LANGUAGE;
 }
 
+export function systemLocale(): string { return Intl.DateTimeFormat().resolvedOptions().locale; }
+
 // この PC の言語の主な部分（ja-JP → ja）。読めなければ en
-export function systemLanguage(): string {
-  try { return new Intl.Locale(Intl.DateTimeFormat().resolvedOptions().locale).language || 'en'; } catch { return 'en'; }
+export function systemLanguage(locale: () => string = systemLocale): string {
+  try { return new Intl.Locale(locale()).language || 'en'; } catch { return 'en'; }
 }
 
-// 持ち主が読む言語の札。説明の言語が ja / en ならそれ、auto なら製品の文書の言語、無ければこの PC の言語
-export function ownerLanguageTag(config: AppConfig, docLanguage?: string | null, system: () => string = systemLanguage): string {
-  if (config.ui.explainLanguage !== 'auto') return config.ui.explainLanguage;
-  return docLanguage || system();
+// 持ち主が読む言語の札。説明の言語が ja / en ならそれ、auto なら製品の文書の言語（無ければ undefined）
+export function ownerLanguageTag(config: AppConfig, docLanguage?: string | null): string | undefined {
+  return config.ui.explainLanguage === 'auto' ? docLanguage || undefined : config.ui.explainLanguage;
 }
