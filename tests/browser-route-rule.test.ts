@@ -10,7 +10,7 @@ import { BrowserFailure, PlaywrightBrowser, type WorkContextOptions } from '../s
 import { startEgressProxy, type EgressProxyOptions } from '../src/tools/browser/egress-proxy.ts';
 import { webRuleVerdict, type WebRules } from '../src/tools/browser/route.ts';
 import { BrowserSession } from '../src/tools/browser/session.ts';
-import { browserOpen, browserRead } from '../src/tools/builtin/browser.ts';
+import { browserClick, browserOpen, browserRead, browserScreenshot } from '../src/tools/builtin/browser.ts';
 import type { ToolContext } from '../src/tools/types.ts';
 import { FakeBrowserDriver } from './helpers/fake-browser.ts';
 import { testConfig } from './helpers.ts';
@@ -22,24 +22,29 @@ const RULES: WebRules = {
   denied: host => host === 'denied.example.com' || host.endsWith('.denied.example.com'),
   asked: host => host === 'asked.example.net',
 };
-const verdict = (url: string, over: { mainFrame?: boolean; entryUrl?: string; rules?: WebRules } = {}) =>
-  webRuleVerdict({ url, mainFrame: over.mainFrame ?? true, entryUrl: over.entryUrl, rules: over.rules ?? RULES });
+const verdict = (url: string, over: { mainFrame?: boolean; entryUrl?: string; approvedHost?: string; rules?: WebRules } = {}) =>
+  webRuleVerdict({ url, mainFrame: over.mainFrame ?? true, entryUrl: over.entryUrl, approvedHost: over.approvedHost, rules: over.rules ?? RULES });
 const refused = (url: string, over: Parameters<typeof verdict>[1] = {}): boolean => { const v = verdict(url, over); return !v.allow && v.reason === 'rule'; };
 
-test('純関数: deny のホスト（サブドメインも）への遷移は、入口でも枠でも断る', () => {
+test('純関数: deny のホスト（サブドメインも）への遷移は、入口でも、確かめたホストでも、枠でも断る', () => {
   assert.equal(refused('https://denied.example.com/a'), true);
   assert.equal(refused('https://www.denied.example.com/a?x=1'), true);
   assert.equal(refused('http://denied.example.com/', { entryUrl: 'http://denied.example.com/' }), true);
+  assert.equal(refused('http://denied.example.com/', { approvedHost: 'denied.example.com' }), true);
   assert.equal(refused('https://denied.example.com/frame', { mainFrame: false }), true);
 });
 
-test('純関数: ask のホストへは、goto の最中の main frame で入口と同じホストの中だけ通す（web_fetch の転送と同じ）', () => {
+test('純関数: ask のホストへは main frame で、goto の入口と同じホストか、そのタブで確かめたホストだけ通す', () => {
   assert.equal(verdict('https://asked.example.net/a', { entryUrl: 'https://asked.example.net/a' }).allow, true);
   assert.equal(verdict('https://asked.example.net/login?next=a', { entryUrl: 'https://asked.example.net/a' }).allow, true);
-  // goto のあとの移動（入口なし）・別のホストの入口からのリダイレクト・枠は断る
+  assert.equal(verdict('https://asked.example.net/b', { approvedHost: 'asked.example.net' }).allow, true);
+  // 確かめていない（入口も印もない）・別のホストの入口・別のホストの印・枠は断る
   assert.equal(refused('https://asked.example.net/b'), true);
   assert.equal(refused('https://asked.example.net/b', { entryUrl: 'https://public.example.org/' }), true);
-  assert.equal(refused('https://asked.example.net/b', { mainFrame: false, entryUrl: 'https://asked.example.net/a' }), true);
+  assert.equal(refused('https://asked.example.net/b', { approvedHost: 'public.example.org' }), true);
+  assert.equal(refused('https://asked.example.net/b', { mainFrame: false, entryUrl: 'https://asked.example.net/a', approvedHost: 'asked.example.net' }), true);
+  const both: WebRules = { denied: () => false, asked: host => host.endsWith('.example.net') };
+  assert.equal(refused('https://other.example.net/', { approvedHost: 'asked.example.net', rules: both }), true, 'ほかの ask のホストは断る');
 });
 
 test('純関数: 決まりに当たらないホスト・ループバック・http(s) 以外は見ない', () => {
@@ -54,45 +59,41 @@ test('純関数: 決まりに当たらないホスト・ループバック・htt
 });
 
 // ---- driver の #intercept（偽の Route / Request / Frame / Page） ----
+// 本物の Chrome では、横取りはリダイレクトの 2 歩目から先を呼ばない。ここで試すのはリダイレクトでない遷移（リンク・location 代入・送信）だけ
 
 interface FakePage { on: () => void; url: () => string; opener: () => Promise<FakePage | null>; goto?: (url: string) => Promise<null> }
 type Handler = (route: Route) => Promise<void>;
 
-function rig(rules: (() => WebRules) | undefined, loopback?: (url: string) => boolean) {
+function rig(rules: (() => WebRules) | undefined, loopback?: (url: string) => boolean, sendGuard?: 'attended' | 'unattended') {
   let handler: Handler | undefined;
   const context = { on: () => {}, route: async (_pattern: string, fn: Handler) => { handler = fn; }, pages: () => [] as Page[] } as unknown as BrowserContext;
-  const browser = new PlaywrightBrowser(context, () => [], loopback, undefined, rules);
+  const browser = new PlaywrightBrowser(context, () => [], loopback, sendGuard, rules);
   const log: string[] = [];
   const page = (url: string): FakePage => ({ on: () => {}, url: () => url, opener: async () => null });
-  const route = (target: FakePage, url: string, over: { redirectedFrom?: string; navigation?: boolean; main?: boolean } = {}): Route => {
+  const route = (target: FakePage, url: string, over: { navigation?: boolean; main?: boolean; method?: string } = {}): Route => {
     const frame = { parentFrame: () => (over.main === false ? {} : null), page: () => target, url: () => target.url() };
-    const request = {
-      url: () => url, method: () => 'GET', isNavigationRequest: () => over.navigation !== false, frame: () => frame,
-      redirectedFrom: () => (over.redirectedFrom === undefined ? null : { url: () => over.redirectedFrom }),
-    };
+    const request = { url: () => url, method: () => over.method ?? 'GET', isNavigationRequest: () => over.navigation !== false, frame: () => frame, redirectedFrom: () => null };
     return { request: () => request, continue: async () => { log.push('continue'); }, abort: async (code?: string) => { log.push(`abort:${code}`); } } as unknown as Route;
   };
   const fire = async (target: FakePage, url: string, over: Parameters<typeof route>[2] = {}) => { await handler!(route(target, url, over)); const last = log.at(-1); log.length = 0; return last; };
   return { browser, page, fire, install: () => browser.install() };
 }
 
-test('driver: ページからの移動・リダイレクトで deny のホストへ行くと abort し、refusal に rule が入る。枠の遷移も断る', async () => {
+test('driver: ページからの移動で deny のホストへ行くと abort し、refusal に rule と行き先のホストが入る。枠の遷移も断る', async () => {
   const r = rig(() => RULES);
   await r.install();
   const tab = r.page('https://public.example.org/page');
   const wrapper = r.browser.wrap(tab as unknown as Page);
-  assert.equal(await r.fire(tab, 'https://denied.example.com/a'), 'abort:blockedbyclient');
+  assert.equal(await r.fire(tab, 'https://www.denied.example.com/a'), 'abort:blockedbyclient');
   assert.equal(wrapper.lastRefusal(), 'rule');
-  wrapper.refusal = undefined;
-  assert.equal(await r.fire(tab, 'https://denied.example.com/a', { redirectedFrom: 'https://public.example.org/go' }), 'abort:blockedbyclient');
-  assert.equal(wrapper.lastRefusal(), 'rule');
+  assert.equal(wrapper.lastRefusalHost(), 'www.denied.example.com');
   assert.equal(await r.fire(tab, 'https://denied.example.com/frame', { main: false }), 'abort:blockedbyclient');
-  // 部品の読み込みは遷移ではないので見ない
+  // 部品の読み込みは遷移ではないので見ない（deny のホストは中継が断る）
   assert.equal(await r.fire(tab, 'https://denied.example.com/img.png', { navigation: false }), 'continue');
   assert.equal(await r.fire(tab, 'https://public.example.org/b'), 'continue');
 });
 
-test('driver: 開発サーバー（ループバック）のページからのリンク・リダイレクトでも、deny・ask のホストへは出られない', async () => {
+test('driver: 開発サーバー（ループバック）のページからのリンクでも、deny・ask のホストへは出られない', async () => {
   const r = rig(() => RULES, url => url.startsWith('http://localhost:5173/'));
   await r.install();
   const tab = r.page('http://localhost:5173/');
@@ -100,11 +101,10 @@ test('driver: 開発サーバー（ループバック）のページからのリ
   assert.equal(await r.fire(tab, 'https://denied.example.com/a'), 'abort:blockedbyclient');
   assert.equal(wrapper.lastRefusal(), 'rule');
   assert.equal(await r.fire(tab, 'https://asked.example.net/a'), 'abort:blockedbyclient');
-  assert.equal(await r.fire(tab, 'https://asked.example.net/a', { redirectedFrom: 'http://localhost:5173/out' }), 'abort:blockedbyclient');
   assert.equal(await r.fire(tab, 'http://localhost:5173/next'), 'continue');
 });
 
-test('driver: ask のホストは goto の入口と同じホストの中だけ通し、goto が終わったあとの移動は断る（blocked_rule の失敗になる）', async () => {
+test('driver: ask のホストは goto の最中は入口と同じホストだけ通す。goto の失敗は blocked_rule（ホストつき）。印が無ければ goto のあとの移動は断る', async () => {
   const r = rig(() => RULES);
   await r.install();
   const tab = r.page('about:blank');
@@ -112,21 +112,49 @@ test('driver: ask のホストは goto の入口と同じホストの中だけ�
   const results: string[] = [];
   tab.goto = async url => {
     results.push((await r.fire(tab, url)) ?? '');
-    results.push((await r.fire(tab, 'https://asked.example.net/login', { redirectedFrom: url })) ?? '');
+    results.push((await r.fire(tab, 'https://asked.example.net/login')) ?? '');
     return null;
   };
   await wrapper.goto('https://asked.example.net/a', 1000);
   assert.deepEqual(results, ['continue', 'continue']);
-  // 公開のページの入口から ask のホストへリダイレクト → goto の失敗として blocked_rule
+  // 公開のページの入口を開いている最中に、ページが ask のホストへ移る（location 代入）→ goto の失敗として blocked_rule
   tab.goto = async url => {
     assert.equal(await r.fire(tab, url), 'continue');
-    assert.equal(await r.fire(tab, 'https://asked.example.net/a', { redirectedFrom: url }), 'abort:blockedbyclient');
+    assert.equal(await r.fire(tab, 'https://asked.example.net/a'), 'abort:blockedbyclient');
     throw new Error('net::ERR_BLOCKED_BY_CLIENT');
   };
-  await assert.rejects(wrapper.goto('https://public.example.org/go', 1000), (e: unknown) => e instanceof BrowserFailure && e.code === 'blocked' && e.key === 'browser.blocked_rule');
-  // goto のあとは入口が残らない: 同じ ask のホストの中の移動（クリックなど）も断る
+  await assert.rejects(wrapper.goto('https://public.example.org/go', 1000), (e: unknown) => e instanceof BrowserFailure && e.code === 'blocked' && e.key === 'browser.blocked_rule' && e.params.host === 'asked.example.net');
   tab.url = () => 'https://asked.example.net/a';
   assert.equal(await r.fire(tab, 'https://asked.example.net/b'), 'abort:blockedbyclient');
+});
+
+test('driver: 持ち主が確かめた ask のホスト（approveHost）の中は、goto のあとも同じホストのリンク・承認された送信が通る。ほかの ask のホストは断る。次の goto で印は消える', async () => {
+  const r = rig(() => RULES, undefined, 'attended');
+  await r.install();
+  const tab = r.page('https://asked.example.net/a');
+  const wrapper = r.browser.wrap(tab as unknown as Page);
+  wrapper.approveHost('asked.example.net');
+  assert.equal(await r.fire(tab, 'https://asked.example.net/b'), 'continue');
+  wrapper.permitSubmits('any');
+  assert.equal(await r.fire(tab, 'https://asked.example.net/search', { method: 'POST' }), 'continue');
+  wrapper.permitSubmits(undefined);
+  assert.equal(await r.fire(tab, 'https://other-asked.example.net/'), 'continue', 'ask に当たらないホストは見ない');
+  assert.equal(await r.fire(tab, 'https://denied.example.com/'), 'abort:blockedbyclient');
+  assert.equal(await r.fire(tab, 'https://asked.example.net/frame', { main: false }), 'abort:blockedbyclient');
+  tab.goto = async () => null;
+  await wrapper.goto('https://public.example.org/', 1000);
+  assert.equal(await r.fire(tab, 'https://asked.example.net/b'), 'abort:blockedbyclient', 'goto の始めに印が消える');
+});
+
+test('driver: 確かめた ask のホストの印があっても、別の ask のホストへの移動は断る', async () => {
+  const r = rig(() => ({ denied: () => false, asked: host => host.endsWith('.example.net') }));
+  await r.install();
+  const tab = r.page('https://asked.example.net/a');
+  const wrapper = r.browser.wrap(tab as unknown as Page);
+  wrapper.approveHost('asked.example.net');
+  assert.equal(await r.fire(tab, 'https://asked.example.net/b'), 'continue');
+  assert.equal(await r.fire(tab, 'https://other.example.net/'), 'abort:blockedbyclient');
+  assert.equal(wrapper.lastRefusalHost(), 'other.example.net');
 });
 
 test('driver: 決まりは遷移のたびに読む。読めずに例外なら断る。決まりの関数が無い（ログイン用の窓）なら働かない', async () => {
@@ -274,14 +302,13 @@ function toolRig(t: { after: (fn: () => void | Promise<void>) => void }) {
 
 test('browser_open: 入口のリダイレクトで deny・ask のホストに着いたら、中身を返さずタブも閉じる（blocked_rule）', async t => {
   const r = toolRig(t);
-  const blockedRule = toolText(languageOf(r.config), 'browser.blocked_rule');
   r.driver.site('https://public.example.org/to-denied', { title: 'T', text: 'DENIED-BODY', finalUrl: 'https://denied.example.com/x' });
   r.driver.site('https://public.example.org/to-asked', { title: 'T', text: 'ASKED-BODY', finalUrl: 'https://asked.example.net/x' });
-  for (const [url, body] of [['https://public.example.org/to-denied', 'DENIED-BODY'], ['https://public.example.org/to-asked', 'ASKED-BODY']] as const) {
+  for (const [url, body, host] of [['https://public.example.org/to-denied', 'DENIED-BODY', 'denied.example.com'], ['https://public.example.org/to-asked', 'ASKED-BODY', 'asked.example.net']] as const) {
     const out = await browserOpen.execute({ url }, r.ctx());
     assert.equal(out.isError, true, url);
     assert.ok(!out.content.includes(body), url);
-    assert.ok(out.content.includes(blockedRule), url);
+    assert.ok(out.content.includes(toolText(languageOf(r.config), 'browser.blocked_rule', { host })), `${url}: 着いたホストを名指しする`);
     assert.equal(r.session.tabCount('c1'), 0, url);
   }
 });
@@ -292,6 +319,7 @@ test('browser_open: 持ち主が確かめた ask のホストの入口（同じ�
   const opened = await browserOpen.execute({ url: 'https://asked.example.net/a' }, r.ctx());
   assert.notEqual(opened.isError, true);
   assert.ok(opened.content.includes('ASKED-OK'));
+  assert.equal(r.driver.current!.pageList[0]!.approvedHost, 'asked.example.net', 'タブの中の移動の横取りにも確かめたホストを渡す');
   const again = await browserRead.execute({}, r.ctx());
   assert.ok(again.content.includes('ASKED-OK'), '同じホストにいるあいだは読み直せる');
   // 本物では route が見ないリダイレクトで着いた形（偽のブラウザは URL だけ移す）
@@ -315,4 +343,42 @@ test('browser_open: 入口が ask に当たらずに開いたタブは、あと�
   const read = await browserRead.execute({}, r.ctx());
   assert.equal(read.isError, true);
   assert.ok(!read.content.includes('PUBLIC-BODY'));
+});
+
+test('browser_click: 押した遷移を横取りが断ってエラーのページに残ったら、断った理由（blocked_rule とホスト）を返す。次の押しには前の理由が残らない', async t => {
+  const r = toolRig(t);
+  r.config.tools.permissions = { ...r.config.tools.permissions, allow: [...r.config.tools.permissions.allow, 'browser_act(domain:public.example.org)'] };
+  r.driver.site('https://public.example.org/', {
+    title: 'P', text: 'PUBLIC-BODY', snapshot: '- link "Away"\n- button "Stay"',
+    rows: [{ role: 'link', name: 'Away', effect: { refuse: { reason: 'rule', host: 'asked.example.net' } } }, { role: 'button', name: 'Stay' }],
+  });
+  const opened = await browserOpen.execute({ url: 'https://public.example.org/' }, r.ctx());
+  const ref = (name: string): string => new RegExp(`(e\\d+)[^\\n]*${name}`, 'u').exec(opened.content)![1]!;
+  const away = ref('Away');
+  const clicked = await browserClick.execute({ ref: away }, r.ctx());
+  assert.equal(clicked.isError, true);
+  assert.ok(clicked.content.includes(toolText(languageOf(r.config), 'browser.blocked_rule', { host: 'asked.example.net' })), clicked.content);
+  // 開き直して、ふつうに押せる（前の理由で断らない）
+  const again = await browserOpen.execute({ url: 'https://public.example.org/' }, r.ctx());
+  assert.notEqual(again.isError, true);
+  const page = r.driver.current!.pageList.at(-1)!;
+  const ok = await browserClick.execute({ ref: new RegExp('(e\\d+)[^\\n]*Stay', 'u').exec(again.content)![1]! }, r.ctx());
+  assert.notEqual(ok.isError, true, ok.content);
+  assert.equal(page.lastRefusal(), undefined);
+});
+
+test('browser_screenshot: 枠が deny のホスト・確かめていない ask のホストにあれば撮らない。確かめた ask のホスト・決まりに当たらない枠は撮る', async t => {
+  const r = toolRig(t);
+  r.driver.site('https://asked.example.net/a', { title: 'A', text: 'A' });
+  assert.notEqual((await browserOpen.execute({ url: 'https://asked.example.net/a' }, r.ctx())).isError, true);
+  const page = r.driver.current!.pageList[0]!;
+  page.frames = ['https://asked.example.net/embed', 'https://public.example.org/ad', 'about:blank'];
+  assert.notEqual((await browserScreenshot.execute({}, r.ctx())).isError, true);
+  page.frames = ['https://www.denied.example.com/embed'];
+  const denied = await browserScreenshot.execute({}, r.ctx());
+  assert.equal(denied.isError, true);
+  assert.ok(denied.content.includes('www.denied.example.com'));
+  r.config.tools.permissions = { ...r.config.tools.permissions, ask: [...r.config.tools.permissions.ask, 'WebFetch(domain:other-asked.example.net)'] };
+  page.frames = ['https://other-asked.example.net/embed'];
+  assert.equal((await browserScreenshot.execute({}, r.ctx())).isError, true);
 });

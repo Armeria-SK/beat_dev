@@ -104,16 +104,19 @@ export function listedNavigationVerdict(nav: ListedNavigation): RouteVerdict {
 export interface WebRules { denied: (host: string) => boolean; asked: (host: string) => boolean }
 
 export interface RuledNavigation {
-  // 遷移の行き先（枠の遷移の要求の URL。リダイレクトの 1 歩ごとに来る）
+  // 遷移の行き先（枠の遷移の要求の URL。Playwright の横取りはリダイレクトの 2 歩目から先を呼ばないので、リダイレクトの先はここに来ない）
   url: string;
   mainFrame: boolean;
   // browser_open が確かめを済ませた入口の URL。goto の最中の main frame だけ入る
   entryUrl: string | undefined;
+  // そのタブで持ち主が確かめた ask のホスト（browser_open の入口が ask に当たったとき。次の browser_open まで）。main frame だけ入る
+  approvedHost?: string | undefined;
   rules: WebRules;
 }
 
-// browser_open の決まりの確かめは入口の URL しか見ないので、タブの中の遷移（リダイレクト・リンク・location 代入）にも web_fetch と同じ決まりを当てる。
-// deny のホストへは、どの枠の遷移も断る。ask のホストへは、goto の最中の main frame で、入口と同じホスト（持ち主が今確かめたホスト）の中だけ通す（web_fetch の転送と同じ）。
+// browser_open の決まりの確かめは入口の URL しか見ないので、タブの中のリダイレクトでない遷移（リンク・location 代入・meta refresh・送信）にも web_fetch と同じ決まりを当てる。
+// リダイレクトの先は、deny を中継（egress-proxy.ts の denyRule）が、着いたページを道具の assertTabUrl が止める。
+// deny のホストへは、どの枠の遷移も断る。ask のホストへは main frame で、goto の入口と同じホストか、そのタブで確かめたホスト（approvedHost）だけ通す。
 // ループバックの行き先は見ない（web_fetch はループバックを読めない。許しは loopbackVerdict が決める）
 export function webRuleVerdict(nav: RuledNavigation): RouteVerdict {
   let url: URL;
@@ -123,7 +126,9 @@ export function webRuleVerdict(nav: RuledNavigation): RouteVerdict {
   const refuse: RouteVerdict = { allow: false, reason: 'rule' };
   if (nav.rules.denied(host)) return refuse;
   if (!nav.rules.asked(host)) return { allow: true };
-  if (!nav.mainFrame || nav.entryUrl === undefined) return refuse;
+  if (!nav.mainFrame) return refuse;
+  if (nav.approvedHost !== undefined && nav.approvedHost === host) return { allow: true };
+  if (nav.entryUrl === undefined) return refuse;
   try { return new URL(nav.entryUrl).hostname.toLowerCase() === host ? { allow: true } : refuse; } catch { return refuse; }
 }
 

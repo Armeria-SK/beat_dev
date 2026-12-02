@@ -11,10 +11,10 @@ import { redactJsonValue, redactSecrets } from '../../shared/redaction.ts';
 import { browserSitesOf, clickRuleCoversAct, restrictedHost } from '../../config/permissions.ts';
 import type { Language } from '../../config/schema.ts';
 import { actPreview, actRoute, browserActCheck, devServerPage, fieldKind, inspectAct, inspectPress, isSecretField, namedItem, ownDevServer, ownerTextsOf, passwordRefusal, peekTab, rereadTab, secretText, stoppedServerText, TYPE_TEXT_MAX, typedInputRefusal, type ActInput, type ActPick, type Inspected, type NamedTarget } from '../browser/checks.ts';
-import { BrowserFailure, PRESS_KEYS, REFUSAL_KEYS, until, type ActionEvents, type ElementTarget, type PageHandle, type PressKey } from '../browser/driver.ts';
+import { BrowserFailure, PRESS_KEYS, refusalFailure, until, type ActionEvents, type ElementTarget, type PageHandle, type PressKey } from '../browser/driver.ts';
 import { diffLine, elementLine, findText, formatElements, groupLine, markShown, type ElementTable, type ListedElement } from '../browser/elements.ts';
 import { allowedLoopbackUrl, browserPageUrl, deniedLoopbackPorts, grantOf, isLoopbackUrl, type BrowserGrant } from '../browser/loopback.ts';
-import type { SubmitPermit } from '../browser/route.ts';
+import type { SubmitPermit, WebRules } from '../browser/route.ts';
 import type { BrowserApi, BrowserSession, BrowserTab, BrowserTabKind } from '../browser/session.ts';
 import { findBack, openKeyStart, pageText, sentText, TAIL_MARGIN } from '../browser/sent.ts';
 import { siteAllows } from '../browser/sites.ts';
@@ -85,8 +85,11 @@ function assertTabUrl(browser: BrowserSession, api: BrowserApi, tab: BrowserTab,
   }
   // web_fetch の deny・ask の決まり（リダイレクトで着いたページも）。ask のホストは、持ち主が確かめた browser_open の入口のホストだけ
   const host = new URL(url).hostname.toLowerCase();
-  const rules = browser.webRules();
-  if (rules.denied(host) || (rules.asked(host) && tab.askedHost !== host)) throw new BrowserFailure('blocked', 'browser.blocked_rule');
+  if (ruledHost(browser.webRules(), tab, host)) throw new BrowserFailure('blocked', 'browser.blocked_rule', { host });
+}
+
+function ruledHost(rules: WebRules, tab: BrowserTab, host: string): boolean {
+  return rules.denied(host) || (rules.asked(host) && tab.askedHost !== host);
 }
 
 // replay: Pending の承認のあとの再実行。結果はそのままモデルに届かない（末尾だけが知らせになる）ので、番号を「見せた」にしない
@@ -483,8 +486,9 @@ export const browserOpen: ToolDef<{ url: string; tab?: string; width?: number }>
           tab.table = undefined;
           // 入口が ask の決まりに当たる（pipeline が持ち主に確かめた）ときだけ、そのホストを読める印にする
           tab.askedHost = browser.webRules().asked(url.hostname.toLowerCase()) ? url.hostname.toLowerCase() : undefined;
+          tab.page.approveHost(tab.askedHost);
           const refusal = tab.page.lastRefusal();
-          if (refusal !== undefined) throw new BrowserFailure('blocked', REFUSAL_KEYS[refusal]);
+          if (refusal !== undefined) throw refusalFailure(refusal, tab.page.lastRefusalHost?.());
           assertTabUrl(browser, api, tab, tab.page.url());
           return await renderTab(browser, api, tab, language, secrets, { offset: 0, mode: undefined, devServer: url => devServerPage(url, ctx), outputTokens: ctx.outputTokens, replay: info?.approvedOnce === true });
         } catch (thrown) {
@@ -568,6 +572,13 @@ export const browserScreenshot: ToolDef<{ tab?: string }> = {
         const tab = api.tab(input.tab);
         const url = tab.page.url();
         assertTabUrl(browser, api, tab, url);
+        // 枠のリダイレクトは横取りに見えないので、画像に写る枠も web_fetch の決まりで確かめる（本文・表は主フレームだけを読む）
+        const rules = browser.webRules();
+        for (const frameUrl of tab.page.frameUrls?.() ?? []) {
+          let host: string;
+          try { const u = new URL(frameUrl); if ((u.protocol !== 'http:' && u.protocol !== 'https:') || isLoopbackUrl(frameUrl)) continue; host = u.hostname.toLowerCase(); } catch { continue; }
+          if (ruledHost(rules, tab, host)) throw new BrowserFailure('blocked', 'browser.blocked_rule', { host });
+        }
         const png = await until(tab.page.screenshot(), api.signal);
         if (png.length > IMAGE_MAX_BYTES) {
           const size = (n: number): string => n.toLocaleString('en-US');
@@ -641,7 +652,9 @@ async function perform(browser: BrowserSession, api: BrowserApi, found: { tab: B
   }
   try { assertTabUrl(browser, api, tab, tab.page.url()); } catch (thrown) {
     await api.closeTab(tab.id).catch(() => false);
-    throw thrown;
+    // 横取りが遷移を断ってエラーのページに残ったときは、断った理由を返す
+    const refusal = tab.page.lastRefusal();
+    throw refusal !== undefined ? refusalFailure(refusal, tab.page.lastRefusalHost?.()) : thrown;
   }
   // 移動したら、古い表は使わない（同じ URL のままなら、探し直しで守る）
   if (tab.page.url() !== found.pageUrl) tab.table = undefined;
