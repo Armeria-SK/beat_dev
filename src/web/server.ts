@@ -16,7 +16,7 @@ import { readChecklist } from '../tools/builtin/checklist-core.ts';
 import { judgeStats } from '../tools/judge-stats.ts';
 import { judgeOff } from '../tools/pipeline.ts';
 import { searchHistory } from '../memory/history.ts';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { MemoryError, planBooks } from '../memory/store.ts';
 import { httpText } from '../shared/messages/http.ts';
 import { configProblem, domainProblem, HttpProblem, problem, readBody, readJson, requireObject, requireString, Router, sendJson } from './http.ts';
@@ -500,7 +500,7 @@ export function createWebServer(app: App): WebServer {
   router.add('PUT', '/api/settings', async ({ req, res }) => {
     const body = requireObject(await readJson(req));
     let next;
-    try { next = parseConfig(Value.Clone(body.config)); }
+    try { next = parseConfig(Value.Clone(body.config), { dataDir: dirname(app.paths.config) }); }
     catch (error) {
       if (error instanceof ConfigError) throw configProblem(error);
       throw error;

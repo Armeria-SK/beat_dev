@@ -186,8 +186,9 @@ function rewritePermissions(config: Record<string, unknown>, options: LegacyOpti
     if (!rules.includes(rule)) rules.push(rule);
     return true;
   };
-  // permissions の無かった設定は、今までの tools.deny の既定から始める（tools.deny が書いてあれば、下でその中身に置き換わる）
-  if (!had && !Object.hasOwn(tools, 'deny')) for (const p of OLD_DENY_DEFAULT) { add('deny', `file_read(${p})`, 'tools.deny default'); add('deny', `file_write(${p})`, 'tools.deny default'); }
+  // deny の一覧が書かれていなかった設定（permissions ごと無い場合も、permissions はあって deny の鍵だけ無い場合も）は、今までの tools.deny の既定から始める。
+  // 鍵が無ければ読み込みの既定が効くはずのものを、下で shell の deny を足した途端に消さない（tools.deny が書いてあれば、下でその中身に置き換わる。deny: [] は持ち主が既定を外した選びとして残す）
+  if (!Array.isArray(permissions.deny) && !Object.hasOwn(tools, 'deny')) for (const p of OLD_DENY_DEFAULT) { add('deny', `file_read(${p})`, 'tools.deny default'); add('deny', `file_write(${p})`, 'tools.deny default'); }
   const shell = tools.shell;
   if (isObject(shell)) {
     for (const name of ['allow', 'ask', 'deny'] as const) {

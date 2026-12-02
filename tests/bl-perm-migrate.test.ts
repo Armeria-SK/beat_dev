@@ -13,6 +13,7 @@ import { placePath, resolveConfigPath } from '../src/tools/hooks/scope.ts';
 import { lexShell } from '../src/tools/hooks/shell-lex.ts';
 import { compileRules, decideByRules, ruleErrors, type CallFacts } from '../src/tools/permission-rules.ts';
 import { buildPolicy } from '../src/tools/policy.ts';
+import { startApp } from './app-setup.ts';
 import { selfRunRig } from './helpers/self-run-rig.ts';
 import { tempDir, testConfig } from './helpers.ts';
 
@@ -286,4 +287,47 @@ test('A-16 移し替え: 移せなかった deny・ask（今の書き方で語�
   const onlyAllow = storeWith(t, legacyRaw(tools => { tools.shell.allow = ['git "x"']; })).store;
   onlyAllow.load();
   assert.deepEqual(onlyAllow.lost, []);
+});
+
+test('A-16 移し替え: tools.permissions があっても deny の鍵が無ければ、既定（~/.ssh・~/.aws・~/.gnupg）の断りは消えない。deny: [] と書かれていれば、持ち主の選びとして空のまま', t => {
+  const withPermissions = (permissions: Raw, edit: (tools: Raw) => void): Raw => {
+    const raw = legacyRaw(edit);
+    delete raw.tools.deny;
+    raw.tools.permissions = permissions;
+    return raw;
+  };
+  const noDenyKey = storeWith(t, withPermissions({ allow: [] }, tools => { tools.shell.deny = ['rm']; })).store.load();
+  for (const folder of ['.ssh', '.aws', '.gnupg']) {
+    assert.ok(noDenyKey.tools.permissions.deny.includes(`file_read(~/${folder})`), folder);
+    assert.ok(noDenyKey.tools.permissions.deny.includes(`file_write(~/${folder})`), folder);
+  }
+  assert.ok(noDenyKey.tools.permissions.deny.includes('shell_run(rm *)'), '移した deny も入る');
+  const emptyDeny = storeWith(t, withPermissions({ allow: [], deny: [] }, tools => { tools.shell.deny = ['rm']; })).store.load();
+  assert.deepEqual(emptyDeny.tools.permissions.deny, ['shell_run(rm *)'], '空の deny は持ち主が既定を外した選び');
+  const written = storeWith(t, withPermissions({ allow: [], deny: ['file_read(~/mine)'] }, tools => { tools.shell.deny = ['rm']; })).store.load();
+  assert.deepEqual(written.tools.permissions.deny, ['file_read(~/mine)', 'shell_run(rm *)'], '書かれた deny に既定は足さない');
+});
+
+test('A-16 保存: save() も読み込みと同じく、データのフォルダ（設定ファイルのあるフォルダ）から相対の古い tools.deny を数える', t => {
+  const { store, dir } = storeWith(t, legacyRaw());
+  store.load();
+  const next = JSON.parse(JSON.stringify(store.current())) as Raw;
+  next.tools.deny = ['rel/secret'];
+  const saved = store.save(next as AppConfig);
+  const expected = slash(resolveConfigPath('rel/secret', dir));
+  assert.ok(saved.tools.permissions.deny.includes(`file_read(${expected})`), saved.tools.permissions.deny.join('\n'));
+  assert.ok(!saved.tools.permissions.deny.includes('file_read(rel/secret)'));
+  assert.equal(Object.hasOwn(JSON.parse(readFileSync(store.path, 'utf8')).tools, 'deny'), false, '古い鍵は書き戻さない');
+});
+
+test('A-16 保存: 画面の設定の保存（PUT /api/settings）も、古い相対の tools.deny をデータのフォルダから数える', async t => {
+  const s = await startApp(t, {});
+  const body = JSON.parse(JSON.stringify(s.app.config())) as Raw;
+  body.tools.deny = ['rel/secret'];
+  const put = await s.json('/api/settings', 'PUT', { config: body });
+  assert.equal(put.status, 200, JSON.stringify(put.body).slice(0, 300));
+  const expected = slash(resolveConfigPath('rel/secret', dirname(s.paths.config)));
+  const deny = s.app.config().tools.permissions.deny;
+  assert.ok(deny.includes(`file_read(${expected})`), deny.join('\n'));
+  assert.ok(!deny.includes('file_read(rel/secret)'));
 });

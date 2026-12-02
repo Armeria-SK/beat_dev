@@ -399,7 +399,7 @@ export class ConfigStore {
   }
 
   save(config: AppConfig): AppConfig {
-    const parsed = parseConfig(config);
+    const parsed = parseConfig(config, { dataDir: dirname(this.path) });
     if (existsSync(this.path)) {
       try { copyFileSync(this.path, `${this.path}.bak`); } catch { }
     }
