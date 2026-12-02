@@ -7,6 +7,8 @@ import { App } from '../src/app.ts';
 import { defaultConfig } from '../src/config/store.ts';
 import type { ToolCall } from '../src/engine/types.ts';
 import { APP_ROOT, resolvePaths } from '../src/paths.ts';
+import { frozenHash, type AcceptanceDoc, type AcceptanceItem } from '../src/projects/acceptance.ts';
+import { startBuild } from '../src/projects/build.ts';
 import { checkWorkFolder } from '../src/projects/work-folder.ts';
 import type { RuntimeConfig } from '../src/config/schema.ts';
 import { PERMISSIONS, type AgentRuntime, type RuntimeModel, type RuntimeStatus } from '../src/runtimes/types.ts';
@@ -208,7 +210,8 @@ function seedProducts(app: App): void {
   const notes = add('travel-notes', 'Travel notes', null);
   talk(shop.id, 'Add a cart badge', ['Show the number of items on the cart icon.', 'I will add a badge to the header.']);
   talk(shop.id, 'Fix the price rounding', ['Totals are off by one yen.', 'The tax is rounded per line. I will round once at the end.']);
-  talk(shop.id, 'Plan the checkout page', ['What should the checkout page ask for?']);
+  const checkout = talk(shop.id, 'Plan the checkout page', ['What should the checkout page ask for?']);
+  seedPendingChange(app, shop.id, checkout);
   const kyoto = talk(notes.id, 'Outline the Kyoto trip', ['Make an outline for three days in Kyoto.', 'Day 1: east side. Day 2: Arashiyama. Day 3: Fushimi.']);
   seedResearch(app, notes.id, kyoto);
   const tasks = app.tasks;
@@ -224,6 +227,17 @@ function seedProducts(app: App): void {
   memo.update(shop.id, saved.name, { content: 'Run `npm test` before every pull request.\nRun `npm run lint` too.', summary: 'Added the lint step' }, { actor: 'beat', tainted: false });
   memo.save(shop.id, { title: 'Pull requests', content: 'The owner prefers small pull requests: one change per branch, under about 200 lines.' }, { actor: 'owner', tainted: false });
   memo.save(shop.id, { title: 'Payment provider docs', content: 'Unverified: the provider docs say refunds take 5 to 10 days.', summary: 'Noted from the provider docs' }, { actor: 'beat', tainted: true });
+}
+
+// build-wait 8: a built acceptance list (v1) with a change (v1 → v2) awaiting approval, so the Plan pane shows "Approve changes and Start"
+function seedPendingChange(app: App, projectId: string, conversationId: string): void {
+  const plan = app.plans.write(projectId, conversationId, '# Checkout page\n\n## Steps\n1. Ask for the shipping address and the payment.\n', { by: 'owner', tainted: false, conversationId, runId: null });
+  const item = (id: string, result: string, check: AcceptanceItem['check']): AcceptanceItem => ({ id, result, source: { kind: 'ai_added' }, check, state: 'open', evidence: [], changedIn: null, removedIn: null });
+  const draft: AcceptanceDoc = { schema: 1, version: 0, language: 'en', items: [item('A-1', 'The page asks for the shipping address', { kind: 'look' }), item('A-2', 'The total matches the cart', { kind: 'command', command: 'npm test' })], notDoing: [] };
+  app.acceptance.writeDraft(projectId, conversationId, draft);
+  const built = startBuild({ projects: app.projects, plans: app.plans, acceptance: app.acceptance, tasks: app.tasks, language: () => 'en' }, projectId, { planHash: plan.hash, acceptanceHash: frozenHash(draft), conversationId });
+  app.tasks.finish(built.task.id, 'done', 'Built the checkout page.', 'preview');
+  app.acceptance.propose(projectId, [{ op: 'add', item: { result: 'The page also offers bank transfer', check: { kind: 'look' } }, source: { kind: 'ai_added' } }], { language: 'en', conversationId, tainted: false });
 }
 
 // beat R: a finished research list (products) and a libraries record waiting for the owner, for the Plan pane's first stage
