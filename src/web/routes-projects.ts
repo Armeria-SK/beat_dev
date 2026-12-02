@@ -8,7 +8,7 @@ import { settleAwaiting } from '../projects/gate.ts';
 import { DeviationError, readDeviations } from '../projects/deviations.ts';
 import { diffFlags } from '../projects/diff-flags.ts';
 import { markSessionChecked, sessionChecks } from '../projects/session-check.ts';
-import { PlanError, type PlanView } from '../projects/plan.ts';
+import { PlanError, planTitle, type PlanView } from '../projects/plan.ts';
 import { languageOf } from '../shared/language.ts';
 import { readRemotes } from '../projects/remotes.ts';
 import { checkWorkFolder, gitFolder, type WorkFolderContext } from '../projects/work-folder.ts';
@@ -143,13 +143,17 @@ export function registerProjectRoutes(router: Router, app: App): void {
     const chats = app.engine.activeRuns().filter(r => r.kind === 'chat' && r.conversationId === conversationId);
     return { ...view, writing: chats.some(r => r.mode === 'plan'), reviewLocked: chats.length > 0, built_hash: app.plans.builtHash(projectId, conversationId) };
   };
+  const currentPlanOnly = (projectId: string, conversationId: string, n: unknown): void => {
+    if (n !== undefined && n !== app.plans.planNumber(projectId, conversationId)) planned(() => { throw new PlanError('sealed'); });
+  };
+  const buildStatus = (taskId: string | null) => (taskId === null ? null : app.tasks.get(taskId)?.status ?? null);
   const planConversation = (projectId: string, value: unknown): string => {
     if (typeof value !== 'string' || !app.plans.owns(projectId, value)) planned(() => { throw new PlanError('unknown_conversation'); });
     return value as string;
   };
   const planned = <T>(work: () => T): T => {
     try { return work(); } catch (error) {
-      if (error instanceof PlanError) throw domainProblem(error.code === 'changed' || error.code === 'writing' ? 409 : 400, 'plan', error);
+      if (error instanceof PlanError) throw domainProblem(error.code === 'changed' || error.code === 'writing' || error.code === 'sealed' ? 409 : 400, 'plan', error);
       throw error;
     }
   };
@@ -171,7 +175,24 @@ export function registerProjectRoutes(router: Router, app: App): void {
     const project = app.projects.get(params[0]!);
     if (!project) throw problem(404, 'not_found', 'project_missing');
     const conversationId = planConversation(project.id, url.searchParams.get('conversationId'));
-    sendJson(res, 200, { plan: planned(() => planWire(project.id, conversationId)) });
+    const rawN = url.searchParams.get('n');
+    if (rawN !== null && !/^[1-9]\d{0,5}$/u.test(rawN)) throw problem(400, 'invalid_id', 'invalid_id');
+    if (rawN === null || Number(rawN) === app.plans.planNumber(project.id, conversationId)) { sendJson(res, 200, { plan: planned(() => planWire(project.id, conversationId)) }); return; }
+    const old = planned(() => app.plans.viewAt(project.id, conversationId, Number(rawN)));
+    if (!old) throw problem(404, 'not_found', 'item_missing');
+    const { entry, ...view } = old;
+    sendJson(res, 200, { plan: { ...view, writing: false, reviewLocked: true, built_hash: entry.built_hash, n: entry.n, sealed: true, build_task_id: entry.build_task_id, build_status: buildStatus(entry.build_task_id) } });
+  });
+
+  router.add('GET', '/api/projects/:id/plans', ({ res, params, url }) => {
+    const project = app.projects.get(params[0]!);
+    if (!project) throw problem(404, 'not_found', 'project_missing');
+    const conversationId = planConversation(project.id, url.searchParams.get('conversationId'));
+    const past = app.plans.history(project.id, conversationId).map(row => ({ n: row.n, title: row.title, current: false, updated_at: row.updated_at, build_task_id: row.build_task_id, build_status: buildStatus(row.build_task_id) }));
+    const view = planned(() => app.plans.view(project.id, conversationId));
+    const taskId = app.plans.builtHash(project.id, conversationId) === null ? null : app.plans.buildTask(project.id, conversationId);
+    const current = { n: past.length + 1, title: view.content === null ? '' : planTitle(view.content), current: true, updated_at: view.updated_at, build_task_id: taskId, build_status: buildStatus(taskId) };
+    sendJson(res, 200, { plans: [...past, current] });
   });
 
   router.add('PUT', '/api/projects/:id/plan', async ({ req, res, params }) => {
@@ -180,6 +201,7 @@ export function registerProjectRoutes(router: Router, app: App): void {
     const body = requireObject(await readJson(req, 1024 * 1024));
     if (project.archived_at !== null) throw projectProblem(400, new ProjectError('archived'));
     const conversationId = planConversation(project.id, body.conversationId);
+    currentPlanOnly(project.id, conversationId, body.n);
     const content = requireString(body, 'content')!;
     const baseHash = body.baseHash;
     if (baseHash !== null && typeof baseHash !== 'string') throw problem(400, 'invalid_field', 'required', { field: 'baseHash', params: { field: 'baseHash' } });
@@ -195,6 +217,7 @@ export function registerProjectRoutes(router: Router, app: App): void {
     const body = requireObject(await readJson(req));
     if (project.archived_at !== null) throw projectProblem(400, new ProjectError('archived'));
     const conversationId = planConversation(project.id, body.conversationId);
+    currentPlanOnly(project.id, conversationId, body.n);
     const baseHash = requireString(body, 'baseHash', { max: 128 })!;
     if (planWire(project.id, conversationId).reviewLocked) planned(() => { throw new PlanError('writing'); });
     const view = planned(() => app.plans.review(project.id, conversationId, baseHash));
@@ -338,6 +361,7 @@ export function registerProjectRoutes(router: Router, app: App): void {
     const acceptanceHash = body.acceptanceHash === null ? null : requireString(body, 'acceptanceHash', { max: 128 })!;
     const changeId = requireString(body, 'changeId', { max: 128, optional: true });
     const conversationId = planConversation(project.id, body.conversationId);
+    currentPlanOnly(project.id, conversationId, body.n);
     if (project.archived_at !== null) throw projectProblem(400, new ProjectError('archived'));
     if (folderMissing(project)) throw projectProblem(409, new ProjectError('folder_missing'));
     let built;

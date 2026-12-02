@@ -195,6 +195,8 @@ export class TaskStore {
   onDeleted: ((removed: RemovedTask) => void) | undefined;
   // 実行待ちのタスクがなぜ動かないか（app.ts が worker.waitReason につなぐ。会話の道具 task_status が読む）
   waitReasonOf: ((task: Task) => WaitReason | null) | undefined;
+  // この Build の計画のあとに、同じ会話で次の計画が始まっているか（app.ts が PlanStore につなぐ）。始まっていれば開き直さない
+  sealedBuild: ((task: Task) => boolean) | undefined;
   // 動いているタスクの回を止める（app.ts が worker.stopTask につなぐ。会話の道具 task_stop が使う）
   stopRun: ((taskId: string) => boolean) | undefined;
   // 会話へ文を届ける（app.ts が engine.addNote につなぐ。動いていれば次の往復の頭、止まっていれば保存）。会話の道具 task_send が使う
@@ -611,6 +613,7 @@ export class TaskStore {
   #refuseSecondBuild(task: Task): void {
     if (task.project_id === null || task.acceptance_items === null || task.spawned_by !== null) return;
     if (this.#db.prepare('SELECT 1 FROM task_events WHERE task_id = ? AND kind = ? LIMIT 1').get(task.id, OWNER_FIX)) return;
+    if (this.sealedBuild?.(task)) throw new TaskError('error.build_sealed');
     if (this.openBuild(task.project_id, task.id) !== null) throw new TaskError('error.build_open');
   }
 

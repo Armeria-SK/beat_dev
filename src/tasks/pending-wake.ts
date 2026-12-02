@@ -60,10 +60,11 @@ function reopenAfterFailure(deps: PendingWakeDeps, task: Task, change: PendingCh
   try {
     deps.tasks.reopen(task.id, 'beat', reason);
   } catch (error) {
-    if (!(error instanceof TaskError) || error.code !== 'error.build_open') throw error;
+    if (!(error instanceof TaskError) || (error.code !== 'error.build_open' && error.code !== 'error.build_sealed')) throw error;
     // 同じ製品で別の Build が動いている間は、済んだ Build を開き直さない。持ち主に見えるよう、そのタスクの経過に理由を残す（開き直しを自動で待ち直すことはしない）
-    deps.tasks.event(task.id, 'skipped', 'beat', taskText(deps.language(), 'event.pending_not_reopened', { id: change.id }));
-    deps.log(`[INFO] Did not reopen task ${task.id} after approved Pending item #${change.id} ended as ${change.status}: another Build of the same product is still open`);
+    const sealed = error.code === 'error.build_sealed';
+    deps.tasks.event(task.id, 'skipped', 'beat', taskText(deps.language(), sealed ? 'event.pending_not_reopened_sealed' : 'event.pending_not_reopened', { id: change.id }));
+    deps.log(`[INFO] Did not reopen task ${task.id} after approved Pending item #${change.id} ended as ${change.status}: ${sealed ? 'a newer plan was started in its conversation' : 'another Build of the same product is still open'}`);
     return;
   }
   deps.log(`[INFO] Reopened task ${task.id} because approved Pending item #${change.id} ended as ${change.status}`);

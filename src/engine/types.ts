@@ -40,7 +40,7 @@ export interface ImageRef {
 // 一度送った tail は、次の実行でも同じ文で同じ場所に送る（前の発言を変えると、考える部分の送り返しとキャッシュが崩れる）。いまの会話の印で囲まれていない tail は送らない
 export type ChatMessage =
   // askAnswer: ask_owner の札が開いているあいだに届いた発言（札の答え。選んだ札の文は AI が書いたものなので、持ち主の文〔ToolContext.ownerText〕に数えない。9-1b）
-  | { role: 'user'; content: string; images?: ImageRef[]; attachments?: AttachmentMeta[]; generated?: true; note?: 'pending' | 'continue'; fetched?: true; tail?: string; askAnswer?: true }
+  | { role: 'user'; content: string; images?: ImageRef[]; attachments?: AttachmentMeta[]; generated?: true; note?: 'pending' | 'continue' | 'task'; fetched?: true; tail?: string; askAnswer?: true }
   // runtime: 外の実行役が動かした道具の呼び出し・結果の行。beat の道具には結び付かない（名前が `<種類>:<道具>` で registry に無い）。nested: 実行役の子の担当が動かしたもの
   | { role: 'assistant'; content: string; toolCalls?: ToolCall[]; thinking?: ThinkingRecord; runtime?: true; nested?: true }
   // images: 道具の結果に添えた画像（ToolOutput.images。失敗の結果には付けない）。3 つの提供元の変換が、読めるモデルにだけ渡す

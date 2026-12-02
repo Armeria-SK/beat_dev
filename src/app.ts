@@ -279,7 +279,10 @@ export class App {
     void this.fixes.sweepFixCopies().then(() => dropUnrecordedFixes({ db: this.db, kv: this.kv, worktrees: this.worktrees, log: this.log }))
       .catch(error => this.log(`[WARN] Could not check beat fix copies: ${(error as Error).message}`));
     this.places = new TaskPlaces({ db: this.db, tasks: this.tasks, projects: this.projects, worktrees: this.worktrees, config: () => this.config(), wantsRuntime: task => this.engine.taskWantsRuntime(task) });
-    this.plans = new PlanStore(this.kv, { projects: this.paths.projects, backups: this.paths.backups }, now, { archived: id => (this.projects.get(id)?.archived_at ?? null) !== null });
+    this.plans = new PlanStore(this.kv, { projects: this.paths.projects, backups: this.paths.backups }, now, {
+      archived: id => (this.projects.get(id)?.archived_at ?? null) !== null,
+      buildOpen: (id, taskId) => (taskId === null ? this.tasks.hasOpenBuild(id) : !['done', 'failed', 'cancelled', undefined].includes(this.tasks.get(taskId)?.status)),
+    });
     this.acceptance = new AcceptanceStore(this.db, this.paths.projects, {
       archived: id => (this.projects.get(id)?.archived_at ?? null) !== null, log: this.log, now, languages: this.projects,
     });
@@ -364,7 +367,7 @@ export class App {
       if (task.status !== 'waiting') this.notifications.settle('task_waiting', { link: `#/tasks/${task.id}` });
       if (task.status !== 'failed') this.notifications.settle('task_failed', { link: `#/tasks/${task.id}` });
       try {
-        taskNotice({ db: this.db, tasks: this.tasks, kv: this.kv, runs: this.runs, language: () => languageOf(this.config()), secrets: () => this.registry.secrets(), deliver: (conversationId, text, fetched) => this.engine.addNote(conversationId, text, fetched) }, task);
+        taskNotice({ db: this.db, tasks: this.tasks, kv: this.kv, runs: this.runs, language: () => languageOf(this.config()), secrets: () => this.registry.secrets(), deliver: (conversationId, text, fetched, wake) => this.engine.addNote(conversationId, text, fetched, 'task', wake) }, task);
       } catch (error) { this.log(`[ERROR] task ${task.id}: failed to leave a task notice: ${(error as Error).message}`); }
       if (task.status === 'done' || task.status === 'failed' || task.status === 'cancelled') {
         this.curiosity.onTaskFinished(task);
@@ -377,6 +380,8 @@ export class App {
     };
     this.tasks.closePending = taskId => { this.pending.withdrawTask(taskId, pendingText('en', 'withdrawn_task_finished')); };
     this.tasks.waitReasonOf = task => this.worker.waitReason(task);
+    this.engine.wakeHeld = () => this.worker.paused;
+    this.tasks.sealedBuild = task => task.project_id !== null && task.created_in_conversation !== null && this.plans.sealedBuild(task.project_id, task.created_in_conversation, task.created_at);
     this.tasks.secrets = () => this.registry.secrets();
     this.tasks.stopRun = taskId => { this.kv.delete(splitKey(taskId)); return this.worker.stopTask(taskId); };
     this.tasks.deliver = (conversationId, text, fetched) => this.engine.addNote(conversationId, text, fetched);

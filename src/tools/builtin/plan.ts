@@ -27,7 +27,8 @@ export const planWrite: ToolDef<{ content: string; language?: string }> = {
       const tag = languageTagOf(input.language);
       if (tag && !tainted && services.projects?.detectDocLanguage(ctx.project.id, tag)) services.emit({ type: 'project.changed', projectId: ctx.project.id, change: 'updated' });
       const saidLanguage = input.language !== undefined && !tag ? [toolText(languageOf(ctx.config), 'language.ignored', { tag: input.language })] : [];
-      return { content: [toolText(languageOf(ctx.config), 'plan.saved', { chars: saved.content.length }), ...saidLanguage].join('\n') };
+      const started = saved.started === undefined ? [] : [toolText(languageOf(ctx.config), 'plan.started', { n: saved.started, previous: saved.started - 1 })];
+      return { content: [toolText(languageOf(ctx.config), 'plan.saved', { chars: saved.content.length }), ...started, ...saidLanguage].join('\n') };
     } catch (error) { return fail(error, ctx); }
   },
 };

@@ -8,7 +8,8 @@ import { isScoutRun, NOTICE_KV, type Task } from './store.ts';
 
 export interface NoticeDeps extends GlanceDeps {
   language: () => Language;
-  deliver: (conversationId: string, text: string, fetched: boolean) => void;
+  // wake: 会話を起こす知らせか（R-4。取り消しは持ち主か会話の AI が自分でしたことなので起こさない）
+  deliver: (conversationId: string, text: string, fetched: boolean, wake: boolean) => void;
 }
 
 function signature(task: Task): string | null {
@@ -39,5 +40,5 @@ export function taskNotice(deps: NoticeDeps, task: Task): void {
     ...(result ? [taskText(language, 'notice.result', { result })] : []),
     taskText(language, state === 'question' || state === 'approval' ? 'notice.owner_hint' : 'notice.hint'),
   ].join('\n');
-  deps.deliver(conversationId, text, taskTainted(deps, task));
+  deps.deliver(conversationId, text, taskTainted(deps, task), state !== 'cancelled');
 }
