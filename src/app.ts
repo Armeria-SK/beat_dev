@@ -548,6 +548,13 @@ export class App {
       this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.permissions_lost.title'), body: taskText(language, 'notify.permissions_lost.body', { lines: this.configStore.lost.slice(0, 8).join(' / ') }), link: '#/settings', dedupKey: `permissions-lost:${this.bus.bootId}` });
       this.#lostNotified = lost;
     }
+    // ワイルドカード付きの古い tools.deny は、手前のフォルダごと断る形に狭めて移した（今までより多く断る）。最初の 1 回だけ持ち主に知らせる
+    const narrowed = this.configStore.narrowed;
+    if (narrowed.length && this.notifications && !this.kv.get(DENY_NARROWED_NOTIFIED)) {
+      const language = languageOf(this.configStore.current());
+      this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.permissions_narrowed.title'), body: taskText(language, 'notify.permissions_narrowed.body', { lines: narrowed.slice(0, 8).join(' / ') }), link: '#/settings', dedupKey: `permissions-narrowed:${this.bus.bootId}` });
+      this.kv.set(DENY_NARROWED_NOTIFIED, String(Date.now()));
+    }
     // 古い tools.shell.allow は、Claude Code と同じ意味の Allow の決まり（送る・消すも聞かずに通る）として働くようになった。意味が変わったことを、最初の 1 回だけ持ち主に知らせる
     const carried = this.configStore.rewritten.flatMap(line => /^tools\.shell\.allow "(.*)" → tools\.permissions\.allow /u.exec(line)?.[1] ?? []);
     if (carried.length && this.notifications && !this.kv.get(ALLOW_MEANING_NOTIFIED)) {
@@ -757,6 +764,7 @@ export class App {
 const LEGACY_WAITS_COPIED = 'questions:legacy-waits-copied';
 const JUDGE_DEFAULT_OFF_NOTIFIED = 'permissions:judge-default-off-notified';
 const ALLOW_MEANING_NOTIFIED = 'permissions:allow-meaning-notified';
+const DENY_NARROWED_NOTIFIED = 'permissions:deny-narrowed-notified';
 const TASK_ENDED: ReadonlySet<string> = new Set(['done', 'failed', 'cancelled']);
 
 const questionKey = (row: Pick<QuestionRow, 'id' | 'blocking'>): string => `${row.blocking === 1 ? BLOCKING_QUESTION_KEY : 'question:'}${row.id}`;

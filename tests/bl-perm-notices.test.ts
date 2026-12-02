@@ -69,3 +69,27 @@ test('許可の移し替え: 古い tools.shell.allow が移されたときは�
   none.app.config();
   assert.equal(noticesOf(none.app).length, 0, 'allow が無ければ出さない');
 });
+
+test('3 回目の審査 7: ワイルドカード付きの古い tools.deny を手前のフォルダへ狭めて移したことを、最初の起動の 1 回だけ持ち主に知らせる。データのフォルダごと断る形になる行は「移せなかった」知らせに出る', async t => {
+  const s = await startApp(t, { configure: c => { (c.tools as unknown as Raw).deny = ['*.pem', 'secrets/*.key']; } });
+  s.app.config();
+  const all = s.app.notifications.list();
+  const narrowed = all.filter(n => n.dedup_key?.startsWith('permissions-narrowed'));
+  assert.equal(narrowed.length, 1, JSON.stringify(all));
+  assert.equal(narrowed[0]!.kind, 'health_alert');
+  assert.equal(narrowed[0]!.link, '#/settings');
+  const body = narrowed[0]!.body ?? '';
+  assert.ok(body.includes('"secrets/*.key"'), body);
+  assert.ok(body.includes(`${s.paths.data.replaceAll('\\', '/')}/secrets`), body);
+  assert.equal(body.includes('*.pem'), false, '移さなかった行は、狭めた知らせには出さない');
+  const lost = all.filter(n => n.dedup_key?.startsWith('permissions-lost'));
+  assert.equal(lost.length, 1, JSON.stringify(all));
+  assert.ok((lost[0]!.body ?? '').includes('*.pem'), lost[0]!.body ?? '');
+  assert.ok(s.logs.some(line => line.startsWith('[INFO]') && line.includes('narrowed') && line.includes('secrets/*.key')), s.logs.join('\n'));
+  s.app.config();
+  assert.equal(s.app.notifications.list().filter(n => n.dedup_key?.startsWith('permissions-narrowed')).length, 1, '読み直しても重ねない');
+
+  const none = await startApp(t, { configure: c => { (c.tools as unknown as Raw).deny = ['secrets']; } });
+  none.app.config();
+  assert.equal(none.app.notifications.list().some(n => n.dedup_key?.startsWith('permissions-narrowed')), false, 'ワイルドカードが無ければ出さない');
+});

@@ -119,6 +119,8 @@ export const taskJa = {
   'notify.judge_off_start.body': "コードで安全と言い切れない操作は持ち主に聞き、判定役のモデルは呼びません。自分で選んでいないなら、Settings で判定役をオンにし、何がファイルを変えたか確かめてください",
   'notify.permissions_lost.title': "古い設定の deny・ask の一部が移せず、効かなくなっています",
   'notify.permissions_lost.body': "古い設定の次の行は、許可の決まりの形に書けませんでした。Settings › Permissions で書き直してください: {lines}",
+  'notify.permissions_narrowed.title': "ワイルドカード付きの古い deny のパスが、フォルダごと断る形になりました",
+  'notify.permissions_narrowed.body': "ワイルドカード付きの deny は全部の道で守れないので、古い設定の次の行は、ワイルドカードの手前のフォルダを断る形で移しました（今までより多く断ります）: {lines}。広すぎるときは Settings › Permissions で書き直してください",
   'notify.permissions_allow_meaning.title': "これまで許可していたコマンドが、Allow の決まりとして働くようになりました",
   'notify.permissions_allow_meaning.body': "古い許可コマンドの一覧は、Settings › Permissions の Allow without asking に移しました: {lines}。Claude Code と同じく、Allow の決まりに当たるコマンドは、データを外へ送るものや、ファイルを消すものも含めて、聞かずに動きます（今までは、それらは持ち主に聞いていました）。ここに置きたくない決まりは外してください",
   'notify.judge_on_file.title': "設定ファイルが判定役ありで動くように変えられたので、判定役はオフのままにしました",

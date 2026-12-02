@@ -1,6 +1,6 @@
-import { isAbsolute } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { parseAllowEntry } from '../tools/hooks/allow-entry.ts';
-import { resolveConfigPath } from '../tools/hooks/scope.ts';
+import { isInside, resolveConfigPath } from '../tools/hooks/scope.ts';
 import { listedRule } from '../tools/permission-rules.ts';
 
 export interface LegacyKey {
@@ -171,6 +171,20 @@ export function lostRestrictions(rewritten: readonly string[]): string[] {
   return [...new Set(rewritten.filter(line => /^tools\.(?:shell\.(?:deny|ask)|deny|outsideRoots) .* → not carried over/u.test(line)))];
 }
 
+// ワイルドカード付きの古い tools.deny を、手前のフォルダへ狭めて移した行（「古い行」 → 断るフォルダ）。今までより多く断るので、持ち主に知らせる
+export function narrowedDenies(rewritten: readonly string[]): string[] {
+  return rewritten.flatMap(line => {
+    const m = /^tools[.]deny "(.*)" → tools[.]permissions[.]deny "file_read[(](.*?)[)]".* narrowed to the folder before it/u.exec(line);
+    return m ? [`"${m[1]}" → ${m[2]}`] : [];
+  });
+}
+
+// beat が働く場所（データのフォルダの workspace・projects と、設定の tools.roots）。狭めた先がこれを含むと、beat が何も読み書きできなくなる
+function workPlaces(tools: Record<string, unknown>, dataDir: string): string[] {
+  const roots = (Array.isArray(tools.roots) ? tools.roots : []).flatMap(root => (isObject(root) && typeof root.path === 'string' ? [resolveConfigPath(root.path, dataDir)] : []));
+  return [join(dataDir, 'workspace'), join(dataDir, 'projects'), ...roots];
+}
+
 function rewritePermissions(config: Record<string, unknown>, options: LegacyOptions): string[] {
   if (!hasPermissionLegacy(config)) return [];
   const tools = config.tools as Record<string, unknown>;
@@ -216,6 +230,10 @@ function rewritePermissions(config: Record<string, unknown>, options: LegacyOpti
       const wild = segments.findIndex(part => /[*?]/u.test(part));
       const folder = wild < 0 ? path : segments.slice(0, wild).join('/');
       if (!folder) { rewritten.push(`${from} → not carried over (a wildcard path with no folder before the wildcard)`); continue; }
+      if (wild >= 0 && options.dataDir !== undefined && workPlaces(tools, options.dataDir).some(place => isInside(resolveConfigPath(folder, options.dataDir!), place))) {
+        rewritten.push(`${from} → not carried over (the wildcard cannot be enforced everywhere, and denying the folder before it, ${folder}, would deny the folders beat works in. Write the files or folders to deny under Settings › Permissions)`);
+        continue;
+      }
       const read = add('deny', `file_read(${folder})`, from);
       const write = add('deny', `file_write(${folder})`, from);
       if (read && write) rewritten.push(`${from} → tools.permissions.deny "file_read(${folder})", "file_write(${folder})"${wild < 0 ? '' : ' (the wildcard cannot be enforced everywhere, so it was narrowed to the folder before it, which denies more)'}`);

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { browserSitesOf, denyPathsResolved, outsideRootsOf, shellPrefixesOf } from '../src/config/permissions.ts';
 import type { AppConfig } from '../src/config/schema.ts';
 import { ConfigError, ConfigStore, parseConfig } from '../src/config/store.ts';
-import { dropLegacy, lostRestrictions } from '../src/config/legacy.ts';
+import { dropLegacy, lostRestrictions, narrowedDenies } from '../src/config/legacy.ts';
 import { resolvePaths } from '../src/paths.ts';
 import { siteAllows } from '../src/tools/browser/sites.ts';
 import { placePath, resolveConfigPath } from '../src/tools/hooks/scope.ts';
@@ -344,4 +344,35 @@ test('A-16 移し替え tools.deny: ワイルドカード付きの古い行で�
   assert.deepEqual(ruleErrors(config.tools.permissions), []);
   assert.ok(deny.every(rule => !/[*?]/u.test(rule)), deny.join('\n'));
   assert.ok(store.rewritten.some(line => line.startsWith('tools.deny "C:/secret/*"') && /narrowed/u.test(line)), store.rewritten.join('\n'));
+});
+
+// 3 回目の審査 7: ワイルドカードの手前を断る移し方が、データのフォルダ・workspace・projects を丸ごと断る形になるなら、移さず「移せなかった行」として知らせる
+test('A-16 移し替え tools.deny: ワイルドカードの手前が beat の workspace・projects を含むフォルダになる行は移さず、移せなかった行に出す', t => {
+  const { store, dir } = storeWith(t, legacyRaw(tools => { tools.deny = ['*.pem', '**/*.key', 'workspace/**', 'projects/*/secret.txt', 'secrets/*.key', 'workspace/private/*.txt']; }));
+  const config = store.load();
+  const deny = config.tools.permissions.deny;
+  const data = slash(dir);
+  for (const folder of [data, `${data}/workspace`, `${data}/projects`]) {
+    assert.ok(!deny.includes(`file_read(${folder})`), `${folder}\n${deny.join('\n')}`);
+    assert.ok(!deny.includes(`file_write(${folder})`), folder);
+  }
+  for (const folder of [`${data}/secrets`, `${data}/workspace/private`]) {
+    assert.ok(deny.includes(`file_read(${folder})`), `${folder}\n${deny.join('\n')}`);
+    assert.ok(deny.includes(`file_write(${folder})`), folder);
+  }
+  const lost = store.lost.join('\n');
+  for (const entry of ['*.pem', '**/*.key', 'workspace/**', 'projects/*/secret.txt']) assert.ok(lost.includes(`tools.deny "${entry}"`), `${entry}\n${lost}`);
+  assert.equal(/secrets|private/u.test(lost), false, lost);
+  assert.deepEqual(narrowedDenies(store.rewritten), [`"secrets/*.key" → ${data}/secrets`, `"workspace/private/*.txt" → ${data}/workspace/private`]);
+  const policy = buildPolicy(config, resolvePaths(dir));
+  assert.notEqual(placePath(join(dir, 'workspace', 'notes.md'), policy).kind, 'deny', '作業フォルダは断られない');
+});
+
+test('A-16 移し替え tools.deny: 設定の tools.roots（作業フォルダ）を含むフォルダへ狭まる行も移さない', t => {
+  const { store, dir } = storeWith(t, legacyRaw(tools => { tools.roots = [{ path: 'area/work', mode: 'write' }]; tools.deny = ['area/*.log', 'area/work/tmp/*.log']; }));
+  const deny = store.load().tools.permissions.deny;
+  const data = slash(dir);
+  assert.ok(!deny.includes(`file_read(${data}/area)`), deny.join('\n'));
+  assert.ok(deny.includes(`file_read(${data}/area/work/tmp)`), deny.join('\n'));
+  assert.ok(store.lost.some(line => line.includes('tools.deny "area/*.log"')), store.lost.join('\n'));
 });

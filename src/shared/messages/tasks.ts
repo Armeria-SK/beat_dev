@@ -122,6 +122,8 @@ const en = {
   'notify.judge_off_start.body': 'Actions the code cannot tell are safe are checked with you, and no judge model is called. If you did not choose this, turn the judge on in Settings and check what changed the file',
   'notify.permissions_lost.title': 'Some old deny / ask settings could not be carried over, so they no longer apply',
   'notify.permissions_lost.body': 'These lines of the old settings could not be written as permission rules. Write them again under Settings › Permissions: {lines}',
+  'notify.permissions_narrowed.title': 'Some old deny paths with wildcards now deny the whole folder',
+  'notify.permissions_narrowed.body': 'A deny rule with a wildcard cannot be enforced everywhere, so each of these old lines was moved as a deny of the folder before the wildcard, which denies more than before: {lines}. Change them under Settings › Permissions if that is too wide',
   'notify.permissions_allow_meaning.title': 'The commands you had allowed now work as Allow rules',
   'notify.permissions_allow_meaning.body': 'The old allowed-command list was moved to Settings › Permissions › Allow without asking: {lines}. As in Claude Code, a command that matches an Allow rule runs without asking, including commands that send data out or delete files (before, those were still checked with you). Remove any rule you do not want there',
   'notify.judge_on_file.title': 'The settings file was changed to run with the judge, so the judge was kept off',
