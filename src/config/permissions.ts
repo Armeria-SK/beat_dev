@@ -4,7 +4,7 @@
 
 import type { AppConfig } from './schema.ts';
 import { resolveConfigPath } from '../tools/hooks/scope.ts';
-import { hostMatches, parsePermissionRule, READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS, type PermissionRule, type RuleList } from '../tools/permission-rules.ts';
+import { coversAct, hostMatches, parsePermissionRule, READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS, type PermissionRule, type RuleList } from '../tools/permission-rules.ts';
 
 // 「作業フォルダの外はすべて断る」の決まり（tools.outsideRoots: 'deny' の移し先）。deny に 1 行で書く
 export const OUTSIDE_ROOTS_RULE = 'outside_roots';
@@ -68,7 +68,7 @@ export function browserSitesOf(config: Pick<AppConfig, 'tools'>): string[] {
 }
 
 export function restrictedHost(config: Pick<AppConfig, 'tools'>, tool: 'browser_act' | 'web_fetch', lists: readonly ('deny' | 'ask')[] = ['deny', 'ask']): (host: string) => boolean {
-  const rules = lists.flatMap(list => rulesIn(config.tools.permissions, list)).filter(rule => rule.tools.has(tool));
+  const rules = lists.flatMap(list => rulesIn(config.tools.permissions, list)).filter(rule => rule.tools.has(tool) || (tool === 'browser_act' && coversAct(rule)));
   return host => rules.some(rule => rule.kind === 'any' || (rule.kind === 'domain' && (!host || hostMatches(rule, host))));
 }
 
