@@ -6,7 +6,7 @@ import { cleanRuntimeText } from '../src/engine/runtime-bridge.ts';
 import type { RunEvent } from '../src/engine/types.ts';
 import { rootKeyOf } from '../src/projects/work-folder.ts';
 import { fakeModel, settled, startApp, uuid, waitFor } from './app-setup.ts';
-import { tempDir } from './helpers.ts';
+import { removeDir, trackedTempDir } from './helpers.ts';
 import { rig, SECRET } from './helpers/runtime-rig.ts';
 import { OK_STATUS, ScriptedRuntime, scriptedFactory, type Script } from './helpers/scripted-runtime.ts';
 
@@ -294,7 +294,7 @@ test('実行役の会話は、最初の 1 回で結ばれて替わらない。�
 });
 
 test('提供元のモデルが 1 つも無くても、実行役の会話は動く', async t => {
-  const products = realpathSync.native(tempDir(t as never));
+  const products = realpathSync.native(trackedTempDir());
   const holder: { current?: ScriptedRuntime } = {};
   const s = await startApp(t, {
     models: [{ id: 'cc', runtime: 'claude-code', model: 'sonnet', vision: false }],
@@ -302,6 +302,8 @@ test('提供元のモデルが 1 つも無くても、実行役の会話は動�
     runtimeFactories: { 'claude-code': scriptedFactory(holder) },
     projectFolderExempt: [products],
   });
+  // the app stops first (startApp's own after hook), then the folder goes: a folder that cannot be removed fails the test instead of leaving the app listening
+  t.after(async () => { await removeDir(products); });
   assert.ok(s.app.runtimes.find(s.app.config(), 'claude-code').ok);
   holder.current!.script = feed => { feed.push({ type: 'text', delta: 'hi' }); feed.done(); };
   const root = join(products, 'p');

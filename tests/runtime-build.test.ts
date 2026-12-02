@@ -10,7 +10,7 @@ import type { BeatTaskTools } from '../src/runtimes/types.ts';
 import { builtinTools } from '../src/app.ts';
 import type { TaskControl, ToolDef } from '../src/tools/types.ts';
 import { fakeModel, startApp } from './app-setup.ts';
-import { tempDir } from './helpers.ts';
+import { removeDir, trackedTempDir } from './helpers.ts';
 import { scriptedFactory, type ScriptedRuntime } from './helpers/scripted-runtime.ts';
 import { toolCall } from './helpers/task-app.ts';
 
@@ -44,7 +44,7 @@ const slow: ToolDef<{ n: number }> = {
 interface Options { runtime?: boolean; judges?: string[]; judgeMode?: 'on' | 'off'; checkCommand?: string; background?: (config: AppConfig) => string[] }
 
 async function setup(t: Parameters<typeof startApp>[0], o: Options = {}) {
-  const products = realpathSync.native(tempDir(t as never));
+  const products = realpathSync.native(trackedTempDir());
   const holder: { current?: ScriptedRuntime } = {};
   const s = await startApp(t, {
     models: [{ id: 'cc', runtime: 'claude-code', model: 'sonnet', vision: false }, fakeModel('m1')],
@@ -61,6 +61,8 @@ async function setup(t: Parameters<typeof startApp>[0], o: Options = {}) {
     runtimeStopGraceMs: 150,
     env: { FAKE_KEY: 'k' },
   });
+  // the app stops first (startApp's own after hook), then the folder goes: a folder that cannot be removed fails the test instead of leaving the app listening
+  t.after(async () => { await removeDir(products); });
   assert.ok(s.app.runtimes.find(s.app.config(), 'claude-code').ok);
   const read = s.app.config.bind(s.app);
   s.app.config = () => {
@@ -372,7 +374,8 @@ test('routing: worktree tasks, runtime-bound conversations whose runtime is gone
 });
 
 test('a stop while beat runs the gate after the turn ends the run as stopped, saves no refusal note, and waits for a beat call still running', async t => {
-  const r = await setup(t, { runtime: true, checkCommand: 'node -e "setTimeout(() => {}, 20000)"' });
+  // the check command marks that it has started, then runs for 4 s (well inside the 10 s folder removal wait)
+  const r = await setup(t, { runtime: true, checkCommand: 'node -e "require(\'fs\').writeFileSync(\'check-started\', \'\'); setTimeout(() => {}, 4000)"' });
   let turnEnded = false;
   r.runtime().script = async feed => {
     await r.build().call('task_complete', { summary: 'done' });
@@ -382,7 +385,7 @@ test('a stop while beat runs the gate after the turn ends the run as stopped, sa
   const started = r.s.app.engine.runTask(r.task, r.conversation.id, 'Task');
   assert.ok(started.ok);
   while (!turnEnded) await new Promise(resolve => setTimeout(resolve, 20));
-  await new Promise(resolve => setTimeout(resolve, 400));
+  while (!existsSync(join(r.root, 'check-started'))) await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(r.s.app.engine.stop(started.runId), true);
   const result = await started.done;
   assert.equal(result.ok, false, JSON.stringify(result));
