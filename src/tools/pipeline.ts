@@ -78,6 +78,8 @@ function permissionRulesOf(config: AppConfig): RuleSet {
   return set;
 }
 
+const urlHosts = (url: unknown): string[] => { try { return [new URL(String(url)).hostname]; } catch { return ['\0']; } };
+
 // 決まりと比べる材料。決められないパスは、どのパターンにも当たらない印（\0）にする（deny はほかの見張りが受け、allow は覆えない）
 function permissionFacts(tool: ToolDef, args: unknown, first: PreCheck | undefined, ctx: ToolContext): CallFacts {
   const a = (typeof args === 'object' && args !== null ? args : {}) as Record<string, unknown>;
@@ -89,12 +91,11 @@ function permissionFacts(tool: ToolDef, args: unknown, first: PreCheck | undefin
   }
   if (READ_TOOLS.has(tool.name) || WRITE_TOOLS.has(tool.name)) {
     const found = first?.paths ?? [];
-    if (found.length) return { tool: tool.name, paths: found.map(p => p.path ?? '\0') };
-    return { tool: tool.name, paths: typeof a.path === 'string' ? [resolve(ctx.workspace, a.path)] : ['\0'] };
+    const hosts = tool.name === 'web_download' ? { hosts: urlHosts(a.url) } : {};
+    if (found.length) return { tool: tool.name, paths: found.map(p => p.path ?? '\0'), ...hosts };
+    return { tool: tool.name, paths: typeof a.path === 'string' ? [resolve(ctx.workspace, a.path)] : ['\0'], ...hosts };
   }
-  if (tool.name === 'web_fetch') {
-    try { return { tool: tool.name, hosts: [new URL(String(a.url)).hostname] }; } catch { return { tool: tool.name, hosts: ['\0'] }; }
-  }
+  if (tool.name === 'web_fetch' || tool.name === 'browser_open') return { tool: tool.name, hosts: urlHosts(a.url) };
   if (BROWSER_ACT_TOOLS.has(tool.name)) {
     try {
       const url = ctx.services?.browser?.tabUrl(ctx.conversationId, typeof a.tab === 'string' ? a.tab : undefined);

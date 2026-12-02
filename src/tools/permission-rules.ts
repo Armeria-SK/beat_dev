@@ -39,6 +39,8 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set(['file_write', 'file_edi
 // ブラウザで押す・打つ・まとめて操作する道具は、どれも browser_act(domain:…) の決まりに当たる（ページのホストで比べる）
 export const BROWSER_ACT_TOOLS: ReadonlySet<string> = new Set(['browser_act', 'browser_click', 'browser_type']);
 const DOMAIN_TOOLS: ReadonlySet<string> = new Set(['web_fetch', ...BROWSER_ACT_TOOLS]);
+// web_fetch（WebFetch）の deny・ask は、同じく外の URL を取りに行く道具にも当たる。allow は広げない（保存・ブラウザを通す決まりにはしない）
+const FETCH_LIKE_TOOLS: ReadonlySet<string> = new Set(['web_download', 'browser_open']);
 
 // 書かれた道具の名前 → 当たる道具の名前の組
 const FAMILIES: ReadonlyMap<string, ReadonlySet<string>> = new Map<string, ReadonlySet<string>>([
@@ -163,7 +165,7 @@ export interface CallFacts {
   shell?: ShellKind;
   // ファイルの道具: 触るパス（絶対パス）
   paths?: readonly string[];
-  // web_fetch・browser_act: 相手のホスト
+  // web_fetch・web_download・browser_open・browser_act: 相手のホスト
   hosts?: readonly string[];
 }
 
@@ -275,11 +277,12 @@ export interface RuleHit { list: RuleList; rule: string }
 // deny → ask → allow の順に見る。当たりが無ければ undefined（あとはモードで決める）
 export function decideByRules(set: RuleSet, facts: CallFacts, env: MatchEnv): RuleHit | undefined {
   const own = (rule: PermissionRule) => rule.tools.has(facts.tool);
+  const restricts = (rule: PermissionRule) => own(rule) || (FETCH_LIKE_TOOLS.has(facts.tool) && rule.tools.has('web_fetch'));
   // 読めないコマンドは、deny・ask の語の決まりに当たるかもしれない: 聞く側（ask）に倒す。ただし最後まで見てから（あとの deny・ask の決まりに当たれば、そちらが先）。deny で断るのは読めたものだけ
   let unreadable: string | undefined;
   for (const list of ['deny', 'ask'] as const) {
     for (const rule of set[list]) {
-      if (!own(rule)) continue;
+      if (!restricts(rule)) continue;
       if (rule.kind === 'any') return { list, rule: rule.text };
       if (rule.kind === 'shell') {
         if (facts.statements === null) unreadable ??= rule.text;

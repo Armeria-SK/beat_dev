@@ -5,6 +5,8 @@ import { ConfigError, parseConfig } from '../src/config/store.ts';
 import { testConfig } from './helpers.ts';
 import { compileRules, decideByRules } from '../src/tools/permission-rules.ts';
 import { selfRunRig } from './helpers/self-run-rig.ts';
+import { Type } from '@sinclair/typebox';
+import type { ToolDef } from '../src/tools/types.ts';
 
 // 許可の刷新 第 1 弾 手順 3（A-14）: 断る段 → deny → ask → 必ず聞くもの → allow → モード の順
 
@@ -204,4 +206,39 @@ test('パスの ask は、ほかの場所に触るシェルには当たらない
   const denied = await r.call('shell_run', { command: 'Get-Content samples/sample.csv, src/cli.ts' });
   assert.equal(denied.decision, 'deny', denied.output.content);
   assert.equal(r.pending.list({ status: 'waiting' }).length, 0);
+});
+
+// 3 回目の審査 4: WebFetch の deny / ask は、同じく外のページを取りに行く browser_open・web_download にも効く（allow は広げない）
+test('WebFetch の domain・全体の deny / ask は browser_open にも効く', async t => {
+  const opened: string[] = [];
+  const fake: ToolDef<{ url: string }> = {
+    name: 'browser_open', description: 'fixture', input: Type.Object({ url: Type.String() }), effect: 'network', allowedIn: ['chat', 'task', 'agent'],
+    execute: async input => { opened.push(input.url); return { content: 'opened' }; },
+  };
+  for (const rule of ['WebFetch(domain:example.com)', 'WebFetch']) {
+    const r = selfRunRig(t, c => { c.tools.browser.enabled = true; c.tools.permissions = { allow: [], ask: [], deny: [rule] }; });
+    r.deps().registry.register(fake);
+    for (const url of ['https://example.com/?q=secret-notes', 'https://sub.example.com/']) {
+      const out = await r.call('browser_open', { url });
+      assert.equal(out.decidedBy, 'rule-deny', `${rule} ${url}: ${out.output.content}`);
+    }
+  }
+  const r = selfRunRig(t, c => { c.tools.browser.enabled = true; c.tools.permissions = { allow: [], ask: ['WebFetch(domain:example.com)'], deny: [] }; });
+  r.deps().registry.register(fake);
+  const asked = await r.call('browser_open', { url: 'https://example.com/' });
+  assert.equal(asked.decidedBy, 'pending', asked.output.content);
+  assert.deepEqual(opened, []);
+  const other = await r.call('browser_open', { url: 'https://example.org/' });
+  assert.equal(other.decision, 'allow', other.output.content);
+  assert.deepEqual(opened, ['https://example.org/']);
+});
+
+test('WebFetch の allow は web_download・browser_open を通す決まりにならない（広げるのは deny・ask だけ）', () => {
+  const env = { windows: false, home: '/fixture', base: '/fixture' };
+  for (const allow of ['WebFetch', 'WebFetch(domain:example.com)']) {
+    const rules = compileRules({ allow: [allow] });
+    assert.equal(decideByRules(rules, { tool: 'web_fetch', hosts: ['example.com'] }, env)?.list, 'allow', allow);
+    assert.equal(decideByRules(rules, { tool: 'web_download', paths: ['/fixture/downloads'], hosts: ['example.com'] }, env), undefined, allow);
+    assert.equal(decideByRules(rules, { tool: 'browser_open', hosts: ['example.com'] }, env), undefined, allow);
+  }
 });

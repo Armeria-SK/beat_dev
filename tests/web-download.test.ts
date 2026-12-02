@@ -46,6 +46,9 @@ interface Plan {
 const DNS: Record<string, string[]> = {
   'files.example.com': ['93.184.216.34'],
   'private.example.com': ['10.0.0.5'],
+  'pay.example.com': ['93.184.216.34'],
+  'example.com': ['93.184.216.34'],
+  'sub.example.com': ['93.184.216.34'],
 };
 
 function world(plans: Record<string, Plan>) {
@@ -713,4 +716,52 @@ test('本物の通信: 途中で切られたら失敗にして、書きかけを
   assert.equal(out.output.isError, true);
   assert.deepEqual(s.listing(), []);
   assert.ok(!out.output.content.includes(s.ctx.workspace));
+});
+
+// 3 回目の審査 4: WebFetch の domain・全体の deny / ask は、web_download にも効く（最初の URL と、転送の各段）
+test('web_download: WebFetch の deny（domain・サブドメイン・全体）に当たる URL は、つながずに断る', async t => {
+  for (const rule of ['WebFetch(domain:example.com)', 'web_fetch(domain:example.com)', 'WebFetch']) {
+    for (const url of ['https://example.com/?q=secret-notes', 'https://sub.example.com/a.bin']) {
+      const w = world({ [url]: { body: () => chunksOf('x') } });
+      const s = setup(t, c => { c.tools.permissions.deny.push(rule); }, w.network);
+      const out = await s.call({ url });
+      assert.equal(out.decision, 'deny', `${rule} ${url}: ${out.output.content}`);
+      assert.equal(out.decidedBy, 'rule-deny', `${rule} ${url}`);
+      assert.deepEqual(w.opens, []);
+      assert.deepEqual(s.listing(), []);
+    }
+  }
+});
+
+test('web_download: WebFetch の ask に当たる URL は持ち主に聞く。当たらないホストは今までどおり', async t => {
+  const url = 'https://example.com/?q=secret-notes';
+  const w = world({ [url]: { body: () => chunksOf('x') }, [URL_PDF]: { body: () => chunksOf('x') } });
+  const s = setup(t, c => { c.tools.permissions.ask.push('WebFetch(domain:=example.com)'); c.tools.permissions.deny.push('WebFetch(domain:pay.example.com)'); }, w.network);
+  const out = await s.call({ url });
+  assert.equal(out.decidedBy, 'pending', out.output.content);
+  assert.equal(s.waiting()[0]!.kind, 'policy');
+  assert.deepEqual(w.opens, []);
+  const other = await s.again({ url: URL_PDF });
+  assert.equal(other.decision, 'allow', other.output.content);
+  assert.deepEqual(s.listing(), ['report.pdf']);
+});
+
+test('web_download: 転送先が deny・ask のホストなら、たどらずに断る。ask のホストの中の転送はたどる', async t => {
+  const start = 'https://files.example.com/start';
+  const end = 'https://pay.example.com/end.bin';
+  for (const list of ['deny', 'ask'] as const) {
+    const w = world({ [start]: { status: 302, location: end }, [end]: { body: () => chunksOf('x') } });
+    const s = setup(t, c => { c.tools.permissions[list].push('WebFetch(domain:pay.example.com)'); }, w.network);
+    const out = await webDownload.execute({ url: start }, s.ctx);
+    assert.equal(out.isError, true, list);
+    assert.match(out.content, /pay\.example\.com/u, out.content);
+    assert.deepEqual(w.opens, [`${start}@93.184.216.34`], list);
+    assert.deepEqual(s.listing(), [], list);
+  }
+  const inside = 'https://pay.example.com/start';
+  const w = world({ [inside]: { status: 302, location: end }, [end]: { body: () => chunksOf('x') } });
+  const s = setup(t, c => { c.tools.permissions.ask.push('WebFetch(domain:pay.example.com)'); }, w.network);
+  const ok = await webDownload.execute({ url: inside }, s.ctx);
+  assert.ok(!ok.isError, ok.content);
+  assert.deepEqual(s.listing(), ['end.bin']);
 });

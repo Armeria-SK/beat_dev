@@ -275,7 +275,7 @@ function waitFor<T>(pending: Promise<T>, signal: AbortSignal, idleMs: number | u
 // 1 つも進行中でない（書きかけを消す側が、書き込みと取り合わない）
 export async function downloadPublic(
   input: string, signal: AbortSignal, sink: DownloadSink,
-  options: { network?: DownloadNetwork; limits?: Partial<DownloadLimits> } = {},
+  options: { network?: DownloadNetwork; limits?: Partial<DownloadLimits>; hosts?: HostLimit } = {},
 ): Promise<Downloaded> {
   const network = options.network ?? defaultDownloadNetwork;
   const limits: DownloadLimits = { ...DOWNLOAD_LIMITS, ...options.limits };
@@ -290,7 +290,7 @@ export async function downloadPublic(
     try { return await work(); } catch (error) { sinkFault = { error }; throw error; }
   };
   try {
-    const { url, response } = await followPublic(input, link.signal, network.resolve, (next, address) => network.open(next, address, link.signal), found => found.close());
+    const { url, response } = await followPublic(input, link.signal, network.resolve, (next, address) => network.open(next, address, link.signal), found => found.close(), options.hosts);
     opened = response;
     clearTimeout(connectTimer);
     if (response.status !== 200) throw statusFailure(response.status);

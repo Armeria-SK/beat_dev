@@ -12,7 +12,8 @@ import { toolText, type ToolMessageKey } from '../../shared/messages/tools.ts';
 import { worst } from '../hooks/shell-guard.ts';
 import { compileRules, pathMatches } from '../permission-rules.ts';
 import type { PreCheck, ToolDef, ToolOutput } from '../types.ts';
-import { clip, DOWNLOAD_LIMITS, downloadPublic, mediaTypeOf, pageUrl, RetrievalFailure, type DownloadSink } from '../web/public-page.ts';
+import { clip, DOWNLOAD_LIMITS, downloadPublic, mediaTypeOf, pageUrl, RetrievalFailure, type DownloadSink, type HostLimit } from '../web/public-page.ts';
+import { restrictedHost } from '../../config/permissions.ts';
 import { contentDispositionName, downloadsDir, numberedName, safeDownloadName, urlFileName, zoneIdentifier } from './downloads-core.ts';
 import { checkFilePath } from './files.ts';
 import { exfiltrationCheck, webFailure } from './web.ts';
@@ -162,7 +163,12 @@ export const webDownload: ToolDef<{ url: string; name?: string }> = {
       activeParts.add(part);
       fd = openSync(part, 'wx');
       const network = ctx.services?.web?.download;
-      const downloaded = await downloadPublic(input.url, ctx.signal, partSink(fd, dir), network ? { network } : {});
+      // 転送先: web_fetch と同じ。deny のホストへは行かず、ask のホストへは最初の URL のホストの中の転送だけたどる
+      const denied = restrictedHost(ctx.config, 'web_fetch', ['deny']);
+      const asked = restrictedHost(ctx.config, 'web_fetch', ['ask']);
+      const first = pageUrl(input.url).hostname.toLowerCase();
+      const hosts: HostLimit = { has: host => !denied(host) && (!asked(host) || host === first), key: 'fetch.redirect_restricted' };
+      const downloaded = await downloadPublic(input.url, ctx.signal, partSink(fd, dir), { ...(network ? { network } : {}), hosts });
       closeSync(fd);
       fd = undefined;
 
