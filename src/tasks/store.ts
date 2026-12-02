@@ -133,7 +133,8 @@ export const TASK_SOFT_REFERENCES = [
 ] as const;
 export const OWNER_RUN_KV = 'task-owner-run:';
 const OWNER_PICKABLE = `(origin IN ('user', 'schedule') OR EXISTS (SELECT 1 FROM kv WHERE kv.key = '${OWNER_RUN_KV}' || tasks.id))`;
-export const TASK_KV_PREFIXES = ['task-split:', 'task-idle:', 'created:task:', OWNER_RUN_KV] as const;
+export const NOTICE_KV = 'task-notice:';
+export const TASK_KV_PREFIXES = ['task-split:', 'task-idle:', 'created:task:', OWNER_RUN_KV, NOTICE_KV] as const;
 export const UNTRUSTED_RUN = 'untrusted-input';
 // message: 会話の AI が task_send で送った文（持ち主の言葉ではない）
 export const MESSAGE_EVENT = 'message';

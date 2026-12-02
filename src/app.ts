@@ -80,6 +80,7 @@ import { SearchThrottle } from './tools/web/search.ts';
 import { EngineHealth } from './tools/web/search/health.ts';
 import { SearchImpersonation } from './tools/web/search/impersonate.ts';
 import { askBeforeRegister, growSkills, SkillStore } from './tools/skills/store.ts';
+import { taskNotice } from './tasks/notice.ts';
 import { isScoutRun, TaskStore } from './tasks/store.ts';
 import { maskedTaskView } from './web/task-view.ts';
 import { activeProductRoots, ProjectStore } from './projects/store.ts';
@@ -362,6 +363,9 @@ export class App {
       // 返事待ち・失敗でなくなったタスクの、返事や確認を求める通知は、もう答えることが無い
       if (task.status !== 'waiting') this.notifications.settle('task_waiting', { link: `#/tasks/${task.id}` });
       if (task.status !== 'failed') this.notifications.settle('task_failed', { link: `#/tasks/${task.id}` });
+      try {
+        taskNotice({ db: this.db, tasks: this.tasks, kv: this.kv, language: () => languageOf(this.config()), secrets: () => this.registry.secrets(), deliver: (conversationId, text, fetched) => this.engine.addNote(conversationId, text, fetched) }, task);
+      } catch (error) { this.log(`[ERROR] task ${task.id}: failed to leave a task notice: ${(error as Error).message}`); }
       if (task.status === 'done' || task.status === 'failed' || task.status === 'cancelled') {
         this.curiosity.onTaskFinished(task);
         // 実行したタスクが終わったら振り返る（実行の記録があるものだけ）
