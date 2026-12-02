@@ -4,6 +4,7 @@ import type { Language } from '../../config/schema.ts';
 import { guardText, type GuardMessageKey } from '../../shared/messages/guard.ts';
 import { CODE_ENV } from './decision-order.ts';
 import { segments, STATEMENT_WORDS, stripQuotedContent, type Segment } from './parse-cmd.ts';
+import { OPAQUE_LAUNCHERS, sedRuns, straceStart } from './launch-wrappers.ts';
 import { expandPath } from './scope.ts';
 import { loopbackHost, selfPortsOf, selfTarget, type SelfServer } from './self-port.ts';
 
@@ -365,6 +366,7 @@ function wrappedCommand(seg: Segment): string[] | null | undefined {
     }
     return tokens.length ? tokens : null;
   }
+  if (seg.cmd === 'strace') { const at = straceStart(seg.args); return at === null ? null : seg.rawArgs.slice(at); }
   const valueFlags = WRAPPED_VALUE_FLAGS[seg.cmd];
   if (!valueFlags) return undefined;
   let i = 0;
@@ -390,7 +392,8 @@ function spawnFindings(seg: Segment, ctx: CodeContext): CodeFinding[] {
     const at = seg.args.findIndex(a => PWSH_FILE_FLAG.test(a));
     return [finding(lang, 'code.powershell', { cmd: seg.cmd }, false, at >= 0 && seg.args[at + 1] ? resolveAll([seg.args[at + 1]!], ctx) : [])];
   }
-  if (LAUNCHERS.has(seg.cmd) || (seg.cmd === 'certutil' && seg.args.some(a => /^-urlcache$/iu.test(a)))) return [finding(lang, 'code.launcher', { cmd: seg.cmd }, false)];
+  if (LAUNCHERS.has(seg.cmd) || OPAQUE_LAUNCHERS.has(seg.cmd) || (seg.cmd === 'certutil' && seg.args.some(a => /^-urlcache$/iu.test(a)))
+    || ((seg.cmd === 'sed' || seg.cmd === 'gsed') && sedRuns(seg.args.map(text => ({ text }))))) return [finding(lang, 'code.launcher', { cmd: seg.cmd }, false)];
   const inner = wrappedCommand(seg);
   if (inner === undefined) return [];
   if (inner === null) return seg.cmd === 'xargs' || seg.cmd === 'find' ? [] : [finding(lang, 'code.wrapped_unknown', { cmd: seg.cmd }, false)];
