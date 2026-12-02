@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseConfig } from '../src/config/store.ts';
 import { judgeOff } from '../src/tools/pipeline.ts';
-import { decidesWithoutJudge } from '../src/tools/no-judge.ts';
+import { decidesWithoutJudge, movesGitRefs } from '../src/tools/no-judge.ts';
 import { selfRunRig } from './helpers/self-run-rig.ts';
 import { testConfig } from './helpers.ts';
 
@@ -91,6 +91,7 @@ const REF_MOVES = [
   'git branch -f main HEAD~3', 'git branch --force main HEAD~3', 'git branch -C a b',
   'git reset HEAD~1', 'git reset --soft HEAD~1', 'git reset --mixed HEAD~1', 'git reset -q ORIG_HEAD',
   'git notes remove', 'git notes remove HEAD', 'git notes --ref review remove HEAD',
+  'git branch -m main gone', 'git branch --move main gone', 'git branch -M a b', 'git rm --cached -r .', 'git rm -r --cached .', 'git notes prune', 'git notes --ref review prune -n',
 ];
 const REF_SAFE = ['git tag v1', 'git branch new', 'git branch -d old', 'git reset', 'git reset src/cli.ts', 'git reset HEAD src/cli.ts', 'git reset -q HEAD', 'git reset -- src/cli.ts', 'git notes add -m x'];
 
@@ -126,4 +127,10 @@ test('A-12 コードの決まり: gitRefMove の印が付いた事前の判定�
   const base = { decision: 'ask' as const, reasons: [], reasonKeys: ['list.git_write'], paths: [] };
   assert.equal(decidesWithoutJudge({ tool: 'shell_run', first: base, askKinds: ['git_write'], roots: ['/work/rooms'] }), true);
   assert.equal(decidesWithoutJudge({ tool: 'shell_run', first: { ...base, gitRefMove: true }, askKinds: ['git_write'], roots: ['/work/rooms'] }), false);
+});
+
+test('A-12 コードの決まり: 名前を変える branch -m / --move・索引から外す rm --cached・notes prune は ref を動かす側。索引だけの rm でない形・ふつうの branch は今までどおり', () => {
+  const moves = (command: string) => movesGitRefs(command.split(' '), () => false);
+  for (const command of ['git branch -m a b', 'git branch --move a b', 'git branch -vm a b', 'git rm --cached -r .', 'git rm -r --cached x', 'git notes prune', 'git notes prune -n']) assert.equal(moves(command), true, command);
+  for (const command of ['git branch new', 'git branch -d old', 'git branch --list', 'git notes add -m x', 'git notes list', 'git rm -r x']) assert.equal(moves(command), false, command);
 });
