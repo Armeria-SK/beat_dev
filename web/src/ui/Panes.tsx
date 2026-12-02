@@ -199,10 +199,12 @@ export type PaneQuestions = Omit<QuestionsListProps, 'projectId'> & { count: num
 
 export type PaneKanban = Omit<KanbanPaneProps, 'productId'> & { count: number };
 
-export function Panes({ panes, productId, scope, revision, taskRevision, backgroundRevision, isGit, inert, pending, questions, kanban, tasks, waits, productRoot, editRevision, onUndone, onOpenChanges }: { panes: PanesState; productId: string; scope: string; revision: string; taskRevision: string; backgroundRevision: string; isGit: boolean; inert: boolean; pending: PanePending; questions: PaneQuestions; kanban: PaneKanban; tasks: TaskPaneLive; waits?: Record<string, WaitReason> | undefined; productRoot?: string | null | undefined; editRevision?: number | undefined; onUndone?: ((notice: UndoneNotice) => void) | undefined; onOpenChanges?: ((target: ChangesTarget) => void) | undefined }) {
+export function Panes({ panes, productId, scope, revision, taskRevision, backgroundRevision, isGit, inert, pending, questions, kanban, tasks, waits, productRoot, editRevision, onUndone, onOpenChanges }: { panes: PanesState; productId: string | null; scope: string; revision: string; taskRevision: string; backgroundRevision: string; isGit: boolean; inert: boolean; pending: PanePending; questions: PaneQuestions; kanban: PaneKanban; tasks: TaskPaneLive; waits?: Record<string, WaitReason> | undefined; productRoot?: string | null | undefined; editRevision?: number | undefined; onUndone?: ((notice: UndoneNotice) => void) | undefined; onOpenChanges?: ((target: ChangesTarget) => void) | undefined }) {
   const t = useT();
   const branch = panes.changesBranch?.productId === productId ? panes.changesBranch : null;
   const body = (view: PaneView, index: number): ReactNode => {
+    if (view === 'tasks') return <TasksPane key={scope} conversationId={scope} revision={taskRevision} focus={panes.taskFocus} live={tasks} views={panes.views} onOpenPane={next => panes.select(index, next)} />;
+    if (productId === null) return null;
     switch (view) {
       case 'pending': {
         const { count: _count, ...list } = pending;
@@ -228,7 +230,6 @@ export function Panes({ panes, productId, scope, revision, taskRevision, backgro
       case 'files': return <FilesPane key={productId} productId={productId} revision={revision} onOpenChanges={panes.openChanges} />;
       case 'terminal': return <TerminalPane key={productId} productId={productId} revision={backgroundRevision} focus={panes.terminalFocus} />;
       case 'browser': return <BrowserPane key={productId} productId={productId} />;
-      case 'tasks': return <TasksPane key={scope} conversationId={scope} revision={taskRevision} focus={panes.taskFocus} live={tasks} views={panes.views} onOpenPane={view => panes.select(index, view)} />;
       case 'plan': return <PlanPane key={`${productId}:${scope}`} productId={productId} conversationId={scope === 'new' ? undefined : scope} revision={revision} taskRevision={taskRevision} isGit={isGit} reveal={panes.reveal} onRevealed={panes.revealed} waits={waits} />;
     }
   };

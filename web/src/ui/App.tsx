@@ -418,7 +418,7 @@ export function App() {
     setWant({ productId: target.productId, view: 'changes', ...(branch ? { branch } : {}) });
     location.replace(routeHash(paneTarget(target.productId, conversations)));
   }, [paneProduct, chatId, panes, conversations]);
-  const paneToggle = paneProduct ? { open: paneCount > 0, onToggle: panes.toggle, onOpenPlan: panes.openPlan, onOpenPending: () => panes.openPane('pending'), onOpenTerminal: panes.openTerminal, onOpenChanges: panes.openChanges, onOpenTask: panes.openTask } : undefined;
+  const paneToggle = panes.views.length > 0 ? { open: paneCount > 0, onToggle: panes.toggle, onOpenPlan: panes.openPlan, onOpenPending: () => panes.openPane('pending'), onOpenTerminal: panes.openTerminal, onOpenChanges: panes.openChanges, onOpenTask: panes.openTask } : undefined;
   // task-pane P-2: #/c/<会話>/t/<タスク> は、その会話の Tasks の欄でタスクを開く（Task の画面・Runs の Open in pane）
   const routeTask = route.view === 'chat' && route.taskId && route.id === chatId ? route.taskId : null;
   const openTask = useRef(panes.openTask);
@@ -504,12 +504,12 @@ export function App() {
             )}
           </main>
         )}
-        {paneProduct && paneCount > 0 && (
+        {panes.views.length > 0 && paneCount > 0 && (
           <Panes panes={panes} productId={paneProduct} scope={chatId ?? 'new'} inert={drawer} isGit={convoProduct?.is_git ?? true} taskRevision={`${live.taskRevision}:${live.epoch}`} backgroundRevision={`${live.backgroundRevision}:${live.epoch}`} waits={worker?.waiting} productRoot={convoProduct?.root ?? null} editRevision={paneEdits} onUndone={undone} onOpenChanges={openChangesOf}
-            revision={`${live.planRevisions.get(paneProduct) ?? 0}:${live.epoch}:${runningIn(drafts, conversations, paneProduct)}`}
-            pending={{ waiting: live.pendingWaiting, counts: live.pendingCounts, projects, conversations, revision: pendingRevision, blocking: worker?.blocking, count: live.pendingCounts ? pendingFor(live.pendingCounts, paneProduct) : 0 }}
-            questions={{ counts: live.questionCounts, revision: questionRevision, fixRevision, count: questionsFor(live.questionCounts, paneProduct) }}
-            kanban={{ conversations, drafts, checklists, revision: live.taskRevision + live.epoch, projects, pendingByTask, questionsByTask, waits: worker?.waiting, count: kanbanPaneCount(live.tasks.values(), paneProduct) }}
+            revision={paneProduct ? `${live.planRevisions.get(paneProduct) ?? 0}:${live.epoch}:${runningIn(drafts, conversations, paneProduct)}` : `${live.epoch}`}
+            pending={{ waiting: live.pendingWaiting, counts: live.pendingCounts, projects, conversations, revision: pendingRevision, blocking: worker?.blocking, count: live.pendingCounts && paneProduct ? pendingFor(live.pendingCounts, paneProduct) : 0 }}
+            questions={{ counts: live.questionCounts, revision: questionRevision, fixRevision, count: paneProduct ? questionsFor(live.questionCounts, paneProduct) : 0 }}
+            kanban={{ conversations, drafts, checklists, revision: live.taskRevision + live.epoch, projects, pendingByTask, questionsByTask, waits: worker?.waiting, count: paneProduct ? kanbanPaneCount(live.tasks.values(), paneProduct) : 0 }}
             tasks={{ drafts, notices: live.notices, revisions: live.revisions, checklists, epoch: live.epoch, aiName: profile?.name, waits: worker?.waiting, onClearNotices: clearNotices }} />
         )}
       </div>

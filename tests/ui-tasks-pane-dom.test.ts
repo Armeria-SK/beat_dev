@@ -30,6 +30,7 @@ const PRODUCT = 'p1aaaa';
 const CHAT = 'aaaaaaaa-0000-4000-8000-0000000000a1';
 const TASK_CONV = 'aaaaaaaa-0000-4000-8000-0000000000b1';
 const DONE_CONV = 'aaaaaaaa-0000-4000-8000-0000000000b2';
+const LOOSE = 'aaaaaaaa-0000-4000-8000-0000000000a2';
 
 const task = (id: string, status: ConversationTask['status'], extra: Partial<ConversationTask> = {}): ConversationTask => ({
   id, title: `Task ${id}`, status, waiting_kind: null, check_state: null, progress: null, next_action: null, result_line: null,
@@ -60,13 +61,14 @@ function serve(): void {
     if (url === '/api/onboarding') out = { done: true, steps: { user: true, identity: true, persona: true, model: true } };
     else if (url === '/api/settings') out = { config: defaultConfig(), apiKeys: {}, configError: null, restartRequired: false, configPath: '/tmp/config.json' };
     else if (url === '/api/models') out = { models: [], chatOrder: [] };
-    else if (url === '/api/conversations') out = { conversations: [convo(CHAT)], more: {} };
+    else if (url === '/api/conversations') out = { conversations: [convo(CHAT), convo(LOOSE, 'chat', null)], more: {} };
     else if (url === '/api/projects') out = { projects: [project] };
     else if (url === `/api/conversations/${CHAT}/tasks`) out = { tasks: TASKS };
+    else if (url === `/api/conversations/${LOOSE}/tasks`) out = { tasks: [TASKS[1]] };
     else if (messages) {
       const id = decodeURIComponent(messages[1]!);
       const text = id === TASK_CONV ? 'Working on the build' : id === DONE_CONV ? 'All finished' : 'Main chat';
-      out = { conversation: convo(id, id === CHAT ? 'chat' : 'task'), messages: [reply(1, text)], pending: [], builds: id === CHAT ? builds : [], activeRun: null };
+      out = { conversation: id === LOOSE ? convo(id, 'chat', null) : convo(id, id === CHAT ? 'chat' : 'task'), messages: [reply(1, text)], pending: [], builds: id === CHAT ? builds : [], activeRun: null };
     } else if (/^\/api\/conversations\/[^/]+\/checklist$/u.test(url)) out = { items: [], tainted: false, updatedAt: null };
     else if (/^\/api\/tasks\/[^/]+\/(cancel|run-now)$/u.test(url)) out = { task: {} };
     return out === undefined
@@ -205,4 +207,20 @@ test('App: 製品の会話に Tasks のタブ（Plan の次、数の印なし）
   assert.ok(hasText(container, '.ui-panes .bt-msg', 'Working on the build'));
   assert.equal(location.hash, `#/c/${CHAT}`, '開いたあとは会話の経路に戻す');
   assert.ok(hasText(container, '.bt-app__main .bt-msg', 'Main chat'), '主の会話はそのまま');
+});
+
+test('P-3: 製品の無い会話でも Tasks の欄が開く（タブは Tasks だけ）。覚えた製品の欄の並び（beat.panes）は消さない', async () => {
+  serve();
+  localStorage.setItem('beat.panes', JSON.stringify([{ view: 'kanban', width: 400 }]));
+  window.history.replaceState(null, '', `/#/c/${LOOSE}`);
+  const { container } = await render(createElement(App));
+  await settle();
+  const toggle = container.querySelector<HTMLElement>('.bt-app__bar .ui-panes__toggle');
+  assert.ok(toggle, '製品の無い会話にも Panes のボタン');
+  await click(toggle);
+  await settle();
+  assert.deepEqual([...container.querySelectorAll('.ui-panes .bt-tab')].map(tab => tab.textContent?.trim()), ['Tasks']);
+  assert.deepEqual([...container.querySelectorAll<HTMLElement>('.ui-panes [data-task]')].map(r => r.dataset['task']), ['t-run']);
+  const stored = (JSON.parse(localStorage.getItem('beat.panes') ?? '[]') as Array<{ view: string }>).map(p => p.view);
+  assert.deepEqual(stored, ['tasks', 'kanban'], '製品の会話のために覚えた欄は残す');
 });

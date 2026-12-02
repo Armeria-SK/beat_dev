@@ -39,6 +39,8 @@ test('印・進み具合・次の一手', () => {
 test('Tasks の欄は会話があるときだけ。並びは Plan の次（狭い画面でも数の印の欄が先）', () => {
   assert.ok(openable({ productId: 'p1aaaa', conversation: true }).includes('tasks'));
   assert.ok(!openable({ productId: 'p1aaaa', conversation: false }).includes('tasks'), 'まだ無い新しい会話には出さない');
+  assert.deepEqual(openable({ productId: null, conversation: true }), ['tasks'], 'P-3: 製品の無い会話は Tasks だけ');
+  assert.deepEqual(openable({ productId: null, conversation: false }), [], '製品も会話も無ければ何も開けない');
   assert.deepEqual(tabOrder(['questions', 'tasks', 'plan', 'kanban'], false), ['plan', 'tasks', 'questions', 'kanban']);
   assert.deepEqual(tabOrder(['questions', 'tasks', 'plan', 'kanban'], true), ['questions', 'kanban', 'plan', 'tasks']);
 });

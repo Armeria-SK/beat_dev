@@ -8,7 +8,7 @@ export interface PaneDef { view: PaneView; label: PlainKey; counted: boolean; op
 
 export const PANES: readonly PaneDef[] = [
   { view: 'plan', label: 'ui.pane.plan', counted: false, opens: c => c.productId !== null },
-  { view: 'tasks', label: 'ui.pane.tasks', counted: false, opens: c => c.productId !== null && c.conversation === true },
+  { view: 'tasks', label: 'ui.pane.tasks', counted: false, opens: c => c.conversation === true },
   { view: 'questions', label: 'ui.pane.questions', counted: true, opens: c => c.productId !== null },
   { view: 'kanban', label: 'ui.pane.kanban', counted: true, opens: c => c.productId !== null },
   { view: 'pending', label: 'ui.pane.pending', counted: true, opens: c => c.productId !== null },
