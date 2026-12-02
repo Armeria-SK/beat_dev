@@ -185,6 +185,48 @@ test('ui/Kanban（DOM, slim-ui A）: カードの題は、生まれた会話が�
   assert.deepEqual(hrefs.filter(href => href.startsWith('#/tasks/') || href === `#/c/${RUN_CONV}`), [], 'Task の画面・実行の会話への繋ぎはどこにも無い');
 });
 
+test('ui/Kanban（DOM, slim-ui A）: 子タスクのカードは、親の実行の会話へ繋がない（題はリンクにせず、Open も出さない）', async () => {
+  const child: Task = { ...done('child', 'pa', 10), status: 'running', completed_at: null, spawned_by: 'parent', created_in_conversation: RUN_CONV };
+  const checked: Task = { ...done('kid', 'pa', 11), spawned_by: 'parent', created_in_conversation: RUN_CONV, check_state: 'awaiting', items: { owned: 1, met: 0, remaining: ['A-1'] } };
+  serveBoard([child, checked]);
+  const { container } = await render(createElement(Kanban, props([project('pa')])));
+  await settle();
+  assert.equal(container.querySelector('[data-task="child"] .bt-card__title')!.textContent, 'child');
+  assert.ok(container.querySelector('[data-task="kid"]'));
+  assert.deepEqual([...container.querySelectorAll('a')].map(a => a.getAttribute('href') ?? '').filter(href => href.includes(RUN_CONV)), []);
+});
+
+test('ui/Kanban（DOM, slim-ui A）: 生まれた会話の無い済み・失敗のカードは結果を短く出し、その場で全文に開ける。失敗のカードには Retry。会話のあるカードには出さない', async () => {
+  const long = `## Report
+
+${'The backup finished. '.repeat(12)}
+
+- **last line**`;
+  const ok: Task = { ...done('ok', 'pa', 10), result_summary: long };
+  const bad: Task = { ...done('bad', 'pa', 11), status: 'failed', result_summary: 'Disk was full.' };
+  const born: Task = { ...done('born', 'pa', 12), result_summary: long, created_in_conversation: SOURCE };
+  const bornBad: Task = { ...done('bornbad', 'pa', 13), status: 'failed', result_summary: 'x', created_in_conversation: SOURCE };
+  serveBoard([], [ok, bad, born, bornBad]);
+  const { container } = await render(createElement(Kanban, props([project('pa')])));
+  await settle();
+  const card = (id: string) => container.querySelector<HTMLElement>(`[data-task="${id}"]`)!;
+  const short = card('ok').querySelector('[data-result="short"]')!.textContent!;
+  assert.ok(short.startsWith('Report The backup finished.') && short.endsWith('…'), short);
+  assert.equal(card('ok').querySelector('[data-retry]'), null, '済みのカードに Retry は無い');
+  await click(card('ok').querySelector<HTMLElement>('[data-result-toggle]')!);
+  assert.equal(card('ok').querySelector('[data-result="whole"] strong')?.textContent, 'last line', '全文を Markdown で出す');
+  assert.equal(card('ok').querySelector('[data-result-toggle]')!.textContent, 'Show less');
+  await click(card('ok').querySelector<HTMLElement>('[data-result-toggle]')!);
+  assert.ok(card('ok').querySelector('[data-result="short"]'));
+  assert.equal(card('bad').querySelector('[data-result="short"]')!.textContent, 'Disk was full.');
+  assert.equal(card('bad').querySelector('[data-result-toggle]'), null, '短い結果に開くボタンは要らない');
+  assert.equal(card('born').querySelector('[data-result]'), null);
+  assert.equal(card('bornbad').querySelector('[data-retry]'), null);
+  await click(card('bad').querySelector<HTMLElement>('[data-retry]')!);
+  await settle();
+  assert.deepEqual(calls.filter(call => call.method === 'POST').map(call => call.path), ['/api/tasks/bad/run-now']);
+});
+
 test('ui/Kanban（DOM, slim-ui A）: 待ちの列のカードに Run now と取り消し。今の口を呼び、取り消しのトーストに Undo が付く。ほかの列には出ない', async () => {
   const queued: Task = { ...done('queued', 'pa', 10), status: 'ready', completed_at: null, attempts: 0 };
   const running: Task = { ...done('running', 'pa', 11), status: 'running', completed_at: null };

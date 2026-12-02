@@ -202,7 +202,7 @@ test('ui/task-ops (8-6c): a plain proposal keeps the Undo on approve and reject;
   const run = async (prefix?: PreFix) => {
     const toastsSeen: FeedbackItem[] = [];
     const reply = async () => ({ task: { id: 't1' } }) as never;
-    const deps: TaskOpDeps = { api: { taskAction: reply, unapproveTask: reply, cancelTask: reply, answerTask: reply }, toast: item => { toastsSeen.push(item); } };
+    const deps: TaskOpDeps = { api: { taskAction: reply, unapproveTask: reply, cancelTask: reply }, toast: item => { toastsSeen.push(item); } };
     const one = { id: 't1', title: 'x', ...(prefix ? { prefix } : {}) };
     await runTaskOp('approve', one, {}, deps);
     await runTaskOp('reject', one, { reason: '' }, deps);

@@ -102,7 +102,7 @@ function ScheduleForm({ task, projects = [], onClose, onSaved }: { task: Repeati
         const built = buildNewTask(draft);
         if (!built.ok) { setError(t(ERROR_KEY[built.error])); setBusy(false); return; }
         const { task: created } = await api.createTask(withProduct(built.task, product));
-        toast({ kind: 'done', icon: 'check', title: t(repeat ? 'ui.schedule.toast.created' : 'ui.task.toast.created'), body: created.title, href: routeHash({ view: 'task', id: created.id }) });
+        toast({ kind: 'done', icon: 'check', title: t(repeat ? 'ui.schedule.toast.created' : 'ui.task.toast.created'), body: created.title });
       }
       onSaved();
       onClose();
@@ -232,7 +232,7 @@ function RepeatingItem({ row, now, actions, product }: { row: RepeatingRow; now:
   return (
     <li className="bt-row ui-sched" data-task={task.id}>
       <div className="bt-row__main">
-        <a className="bt-row__title ui-card__link" href={routeHash({ view: 'task', id: task.id })}>{task.title}</a>
+        <span className="bt-row__title">{task.title}</span>
         <span className="bt-row__sub bt-meta">{[product, task.cron_text ?? task.cron, when].filter(Boolean).join(' · ')}</span>
         <span className="bt-row__sub bt-meta">
           {last
@@ -268,7 +268,7 @@ function TimedItem({ row, now, actions, product }: { row: TimedRow; now: number;
     <li className="bt-row ui-sched" data-task={task.id}>
       <span className="bt-meta ui-sched__at">{whenText(at, now)}</span>
       <div className="bt-row__main">
-        <a className="bt-row__title ui-card__link" href={routeHash({ view: 'task', id: task.id })}>{task.title}</a>
+        <span className="bt-row__title">{task.title}</span>
         <span className="bt-row__sub bt-meta">{[product, at <= now ? t('ui.schedule.due') : formatRelative(at, now)].filter(Boolean).join(' · ')}</span>
         {blocked && !actions.confirming && <span className="bt-row__sub bt-meta">{t(BLOCK_KEY[blocked])}</span>}
       </div>

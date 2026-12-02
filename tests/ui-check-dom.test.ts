@@ -297,9 +297,11 @@ test('ui/TaskView（DOM）: Mark checked は残り全部を版つきの /check �
   assert.ok(byText(container, '.ui-taskpane__bar .bt-pill', 'Done'));
 });
 
-test('ui/TaskView（DOM）: 確かめ待ちの節の上に、一覧のファイルが外で変えられた印を出す', async () => {
-  const container = await renderTask(awaiting(), [event(3, 'gate_list_changed', 'acceptance.json did not match the fixed version 3 at task_complete (changed outside beat)'), event(2, 'gate_passed', null)]);
-  assert.match(container.querySelector('[data-taskpanel="result"] .bt-notice--warn .ui-notice__text')?.textContent ?? '', /^acceptance.json was changed outside beat · beat does not accept this task as done/u, '変えられた印');
+test('ui/TaskView（DOM）: 一覧のファイルが外で変えられた印は、動いているタスクでも、どのタブでも、タブの上に出す', async () => {
+  const container = await renderTask(task({ status: 'running' }), [event(3, 'gate_list_changed', 'acceptance.json did not match the fixed version 3 at task_complete (changed outside beat)'), event(2, 'gate_passed', null)]);
+  assert.ok(container.querySelector('[data-taskpanel="details"]'), '動いているタスクは Details で開く');
+  assert.equal(container.querySelector('[data-taskpanel] .bt-notice--warn'), null, 'タブの中ではなく上');
+  assert.match(container.querySelector('.bt-notice--warn .ui-notice__text')?.textContent ?? '', /^acceptance.json was changed outside beat · beat does not accept this task as done/u, '変えられた印');
 });
 
 test('ui/TaskView（DOM）: 一覧の変更のあとに完了が受け付けられていれば、変えられた印は出さない', async () => {

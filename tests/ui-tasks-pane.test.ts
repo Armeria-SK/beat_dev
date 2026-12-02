@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { ConversationTask } from '../web/src/api.ts';
 import { openable, tabOrder } from '../web/src/ui/panes.ts';
 import { parseRoute, routeHash } from '../web/src/ui/routes.ts';
-import { arrangeTasks, canStop, FINISHED_SHOWN, firstTab, progressPercent, sourceRoute, taskDescription, taskRoute, taskTone, taskViewOps, waitingStep } from '../web/src/ui/tasks-pane.ts';
+import { arrangeTasks, FINISHED_SHOWN, firstTab, progressPercent, sourceRoute, taskDescription, taskRoute, taskTone, taskViewOps, waitingStep } from '../web/src/ui/tasks-pane.ts';
 
 // task-pane P-2: Tasks の欄の並び・印・次の一手と、欄で開く経路（#/c/<会話>/t/<タスク>）
 
@@ -33,7 +33,6 @@ test('印・進み具合・次の一手', () => {
   assert.deepEqual(waitingStep(row('a', 'waiting', 1, { waiting_kind: 'question' })), { kind: 'questions' });
   assert.deepEqual(waitingStep(row('a', 'ready', 1)), { kind: 'runNow' });
   assert.equal(waitingStep(row('a', 'done', 1)), null);
-  assert.deepEqual((['running', 'ready', 'waiting', 'done', 'inbox', 'scheduled'] as const).filter(canStop), ['running', 'ready', 'waiting']);
 });
 
 test('Tasks の欄は会話があるときだけ。並びは Plan の次（狭い画面でも数の印の欄が先）', () => {
@@ -82,6 +81,10 @@ test('#/tasks/<id> の移す先: 生まれた会話があればその会話の�
   assert.deepEqual(taskRoute({ ...base, status: 'scheduled' }), { view: 'schedule' });
   assert.deepEqual(taskRoute({ ...base, status: 'done', cron: '0 9 * * *', parent_id: 'template' }), { view: 'kanban', taskId: 't/1' }, '繰り返しの 1 回分は Kanban に出る');
   assert.equal(sourceRoute(base), null);
+  const child = { ...base, id: 'child', spawned_by: 'p', created_in_conversation: 'PARENT-RUN-CONV' };
+  assert.equal(sourceRoute(child), null, '子タスクの生まれた会話は親の実行の会話なので、移す先にしない');
+  assert.deepEqual(taskRoute(child), { view: 'kanban', taskId: 'child' });
+  assert.deepEqual(sourceRoute({ ...child, spawned_by: null, created_in_conversation: 'home' }), { view: 'chat', id: 'home', taskId: 'child' });
   assert.equal(routeHash({ view: 'kanban', taskId: 't/1' }), '#/kanban/t/t%2F1');
   assert.deepEqual(parseRoute('#/kanban/t/t%2F1'), { view: 'kanban', taskId: 't/1' });
   assert.deepEqual(parseRoute('#/kanban'), { view: 'kanban' });

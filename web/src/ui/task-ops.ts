@@ -8,7 +8,7 @@ export type TaskOp = 'approve' | 'runNow' | 'retry' | 'cancel' | 'reject';
 export interface TaskOpOptions { reason?: string; busyWithOther?: boolean }
 
 export interface TaskOpDeps {
-  api: Pick<typeof api, 'taskAction' | 'unapproveTask' | 'cancelTask' | 'answerTask'>;
+  api: Pick<typeof api, 'taskAction' | 'unapproveTask' | 'cancelTask'>;
   toast: (item: FeedbackItem) => void;
 }
 
@@ -64,17 +64,6 @@ export const liveProductId = (projects: readonly Pick<Project, 'id' | 'archived_
 
 export const alreadyFinished = (error: unknown): boolean =>
   error instanceof ApiError && error.status === 409 && (error.body as { code?: unknown } | null)?.code === 'http.already_finished';
-
-export async function answerTaskOp(task: Pick<Task, 'id' | 'title'>, text: string, deps: TaskOpDeps = REAL): Promise<boolean> {
-  try {
-    await deps.api.answerTask(task.id, text);
-    deps.toast({ kind: 'done', icon: 'check', title: t('ui.task.toast.answered'), body: task.title });
-    return true;
-  } catch (error) {
-    reportOpError(error, deps);
-    return false;
-  }
-}
 
 export interface CheckChoice { item: string; result: 'checked' | 'insufficient'; note?: string }
 

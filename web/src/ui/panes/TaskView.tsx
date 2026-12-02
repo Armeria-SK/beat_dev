@@ -104,6 +104,7 @@ export function TaskView({ id, revision, glance, now, views, onOpenPane, onBack 
           {ops.remove && <Button small variant="ghost" disabled={busy || !task} onClick={() => void act(ops.remove!)}>{t('ui.taskView.delete')}</Button>}
         </span>
       </div>
+      {task && listChanged(events) && <Notice tone="warn" icon="alert" title={t('ui.check.listChanged')} text={t('ui.check.listChangedText')} />}
       <div className="bt-seg ui-taskview__tabs" role="group" aria-label={t('ui.taskView.tabs')}>
         {TABS.map(name => <button key={name} type="button" className="bt-seg__opt" data-tasktab={name} aria-pressed={tab === name} onClick={() => setPicked(name)}>{t(TAB_KEY[name])}</button>)}
       </div>
@@ -120,7 +121,6 @@ export function TaskView({ id, revision, glance, now, views, onOpenPane, onBack 
         </div>
       ) : (
         <div className="ui-taskview__panel" data-taskpanel="result">
-          {task && awaitsCheck(task) && listChanged(events) && <Notice tone="warn" icon="alert" title={t('ui.check.listChanged')} text={t('ui.check.listChangedText')} />}
           {task && awaitsCheck(task) && <CheckSection task={task} onDone={load} />}
           {task?.result_summary && isFinished(task.status)
             ? <div className="ui-task__result"><Markdown text={task.result_summary} /></div>

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { ApiError } from '../web/src/api.ts';
 import type { FeedbackItem } from '../web/src/feedback.ts';
 import { t } from '../web/src/i18n/index.ts';
-import { answerTaskOp, liveProductId, runTaskOp, undoAction, type TaskOpDeps } from '../web/src/ui/task-ops.ts';
+import { liveProductId, runTaskOp, undoAction, type TaskOpDeps } from '../web/src/ui/task-ops.ts';
 
 // 新しい画面のタスクの操作（Kanban のカードとタスクの画面。steps/p1-ui.md の 1-4a）。
 // 戻せる操作（承認 → unapprove、却下・取り消し → uncancel）のトーストにだけ Undo が付く。画面を持たない関数（web/src/ui/task-ops.ts）。
@@ -23,7 +23,6 @@ function harness(fail: Partial<Record<string, unknown>> = {}) {
       taskAction: (id, action) => reply(`${action} ${id}`),
       unapproveTask: id => reply(`unapprove ${id}`),
       cancelTask: (id, reason = '') => reply(`cancel ${id}${reason ? ` reason=${reason}` : ''}`),
-      answerTask: (id, text) => reply(`answer ${id} ${text}`),
     },
     toast: item => { toasts.push(item); },
   };
@@ -108,16 +107,6 @@ test('ui/task-ops: 取り消し・却下の前にタスクが終わっていた�
   }
   const other = harness({ cancel: new ApiError(409, { code: 'task.error.other', message: 'no' }) });
   assert.equal(await runTaskOp('cancel', TASK, {}, other.deps), false);
-});
-
-test('ui/task-ops: 返事待ちのタスクに答える', async () => {
-  const h = harness();
-  assert.equal(await answerTaskOp(TASK, 'export.csv', h.deps), true);
-  assert.deepEqual(h.calls, ['answer t1 export.csv']);
-  assert.equal(h.toasts[0]!.title, t('ui.task.toast.answered'));
-  const bad = harness({ answer: new Error('x') });
-  assert.equal(await answerTaskOp(TASK, 'y', bad.deps), false);
-  assert.equal(bad.toasts[0]!.icon, 'alert');
 });
 
 test('ui/task-ops（backlog 315）: 新しいタスクに付ける製品は、しまわれていない製品だけ。しまわれた製品・一覧に無い製品・製品なしは null', () => {

@@ -35,8 +35,6 @@ export function waitingStep(task: Pick<ConversationTask, 'status' | 'waiting_kin
   return null;
 }
 
-export const canStop = (status: TaskStatus): boolean => status === 'running' || status === 'ready' || status === 'waiting';
-
 export type TaskTab = 'details' | 'result';
 
 export const firstTab = (status: TaskStatus): TaskTab => (isFinished(status) ? 'result' : 'details');
@@ -54,9 +52,9 @@ export function taskDescription(task: Pick<Task, 'origin' | 'body'> & Partial<Pi
   return task.origin === 'user' && !task.acceptance_items ? plainLine(task.body, 200) : '';
 }
 
-export const sourceRoute = (task: Pick<Task, 'id'> & Partial<Pick<Task, 'created_in_conversation'>>): Route | null =>
-  (task.created_in_conversation ? { view: 'chat', id: task.created_in_conversation, taskId: task.id } : null);
+export const sourceRoute = (task: Pick<Task, 'id'> & Partial<Pick<Task, 'created_in_conversation' | 'spawned_by'>>): Route | null =>
+  (task.created_in_conversation && !task.spawned_by ? { view: 'chat', id: task.created_in_conversation, taskId: task.id } : null);
 
-export function taskRoute(task: Pick<Task, 'id' | 'status' | 'cron' | 'parent_id'> & Partial<Pick<Task, 'created_in_conversation'>>): Route {
+export function taskRoute(task: Pick<Task, 'id' | 'status' | 'cron' | 'parent_id'> & Partial<Pick<Task, 'created_in_conversation' | 'spawned_by'>>): Route {
   return sourceRoute(task) ?? (isTemplate(task) || task.status === 'scheduled' ? { view: 'schedule' } : { view: 'kanban', taskId: task.id });
 }
