@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, statSync, type WriteStream } from 'node:fs';
-import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { isSensitiveEnvName } from '../../shared/redaction.ts';
 
 const WINDOWS = process.platform === 'win32';
@@ -18,6 +18,24 @@ export function absolutePathEntries(value: string): string {
   return value.split(delimiter).map(entry => (WINDOWS ? entry.replace(/^"(.*)"$/u, '$1') : entry)).filter(entry => entry !== '' && isAbsolute(entry)).join(delimiter);
 }
 
+const isFile = (file: string): boolean => { try { return statSync(file, { throwIfNoEntry: false })?.isFile() === true; } catch { return false; } };
+const dirKey = (dir: string): string => dir.replace(/[\\/]+$/u, '').toLowerCase();
+
+// Windows の PATH では、C:\WINDOWS\system32\bash.exe（WSL の起動役）が Git for Windows の bash より先に見つかり、Git の usr\bin の道具（grep・sed など）は無いことが多い。
+// PATH の最初の git.exe の場所（Git\cmd・Git\bin・Git\mingw64\bin）から Git の入れ場所を探し、usr\bin に bash.exe があれば、その usr\bin を PATH の先頭へ置く（Git Bash・Claude Code と同じ順）。
+// Git Bash が無ければ PATH は変えない
+export function preferGitUsrBin(path: string, windows = WINDOWS): string {
+  if (!windows) return path;
+  const entries = path.split(';').filter(Boolean);
+  const gitDir = entries.find(dir => isFile(join(dir, 'git.exe')));
+  if (!gitDir) return path;
+  const parent = dirname(gitDir.replace(/[\\/]+$/u, ''));
+  const root = /^mingw64$/iu.test(basename(parent)) ? dirname(parent) : parent;
+  const usrBin = join(root, 'usr', 'bin');
+  if (!isFile(join(usrBin, 'bash.exe'))) return path;
+  return [usrBin, ...entries.filter(dir => dirKey(dir) !== dirKey(usrBin))].join(';');
+}
+
 export function scrubEnv(extraAllow: readonly string[] = [], source: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const allow = new Set([...BASE_ENV, ...extraAllow].map(k => (WINDOWS ? k.toUpperCase() : k)));
   const out: Record<string, string> = {};
@@ -25,7 +43,7 @@ export function scrubEnv(extraAllow: readonly string[] = [], source: NodeJS.Proc
     if (value === undefined) continue;
     if (!allow.has(WINDOWS ? key.toUpperCase() : key)) continue;
     if (isSensitiveEnvName(key) ||/KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL/iu.test(key)) continue;
-    out[key] = key.toUpperCase() === 'PATH' ? absolutePathEntries(value) : value;
+    out[key] = key.toUpperCase() === 'PATH' ? preferGitUsrBin(absolutePathEntries(value)) : value;
   }
   if (WINDOWS) out.NoDefaultCurrentDirectoryInExePath = '1';
   return out;
