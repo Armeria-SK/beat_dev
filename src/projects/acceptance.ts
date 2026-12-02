@@ -720,6 +720,19 @@ export class AcceptanceStore {
     return this.#db.prepare("SELECT * FROM acceptance_changes WHERE project_id = ? AND status = 'pending' ORDER BY created_at DESC, rowid DESC LIMIT 1").get(projectId) as AcceptanceChangeRow | undefined;
   }
 
+  proposed(projectId: string): { change: AcceptanceChangeRow; doc: AcceptanceDoc } | undefined {
+    const change = this.pending(projectId);
+    const row = change && this.latest(projectId);
+    const doc = row && this.#truth(row);
+    if (!change || !row || !doc || change.base_version !== row.version) return undefined;
+    try {
+      return { change, doc: { ...doc, version: row.version + 1, items: applyChanges(doc, JSON.parse(change.ops) as ChangeOp[], row.version + 1) } };
+    } catch (error) {
+      if (error instanceof AcceptanceError) return undefined;
+      throw error;
+    }
+  }
+
   #change(projectId: string, changeId: string): AcceptanceChangeRow {
     const row = this.#db.prepare('SELECT * FROM acceptance_changes WHERE id = ? AND project_id = ?').get(changeId, projectId) as AcceptanceChangeRow | undefined;
     if (!row) throw new AcceptanceError('no_change');

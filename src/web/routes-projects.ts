@@ -3,7 +3,7 @@ import { APP_ROOT } from '../paths.ts';
 import { checkCommandOf, defaultProjectName, folderMissing, languageTagOf, PROJECT_ID, ProjectError, projectName, SCOUT_MODES, type ProjectRow, type ScoutMode } from '../projects/store.ts';
 import { ownerSpeech } from '../db/conversations.ts';
 import { AcceptanceError, askedCards, coverageOf, frozenHash, ownerChanges, type AcceptanceChangeRow, type AcceptanceDoc } from '../projects/acceptance.ts';
-import { BuildError, startBuild, unbuilt } from '../projects/build.ts';
+import { approveAndBuild, BuildError, startBuild, unbuilt } from '../projects/build.ts';
 import { settleAwaiting } from '../projects/gate.ts';
 import { DeviationError, readDeviations } from '../projects/deviations.ts';
 import { diffFlags } from '../projects/diff-flags.ts';
@@ -212,7 +212,11 @@ export function registerProjectRoutes(router: Router, app: App): void {
     id: row.id, base_version: row.base_version, ops: JSON.parse(row.ops) as unknown, language: row.language, conversation_id: row.conversation_id,
     tainted: row.tainted === 1, status: row.status, created_at: row.created_at,
   } : null;
-  const draftConversation = (projectId: string, value: string | null | undefined): string | undefined => (value && app.plans.owns(projectId, value) ? value : undefined);
+  const proposedWire = (projectId: string) => {
+    const proposed = app.acceptance.proposed(projectId);
+    return proposed ? { version: proposed.doc.version, items: proposed.doc.items } : null;
+  };
+  const draftConversation =(projectId: string, value: string | null | undefined): string | undefined => (value && app.plans.owns(projectId, value) ? value : undefined);
   const acceptanceWire = (projectId: string, conversationId?: string, doc: AcceptanceDoc | undefined = accepted(() => app.acceptance.read(projectId, conversationId))) => {
     const frozen = app.acceptance.latest(projectId);
     return {
@@ -220,6 +224,7 @@ export function registerProjectRoutes(router: Router, app: App): void {
       hash: doc ? frozenHash(doc) : null, tainted: (doc?.taintedRuns?.length ?? 0) > 0,
       frozen: frozen ? { version: frozen.version, hash: frozen.hash, plan_hash: frozen.plan_hash, created_at: frozen.created_at, source: frozen.source, build_task_id: frozen.build_task_id } : null,
       change: changeWire(app.acceptance.pending(projectId)),
+      proposed: proposedWire(projectId),
       unbuilt: frozen && doc ? unbuilt(app, projectId, doc) : [],
       open_build_task_id: app.tasks.openBuild(projectId),
     };
@@ -239,7 +244,7 @@ export function registerProjectRoutes(router: Router, app: App): void {
     const doc = accepted(() => app.acceptance.read(project.id, conversationId));
     sendJson(res, 200, {
       acceptance: acceptanceWire(project.id, conversationId, doc),
-      coverage: coverageOf(doc, ownerSpeech(app.db, project.id), rawBefore === null ? undefined : Number(rawBefore), askedCards(app.db, project.id)),
+      coverage: coverageOf(app.acceptance.proposed(project.id)?.doc ?? doc, ownerSpeech(app.db, project.id), rawBefore === null ? undefined : Number(rawBefore), askedCards(app.db, project.id)),
     });
   });
 
@@ -331,12 +336,16 @@ export function registerProjectRoutes(router: Router, app: App): void {
     const body = requireObject(await readJson(req));
     const planHash = requireString(body, 'planHash', { max: 128 })!;
     const acceptanceHash = body.acceptanceHash === null ? null : requireString(body, 'acceptanceHash', { max: 128 })!;
+    const changeId = requireString(body, 'changeId', { max: 128, optional: true });
     const conversationId = planConversation(project.id, body.conversationId);
     if (project.archived_at !== null) throw projectProblem(400, new ProjectError('archived'));
     if (folderMissing(project)) throw projectProblem(409, new ProjectError('folder_missing'));
     let built;
     try {
-      built = accepted(() => planned(() => startBuild({ projects: app.projects, plans: app.plans, acceptance: app.acceptance, tasks: app.tasks, language: () => languageOf(app.config()), pickedLanguage: id => pickedLanguage(app.db, id), now: app.now }, project.id, { planHash, acceptanceHash, conversationId })));
+      const deps = { projects: app.projects, plans: app.plans, acceptance: app.acceptance, tasks: app.tasks, language: () => languageOf(app.config()), pickedLanguage: (id: string) => pickedLanguage(app.db, id), now: app.now };
+      built = accepted(() => planned(() => (changeId === undefined
+        ? startBuild(deps, project.id, { planHash, acceptanceHash, conversationId })
+        : approveAndBuild(deps, project.id, { planHash, acceptanceHash, conversationId, changeId }, row => decided(project.id, project.doc_language, row.version)))));
     } catch (error) {
       if (error instanceof BuildError) throw domainProblem(error.code === 'no_plan' ? 400 : 409, 'build', error);
       if (error instanceof ProjectError) throw projectProblem(400, error);

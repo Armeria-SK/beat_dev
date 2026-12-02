@@ -129,18 +129,42 @@ export const showAcceptance = (acc: Acceptance | null): boolean =>
 
 export const outsideContent = (plan: PlanDoc | null, acc: Acceptance | null): boolean => plan?.tainted === true || acc?.tainted === true;
 
-export type BuildAction = { kind: 'build'; label: 'ui.plan.build' | 'ui.plan.start'; disabled: boolean } | { kind: 'building' };
+export type BuildAction =
+  | { kind: 'build'; label: 'ui.plan.build' | 'ui.plan.start'; disabled: boolean }
+  | { kind: 'build'; label: 'ui.plan.approveBuild' | 'ui.plan.approveStart'; disabled: boolean; changeId: string }
+  | { kind: 'building' };
 
 const ACTIVE: ReadonlySet<Task['status']> = new Set(['ready', 'running', 'waiting']);
 
-export function buildAction(i: { state: PlanState; mode: 'read' | 'edit'; acc: Acceptance | null; task: Task | null; isGit: boolean; pending?: boolean; noProvider?: boolean }): BuildAction | null {
+export const approvingChange = (acc: Acceptance | null, change: AcceptanceChange | null | undefined): AcceptanceChange | null =>
+  (acc?.frozen && acc.proposed && change && !proposalStale(acc, change) ? change : null);
+
+const proposalBuilds = (acc: Acceptance): boolean => {
+  const next = acc.proposed?.version;
+  return (acc.proposed?.items ?? []).some(entry => entry.removedIn === null && entry.state === 'open' && (entry.changedIn === next || (acc.unbuilt ?? []).includes(entry.id)));
+};
+
+export function buildAction(i: { state: PlanState; mode: 'read' | 'edit'; acc: Acceptance | null; task: Task | null; isGit: boolean; pending?: boolean; noProvider?: boolean; change?: AcceptanceChange | null }): BuildAction | null {
   if (!i.acc) return null;
   const active = i.task !== null && ACTIVE.has(i.task.status);
   if (active) return { kind: 'building' };
-  if (i.acc.frozen && !buildLeft(i.acc)) return null;
+  const approving = approvingChange(i.acc, i.change);
+  if (approving ? !proposalBuilds(i.acc) : i.acc.frozen && !buildLeft(i.acc)) return null;
   if (i.mode === 'edit' || (i.state !== 'ready' && i.state !== 'writing')) return null;
-  return { kind: 'build', label: i.isGit ? 'ui.plan.build' : 'ui.plan.start', disabled: i.state === 'writing' || i.pending === true || i.noProvider === true };
+  const disabled = i.state === 'writing' || i.pending === true || i.noProvider === true;
+  if (approving) return { kind: 'build', label: i.isGit ? 'ui.plan.approveBuild' : 'ui.plan.approveStart', disabled, changeId: approving.id };
+  return { kind: 'build', label: i.isGit ? 'ui.plan.build' : 'ui.plan.start', disabled };
 }
+
+export const beforeBuildBasis = (acc: Acceptance, change: AcceptanceChange | null | undefined): { acc: Acceptance; awaiting: number | null } => {
+  const approving = approvingChange(acc, change);
+  return approving && acc.proposed ? { acc: { ...acc, items: acc.proposed.items }, awaiting: acc.proposed.version } : { acc, awaiting: null };
+};
+
+export const approveBuildFailure = (error: unknown): { what: 'change'; failure: DecisionFailure } | { what: 'build'; failure: BuildFailure } => {
+  const code = (error as { body?: { code?: unknown } } | null)?.body?.code;
+  return typeof code === 'string' && code.startsWith('acceptance.') ? { what: 'change', failure: decisionFailure(error) } : { what: 'build', failure: buildFailure(error) };
+};
 
 export const buildPill = (status: Task['status'] | undefined): { label: 'ui.plan.queued' | 'ui.plan.building' | 'ui.plan.waiting'; tone?: 'running' | 'waiting' } =>
   (status === 'running' ? { label: 'ui.plan.building', tone: 'running' } : status === 'waiting' ? { label: 'ui.plan.waiting', tone: 'waiting' } : { label: 'ui.plan.queued' });
