@@ -4,7 +4,7 @@ import { DEFAULT_LANGUAGE, type Language } from '../../config/schema.ts';
 import { guardText, type GuardMessageKey } from '../../shared/messages/guard.ts';
 import type { AskKind } from '../types.ts';
 import { askKindOf } from './ask-kinds.ts';
-import { entryMatches, parseAllowEntry, restrictiveArgs, restrictiveProgram } from './allow-entry.ts';
+import { entryMatches, flagsNormalized, parseAllowEntry, restrictiveCommand } from './allow-entry.ts';
 import { classifyStatements, matchStatement, noRepo, type CdUse, type CopyUse, type MatchCtx, type PathRef, type Reason, type RepoInfo } from './allowlist.ts';
 import { codeFindings, unshownCodeOf } from './code-guard.ts';
 import { gitGlobalOf, inlineCode, innerSource, joinWords, programOdd, type DeleteTarget, type StatementFacts } from './shell-facts.ts';
@@ -286,14 +286,23 @@ function matchesPrefix(words: readonly Word[], prefixes: readonly string[] | und
   const head = words[0];
   if (!prefixes?.length || !head) return undefined;
   const original = words.map(w => w.text).join(' ').toLowerCase();
-  const program = restrictiveProgram(head.text, shell, true);
-  const args = restrictiveArgs(words.slice(1), program, shell).map(w => w.text.toLowerCase());
+  const actual = restrictiveCommand(words, shell, true);
+  const args = actual.args.map(w => w.text.toLowerCase());
   return prefixes.find(prefix => {
     const lower = prefix.toLowerCase();
     if (original === lower || original.startsWith(`${lower} `)) return true;
-    const [name, ...tail] = prefix.trim().split(/\s+/u);
-    if (!name || program !== restrictiveProgram(name, shell, true)) return false;
-    return restrictiveArgs(tail.map(text => ({ text })), program, shell).every((arg, i) => arg.text.toLowerCase() === args[i]);
+    const parts = prefix.trim().split(/\s+/u);
+    if (!parts[0]) return false;
+    const wanted = restrictiveCommand(parts.map(text => ({ text })), shell, true);
+    if (actual.program !== wanted.program) return false;
+    // 旗を正規化して前へ寄せたコマンド（PowerShell のコマンドレット・rm）は、旗は位置を問わず、旗でない語は順に比べる。それ以外（git など）は今までどおり位置で比べる
+    if (!flagsNormalized(actual.program, shell)) return wanted.args.every((arg, i) => arg.text.toLowerCase() === args[i]);
+    const plain = args.filter(a => !a.startsWith('-'));
+    let at = 0;
+    return wanted.args.every(arg => {
+      const text = arg.text.toLowerCase();
+      return text.startsWith('-') ? args.includes(text) : plain[at++] === text;
+    });
   });
 }
 

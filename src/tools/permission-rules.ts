@@ -6,7 +6,7 @@
 // Claude Code の名前も受ける（Bash・PowerShell → shell_run、Read・Glob・Grep → 読む道具、Edit・Write・MultiEdit → 書く道具、WebFetch → web_fetch、WebSearch → web_search）。
 // 比べるのは beat の字句の読み（shell-lex.ts）で読んだ語の並びで、文字の頭では比べない。
 
-import { parseAllowEntry, restrictiveArgs, restrictiveProgram } from './hooks/allow-entry.ts';
+import { parseAllowEntry, restrictiveArgs, restrictiveCommand } from './hooks/allow-entry.ts';
 import type { ShellKind, Statement, Word } from './hooks/shell-lex.ts';
 
 export type RuleList = 'allow' | 'ask' | 'deny';
@@ -212,12 +212,15 @@ function looseWords(rule: PermissionRule, words: readonly Word[], shell: ShellKi
   const head = words[0];
   const [program, ...args] = rule.words ?? [];
   if (!head || !program) return false;
-  const name = restrictiveProgram(program, shell, windows);
+  const wanted = restrictiveCommand([{ text: program }, ...args.map(text => ({ text }))], shell, windows);
+  const name = wanted.program;
+  const want = wanted.args;
+  let got: readonly { text: string; dynamic?: boolean; glob?: boolean }[];
   if (!head.dynamic && !head.glob) {
-    if (restrictiveProgram(head.text, shell, windows) !== name) return false;
-  }
-  const want = restrictiveArgs(args.map(text => ({ text })), name, shell);
-  const got = restrictiveArgs(words.slice(1), name, shell);
+    const actual = restrictiveCommand(words, shell, windows);
+    if (actual.program !== name) return false;
+    got = actual.args;
+  } else got = restrictiveArgs(words.slice(1), name, shell);
   let at = 0;
   for (const arg of want) {
     let valueNext = false;

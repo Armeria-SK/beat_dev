@@ -24,7 +24,7 @@ test('A-14 書き方: 道具(指定) と Claude Code の別名を読む', () => 
   assert.ok(parsePermissionRule('Edit(src/**)').tools.has('file_write'));
   assert.ok(parsePermissionRule('Write(src/**)').tools.has('file_edit'));
   assert.deepEqual([...parsePermissionRule('WebFetch(domain:example.com)').tools], ['web_fetch']);
-  assert.deepEqual([...parsePermissionRule('browser_act(domain:example.com)').tools], ['browser_act']);
+  assert.deepEqual([...parsePermissionRule('browser_act(domain:example.com)').tools], ['browser_act', 'browser_click', 'browser_type']);
   const legacy = parsePermissionRule('Bash(npm run test:*)');
   assert.deepEqual(legacy.words, ['npm', 'run', 'test']);
   assert.equal(legacy.rest, true, 'Claude Code の古い :* も「残り全部」');
@@ -192,4 +192,39 @@ test('Unknown tool names in rules are rejected at load; built-in, Claude Code an
   }
   for (const name of builtinTools().map(tool => tool.name)) assert.doesNotThrow(() => parsePermissionRule(name), name);
   assert.deepEqual([...BEAT_TOOL_NAMES].sort(), builtinTools().map(tool => tool.name).sort(), 'the known-name list follows builtinTools()');
+});
+
+test('Every Windows PowerShell alias, parameter abbreviation and cmd /c builtin hits the same deny, in both directions', () => {
+  const rows: Array<[string, string, string]> = [
+    ['PowerShell(Copy-Item *)', 'cp a b', 'powershell'], ['PowerShell(Copy-Item *)', 'copy a b', 'powershell'], ['PowerShell(Copy-Item *)', 'cpi a b', 'powershell'],
+    ['PowerShell(Move-Item *)', 'mv a b', 'powershell'], ['PowerShell(Move-Item *)', 'move a b', 'powershell'], ['PowerShell(Move-Item *)', 'mi a b', 'powershell'],
+    ['PowerShell(Invoke-RestMethod *)', 'irm http://x.test', 'powershell'], ['PowerShell(Invoke-Expression *)', 'iex $c', 'powershell'],
+    ['PowerShell(Start-Process *)', 'start calc', 'powershell'], ['PowerShell(Start-Process *)', 'saps calc', 'powershell'],
+    ['PowerShell(Stop-Process *)', 'kill 12', 'powershell'], ['PowerShell(Stop-Process *)', 'spps 12', 'powershell'],
+    ['PowerShell(Get-ChildItem *)', 'ls', 'powershell'], ['PowerShell(Get-ChildItem *)', 'dir', 'powershell'], ['PowerShell(Get-ChildItem *)', 'gci', 'powershell'],
+    ['PowerShell(New-Item *)', 'ni x', 'powershell'], ['PowerShell(Add-Content *)', 'ac x y', 'powershell'],
+    ['PowerShell(Rename-Item *)', 'ren a b', 'powershell'], ['PowerShell(Rename-Item *)', 'rni a b', 'powershell'],
+    ['PowerShell(Remove-Item -Recurse *)', 'Remove-Item -r x', 'powershell'], ['PowerShell(Remove-Item -Recurse *)', 'Remove-Item -Rec x', 'powershell'],
+    ['PowerShell(Remove-Item -Recurse *)', 'Remove-Item x -Recurse', 'powershell'], ['PowerShell(Remove-Item -Recurse *)', 'rm x -RECURSE', 'powershell'],
+    ['PowerShell(Remove-Item *)', 'cmd /c del x', 'powershell'], ['PowerShell(Remove-Item *)', 'cmd /c rd /s /q x', 'powershell'],
+    ['PowerShell(Remove-Item -Recurse *)', 'cmd /c rd /s /q x', 'powershell'],
+    ['Bash(rm *)', 'cmd /c del x', 'bash'], ['Bash(rm *)', 'cmd /c rd /s /q x', 'bash'], ['Bash(rm -rf *)', 'cmd /c rd /s /q x', 'bash'],
+    ['Bash(cp *)', 'cmd /c copy a b', 'bash'], ['Bash(mv *)', 'cmd /c move a b', 'bash'], ['Bash(mv *)', 'cmd /c ren a b', 'bash'], ['Bash(cat *)', 'cmd /c type a', 'bash'],
+    ['Bash(rm -rf *)', 'rm --recur --forc x', 'bash'],
+  ];
+  for (const [rule, command, kind] of rows) {
+    const facts = { ...shell(command, kind as ShellKind), shell: kind as ShellKind };
+    const rules = compileRules({ deny: [rule], allow: ['Bash(*)'] });
+    assert.equal(decideByRules(rules, facts, WIN)?.list, 'deny', `${rule} <- ${command}`);
+  }
+  for (const [rule, command] of [['Copy-Item', 'cp a b'], ['cpi', 'Copy-Item a b'], ['Get-ChildItem', 'ls'], ['gci', 'dir'], ['iex', 'Invoke-Expression $c'], ['kill', 'Stop-Process 1'], ['saps', 'Start-Process x']]) {
+    const facts = { ...shell(command as string, 'powershell'), shell: 'powershell' as const };
+    assert.equal(decideByRules(compileRules({ deny: [`PowerShell(${rule} *)`], allow: ['Bash(*)'] }), facts, WIN)?.list, 'deny', `${rule} <- ${command}`);
+  }
+  // 違う動きには当たらない
+  const other = { ...shell('Remove-Item x', 'powershell'), shell: 'powershell' as const };
+  assert.equal(decideByRules(compileRules({ deny: ['PowerShell(Remove-Item -Recurse *)'], allow: ['Bash(*)'] }), other, WIN)?.list, 'allow');
+  // シェルの見張りの deny の頭も同じ
+  const opts = { policy: { roots: [], deny: [] }, outsideRoots: 'ask' as const, shell: 'powershell' as const, deny: ['Remove-Item -Recurse'] };
+  for (const input of ['Remove-Item -r x', 'Remove-Item x -Recurse', 'cmd /c rd /s /q x']) assert.ok(checkShellCommand(input, process.cwd(), opts).reasonKeys.includes('guard.config_denied'), input);
 });
