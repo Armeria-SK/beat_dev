@@ -382,7 +382,8 @@ export function App() {
   const shut = settingsOpen || onboard !== null;
   const paneProduct = convo ? convoProduct?.id ?? null : null;
   const chatProject = listed ? conversation.project_id : unlisted?.id === chatId ? unlisted.projectId : undefined;
-  const plainChat = chatId !== null && chatProject === null ? chatId : null;
+  const productGone = chatProject != null && paneProduct === null && (live.projectsLoaded || projectsFailing);
+  const plainChat = chatId !== null && (chatProject === null || productGone) ? chatId : null;
   const paneScope = plainChat ?? (paneProduct !== null ? chatId : null);
   const [plainTasks, setPlainTasks] = useState<{ id: string; has: boolean } | null>(null);
   useEffect(() => {

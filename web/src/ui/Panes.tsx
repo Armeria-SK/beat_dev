@@ -96,14 +96,13 @@ export function usePanes(productId: string | null, scope: string | null = null, 
   const [changesBranch, setChangesBranch] = useState<BranchView | null>(null);
   const [taskFocus, setTaskFocus] = useState<TaskFocus | null>(null);
   const taskUsed = useCallback(() => setTaskFocus(null), []);
-  const [plainLayout, setPlainLayout] = useState<{ scope: string; layout: PaneLayout } | null>(null);
+  const [plainLayouts, setPlainLayouts] = useState<ReadonlyMap<string, PaneLayout>>(() => new Map());
   const conversation = scope !== null;
   const views = useMemo(() => openable({ productId, narrow, conversation }), [productId, narrow, conversation]);
   const single = singlePane(narrow, room);
   const plain = productId === null && scope !== null;
   const own: PaneLayout = !plain ? layout
-    : plainLayout?.scope === scope ? plainLayout.layout
-    : hasTasks ? [{ view: 'tasks', width: layout.find(p => p.view === 'tasks')?.width ?? PANE_DEFAULT }] : [];
+    : plainLayouts.get(scope) ?? (hasTasks ? [{ view: 'tasks', width: layout.find(p => p.view === 'tasks')?.width ?? PANE_DEFAULT }] : []);
   const visible = visiblePanes(own, views);
   const shown: PaneLayout = single
     ? (singleView && views.includes(singleView) ? [{ view: singleView, width: 0 }] : [])
@@ -111,7 +110,7 @@ export function usePanes(productId: string | null, scope: string | null = null, 
   const base = useRef<PaneLayout>(shown);
 
   const update = (next: PaneLayout) => {
-    if (plain && scope !== null) { setPlainLayout({ scope, layout: next }); return; }
+    if (plain && scope !== null) { setPlainLayouts(prev => new Map(prev).set(scope, next)); return; }
     const hidden = layout.filter(p => !views.includes(p.view));
     const merged = [...next, ...hidden];
     setLayout(merged);
