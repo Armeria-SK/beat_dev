@@ -44,6 +44,20 @@ export function askPathsResolved(config: Pick<AppConfig, 'tools'>, base: string)
     .map(rule => ({ path: resolveConfigPath(rule.pattern!, base), rule: rule.text }));
 }
 
+// 読む道具（file_read など）の deny と ask の決まりのパスを、ワイルドカードも含めて絶対パスにする（解き方は denyPathsResolved と同じ）。
+// all: パスを決めない読む道具の決まり（file_read だけ・file_read(*)）がある。外の実行役の Build で、実行役自身の読む道具を同じだけ断るのに使う
+export function readRulePaths(config: Pick<AppConfig, 'tools'>, base: string): { all: boolean; paths: string[] } {
+  const rules = [...rulesIn(config.tools.permissions, 'deny'), ...rulesIn(config.tools.permissions, 'ask')]
+    .filter(rule => [...rule.tools].some(tool => READ_TOOLS.has(tool)));
+  const paths: string[] = [];
+  for (const rule of rules) {
+    if (rule.kind !== 'path' || rule.pattern === undefined) continue;
+    const path = resolveConfigPath(rule.pattern, base);
+    if (!paths.includes(path)) paths.push(path);
+  }
+  return { all: rules.some(rule => rule.kind === 'any'), paths };
+}
+
 // 作業フォルダの外: deny に outside_roots があれば断る。無ければ聞く（Claude Code と同じ既定）
 export function outsideRootsOf(config: Pick<AppConfig, 'tools'>): 'ask' | 'deny' {
   return (config.tools.permissions?.deny ?? []).some(text => text.trim() === OUTSIDE_ROOTS_RULE) ? 'deny' : 'ask';
