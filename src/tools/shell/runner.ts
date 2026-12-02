@@ -124,8 +124,9 @@ export function resolveShell(choice: ShellChoice): ShellSpec {
   const posix = (file: string, name: string): ShellSpec => ({ name, file, args: () => (name === 'bash' ? ['--noprofile', '--norc', '-c', BASH_BOOT] : ['-c', SH_BOOT]), stdin: c => c });
   if (choice === 'pwsh' || (choice === 'auto' && WINDOWS && which('pwsh'))) return ps(which('pwsh') ?? 'pwsh', 'pwsh');
   if (choice === 'powershell' || (choice === 'auto' && WINDOWS)) return ps(which('powershell') ?? 'powershell.exe', 'powershell');
-  if (choice === 'bash' || (choice === 'auto' && which('bash'))) return posix(which('bash') ?? 'bash', 'bash');
-  return posix(which('sh') ?? '/bin/sh', 'sh');
+  const childFile = (name: string): string | undefined => findExecutable(name, scrubEnv(), process.cwd());
+  if (choice === 'bash' || (choice === 'auto' && which('bash'))) return posix(childFile('bash') ?? 'bash', 'bash');
+  return posix(childFile('sh') ?? '/bin/sh', 'sh');
 }
 
 export function killTree(child: ChildProcess): void {

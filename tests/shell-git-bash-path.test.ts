@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { findExecutable, preferGitBash, scrubEnv } from '../src/tools/shell/runner.ts';
+import { findExecutable, preferGitBash, resolveShell, scrubEnv } from '../src/tools/shell/runner.ts';
 import { tempDir } from './helpers.ts';
 
 const skip = process.platform !== 'win32' && 'Windows only';
@@ -71,4 +71,13 @@ test('preferGitBash: leaves PATH as it was without a Git for Windows layout, or 
 test('scrubEnv: the child PATH puts <Git>\\bin first', { skip }, t => {
   const { git, system32, bin } = fakeLayout(tempDir(t));
   assert.equal(scrubEnv([], { PATH: [system32, join(git, 'cmd')].join(';') }).PATH, [bin, system32, join(git, 'cmd')].join(';'));
+});
+
+test('resolveShell: Settings bash / sh take Git Bash by the child PATH, not the WSL launcher found first on beat\'s own PATH', { skip }, t => {
+  const { git, system32, bin } = fakeLayout(tempDir(t));
+  const before = process.env.PATH;
+  t.after(() => { process.env.PATH = before; });
+  process.env.PATH = [system32, join(git, 'cmd')].join(';');
+  assert.equal(resolveShell('bash').file, join(bin, 'bash.exe'));
+  assert.equal(resolveShell('sh').file, join(bin, 'sh.exe'));
 });
