@@ -13,7 +13,7 @@ import type { StopReason, ToolCall } from '../src/engine/types.ts';
 import { buildDynamic, ensureWorkspace, readTemplate, WORKSPACE_FILES } from '../src/engine/workspace.ts';
 import { resolvePaths } from '../src/paths.ts';
 import { systemLocale } from '../src/tools/browser/driver.ts';
-import { ownerLanguageTag, systemLanguage } from '../src/shared/language.ts';
+import { ownerLanguageTag, systemFirstTag, systemLanguage } from '../src/shared/language.ts';
 import { attachmentBlock, LEGACY_ATTACHMENT_FRAMES, stripAttachments, type Upload } from '../src/uploads/store.ts';
 import { CONVERSATION, settled, startApp } from './app-setup.ts';
 import { tempDir, testConfig, type Script, withLoad } from './helpers.ts';
@@ -114,6 +114,16 @@ test('持ち主が読む言語の札: ja・en はそれ、auto は製品の文�
   assert.equal(systemLanguage(() => 'ja-JP'), 'ja');
   assert.equal(systemLanguage(() => 'zh-Hant-TW'), 'zh');
   assert.equal(systemLanguage(() => 'not a locale!'), 'en');
+});
+
+test('考える役・調べる頼みの言語の札: 説明の言語（auto 以外）→ 持ち主が選んだ文書の言語 → この PC の言語。見つけただけの文書の言語は使わない', () => {
+  const config = (explainLanguage: 'auto' | 'en' | 'ja') => ({ ...testConfig(), ui: { explainLanguage } });
+  const french = () => 'fr';
+  assert.equal(systemFirstTag(config('ja'), { doc_language: 'de', doc_language_pinned: 1 }, french), 'ja');
+  assert.equal(systemFirstTag(config('auto'), { doc_language: 'de', doc_language_pinned: 1 }, french), 'de');
+  assert.equal(systemFirstTag(config('auto'), { doc_language: 'de', doc_language_pinned: 0 }, french), 'fr');
+  assert.equal(systemFirstTag(config('auto'), { doc_language: null, doc_language_pinned: 0 }, french), 'fr');
+  assert.equal(systemFirstTag(config('auto'), undefined, french), 'fr');
 });
 
 test('説明の言語: 調べる実行には、ja・en でも持ち主が読む言語の指示が付かず、auto と同じ動的な部分になる', async t => {

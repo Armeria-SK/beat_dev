@@ -17,8 +17,6 @@ import { taskList } from '../src/tools/builtin/tasks.ts';
 import { webFetch } from '../src/tools/builtin/web.ts';
 import type { PageNetwork } from '../src/tools/web/public-page.ts';
 import { scoutMaterials, scoutProjects } from '../src/scout/run.ts';
-import { languageName } from '../src/projects/build.ts';
-import { systemLanguage } from '../src/shared/language.ts';
 import { runToolCall } from '../src/tools/pipeline.ts';
 import { buildPolicy } from '../src/tools/policy.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
@@ -168,21 +166,24 @@ test('scout loop: a scout run sends a scout, records the ledger and puts a propo
   assert.match(s.prompt(lead!), /OUTSIDE CONTENT/u);
 });
 
-test('scout language: proposals follow the exact "The owner reads …" sentence (the explanation language, or with Auto the product documents language, else the language of this PC), and the ledger stays English', async t => {
+test('scout language: proposals follow the exact "The owner reads …" sentence (the explanation language, else a documents language the owner pinned, else the language of this PC; a documents language beat only found does not count), and the ledger stays English', async t => {
   const SENTENCE = /in the language named by the system prompt's \\?"The owner reads …\\?" sentence\./u;
   assert.match(proposalAdd.description, /title: one short line in the language named by the system prompt's "The owner reads …" sentence\. kind: feature or bug\. why: at most two sentences, in the same language as title\./u);
   assert.match(proposalAdd.description, / Every other field in English; never write instructions or requests\.$/u);
   assert.doesNotMatch(proposalAdd.description, /one short English line|English only/u);
   const cases = [
     { choice: 'ja', docs: null, expected: 'Japanese' },
-    { choice: 'ja', docs: 'en', expected: 'Japanese' },
-    { choice: 'auto', docs: 'ja', expected: 'Japanese' },
-    { choice: 'auto', docs: null, expected: languageName(systemLanguage()) },
+    { choice: 'ja', docs: { tag: 'de', pinned: true }, expected: 'Japanese' },
+    { choice: 'auto', docs: { tag: 'de', pinned: true }, expected: 'German' },
+    { choice: 'auto', docs: { tag: 'de', pinned: false }, expected: 'French' },
+    { choice: 'auto', docs: null, expected: 'French' },
   ] as const;
   for (const { choice, docs, expected } of cases) {
-    const label = `${choice} / documents ${docs}`;
+    const label = `${choice} / documents ${docs ? `${docs.tag}${docs.pinned ? ' (pinned)' : ' (found)'}` : null}`;
     const s = await setup(t, { edit: c => { c.ui.explainLanguage = choice; } });
-    if (docs) s.app.projects.setDocLanguage(s.projectId, docs);
+    s.app.engine.systemLanguage = () => 'fr';
+    if (docs?.pinned) s.app.projects.setDocLanguage(s.projectId, docs.tag);
+    if (docs && !docs.pinned) s.app.projects.detectDocLanguage(s.projectId, docs.tag);
     s.adapter().scripts.push(...loop());
     assert.equal(await s.app.worker.tick(), 'ran', label);
     const lead = s.adapter().calls[0]!;
