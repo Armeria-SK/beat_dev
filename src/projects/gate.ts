@@ -1,12 +1,13 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import type { Language } from '../config/schema.ts';
+import type { AppConfig, Language } from '../config/schema.ts';
 import { LocalizedError, type MessageParams } from '../shared/messages/define.ts';
 import { gateText, type GateMessageKey } from '../shared/messages/gate.ts';
 import { plainBlock, plainLine } from '../shared/plain-text.ts';
 import { redactSecrets } from '../shared/redaction.ts';
 import { OWNER_FIX, type Task, type TaskStore } from '../tasks/store.ts';
+import { resolveShell } from '../tools/shell/runner.ts';
 import type { ToolContext, ToolRunResult } from '../tools/types.ts';
 import { ACCEPTANCE_FILE, AcceptanceError, docOf, frozenHash, ITEM_ID, itemStatesOf, type AcceptanceDoc, type AcceptanceItem, type AcceptanceStore, type ItemMark, type ItemStates } from './acceptance.ts';
 import { unbuilt } from './build.ts';
@@ -21,6 +22,17 @@ const COPY_INPUT = 300;
 const AGREEMENT_ITEMS = 40;
 const AGREEMENT_NOT_DOING = 20;
 const AGREEMENT_CHARS = 6000;
+
+// 門は項目のコマンドに timeoutSec を渡さないので、設定の既定の秒数（上限で切った値）で切れる
+export const itemCommandSeconds = (config: Pick<AppConfig, 'tools'>): number => Math.min(config.tools.shell.timeoutSec, config.tools.shell.maxTimeoutSec);
+
+const SHELL_NAMES: Record<string, string> = { pwsh: 'PowerShell 7 (pwsh)', powershell: 'Windows PowerShell 5.1 (no && or ||; write cmd1; if ($?) { cmd2 })', bash: 'bash', sh: 'sh' };
+
+// 受け入れの項目のコマンドを書く役（計画）に、門がそれをどう動かすかを伝える 1 文
+export function itemCommandNote(config: Pick<AppConfig, 'tools'>): string {
+  const shell = resolveShell(config.tools.shell.shell).name;
+  return `beat runs each item command in ${SHELL_NAMES[shell] ?? shell} and stops it after ${itemCommandSeconds(config)} s. Keep item commands short: check the types and run the tests of the change, not every test.`;
+}
 
 export class GateError extends LocalizedError<GateMessageKey> {
   constructor(code: GateMessageKey, params?: MessageParams) { super(gateText, code, params); }
@@ -264,7 +276,7 @@ export async function runGate(ctx: ToolContext, task: Task, input: readonly Gate
       failedIds.push(entry.id);
       const commandShown = tainted ? t('command_hidden') : shown;
       failures.push(run.output.timedOut === true
-        ? t('command_timed_out', { id: entry.id, seconds: Math.min(ctx.config.tools.shell.timeoutSec, ctx.config.tools.shell.maxTimeoutSec), command: commandShown })
+        ? t('command_timed_out', { id: entry.id, seconds: itemCommandSeconds(ctx.config), command: commandShown })
         : t('command_failed', { id: entry.id, outcome: run.decision === 'allow' ? 'it exited with an error' : `${run.decision} by ${run.decidedBy}`, command: commandShown }), ...(tail ? [t('command_output', { tail })] : []));
     }
   }
