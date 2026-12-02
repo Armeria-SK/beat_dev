@@ -297,6 +297,11 @@ export interface WorkerRun { kind: 'task' | 'review' | 'scout'; reviewKind?: 'me
 export type WaitReason = { kind: 'owner' } | { kind: 'off' } | { kind: 'paused' } | { kind: 'chat' } | { kind: 'budget'; at: number }
   | { kind: 'children'; ids: string[]; title: string; at: number | null }
   | { kind: 'product'; by: string; title: string; pending: number[] } | { kind: 'slots' } | { kind: 'no_provider' };
+export interface ConversationTask {
+  id: string; title: string; status: TaskStatus; waiting_kind: 'question' | 'approval' | null; check_state: 'awaiting' | 'checked' | null;
+  progress: { kind: 'items' | 'checklist'; done: number; total: number } | null; next_action: string | null; result_line: string | null;
+  started_at: number | null; updated_at: number; conversation_id: string | null; in_chat: boolean; tainted: boolean; wait?: WaitReason | null;
+}
 export interface WorkerStatus {
   enabled: boolean; paused: boolean;
   running: WorkerRun | null; runningAll: WorkerRun[]; maxParallel: number; nextWakeAt: number | null; runsLastHour: number; maxRunsPerHour: number;
@@ -523,6 +528,7 @@ export const api = {
   reviewedMemoryNote: (projectId: string, name: string, baseHash: string) =>
     call<MemoryNoteFile>(`/api/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(name)}/reviewed`, { method: 'POST', body: JSON.stringify({ baseHash }) }),
   tasks: (project?: string) => call<{ active: Task[]; finished: Task[]; awaiting?: Task[]; finishedTotal?: number; repeating?: RepeatingTask[] }>(`/api/tasks${inProject(project, '?')}`),
+  conversationTasks: (conversationId: string) => call<{ tasks: ConversationTask[] }>(`/api/conversations/${encodeURIComponent(conversationId)}/tasks`),
   schedule: (from: number, to: number) => call<ScheduleView>(`/api/schedule?from=${from}&to=${to}`),
   deleteTask: (id: string) => call<{ deleted: { id: string; events: number; keptRuns: number } }>(`/api/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   finishedTasks: (before: FinishedCursor | null, limit = 20, project?: string) =>
