@@ -18,7 +18,7 @@ import { taskText } from '../shared/messages/tasks.ts';
 import { askBeforeRegister, growSkills } from '../tools/skills/store.ts';
 import { denyPathsResolved } from '../config/permissions.ts';
 import type { TaskControl } from '../tools/types.ts';
-import { OWNER_FIX, OWNER_RUN_KV, SCOUT_RUN, TASK_EVENTS_WINDOW, type Task, type TaskEvent, type TaskStore } from './store.ts';
+import { MESSAGE_EVENT, OWNER_FIX, OWNER_RUN_KV, SCOUT_RUN, TASK_EVENTS_WINDOW, type Task, type TaskEvent, type TaskStore } from './store.ts';
 import type { ScoutRoute } from '../engine/chat.ts';
 import { CREDIT_ERROR } from '../providers/http.ts';
 import type { PlanStore } from '../projects/plan.ts';
@@ -40,7 +40,7 @@ import { needsSnapshot, SNAPSHOT_EVENT, snapshotBeforeBuild, snapshotLine } from
 import type { ProjectStore } from '../projects/store.ts';
 import type { QuestionStore } from '../questions/store.ts';
 import { decidedDuring, openPendingIds } from './pending-wake.ts';
-import type { TaskPlaces } from './place.ts';
+import type { CopyBlock, PlaceHold, TaskPlaces } from './place.ts';
 import { mainGitChanges, mainGitPrint, type MainGitPrint, type Worktrees } from '../projects/worktree.ts';
 import type { BackgroundJobs } from '../tools/shell/background.ts';
 
@@ -94,7 +94,7 @@ export interface WorkerDeps {
 
 export type WaitReason = { kind: 'owner' } | { kind: 'off' } | { kind: 'paused' } | { kind: 'chat' } | { kind: 'budget'; at: number }
   | { kind: 'children'; ids: string[]; title: string; at: number | null }
-  | { kind: 'product'; by: string; title: string; pending: number[] } | { kind: 'slots' } | { kind: 'no_provider' };
+  | { kind: 'product'; by: string; title: string; pending: number[]; hold?: 'build' | 'changes'; at?: number; question?: true; copy?: Exclude<CopyBlock, 'family'> } | { kind: 'slots' } | { kind: 'no_provider' };
 
 // 開いた Pending のせいで置き場が空かず待っているタスク（Pending の番号ごとに status() の blocking へ）
 export interface PendingBlock { id: string; title: string; build: boolean }
@@ -132,6 +132,7 @@ interface TaskText {
   historyHeading: string;
   ownerReason: string;
   otherReason: string;
+  aiMessage: string;
   howHeading: string;
   how: readonly string[];
   repliedOnly: string;
@@ -152,6 +153,7 @@ const TASK_TEXT: Record<Language, TaskText> = {
     historyHeading: '# History so far (newest first)',
     ownerReason: "reason for cancelling (the user's own words)",
     otherReason: 'reason for cancelling',
+    aiMessage: "message from the AI of the conversation that created this task (the AI's words, not the owner's)",
     howHeading: '# How to proceed',
     how: [
       '- Start from the history above, if there is one: do not redo what it says is done, and do not repeat an attempt it says failed (try another way, or record a question)',
@@ -174,9 +176,11 @@ export function taskPrompt(task: Task, events: ReadonlyArray<{ kind: string; act
   const text = TASK_TEXT[language];
   const shown = events.filter(e => e.content).slice(0, 10);
   const lastRun = events.findIndex(e => e.kind === 'run' || e.kind === 'answer_moved');
-  const unread = (lastRun === -1 ? events : events.slice(0, lastRun)).filter(e => e.kind === 'answer' && e.content && !shown.includes(e));
+  const unread = (lastRun === -1 ? events : events.slice(0, lastRun)).filter(e => (e.kind === 'answer' || e.kind === MESSAGE_EVENT) && e.content && !shown.includes(e));
+  const indented = (content: string): string => content.replace(/\r\n|[\r\n\p{Zl}\p{Zp}]/gu, '\n  ');
   const history = [...shown, ...unread].map(e => (e.kind === 'reason'
-    ? `- ${text.time(e.created_at, timezone)} ${e.actor === 'user' ? text.ownerReason : text.otherReason}: ${e.content!.replace(/\r\n|[\r\n\p{Zl}\p{Zp}]/gu, '\n  ')}`
+    ? `- ${text.time(e.created_at, timezone)} ${e.actor === 'user' ? text.ownerReason : text.otherReason}: ${indented(e.content!)}`
+    : e.kind === MESSAGE_EVENT ? `- ${text.time(e.created_at, timezone)} ${text.aiMessage}: ${indented(e.content!)}`
     : `- ${text.time(e.created_at, timezone)} ${e.kind}: ${e.content}`));
   return [
     text.intro,
@@ -392,19 +396,24 @@ export class Worker {
     const familyAt = this.#forced.has(task.id) ? undefined : this.#familyFreeAt(task, now);
     if (familyAt !== undefined) return { kind: 'budget', at: familyAt };
     if (budgetAt !== undefined && !this.#forced.has(task.id) && !this.#buildFamily(task)) return { kind: 'budget', at: budgetAt };
-    const holder = this.#holder(task);
-    if (holder) return { kind: 'product', by: holder.id, title: holder.title, pending: openPendingIds(this.#d.db, holder.id) };
+    const held = this.#placeHold(task);
+    if (held) {
+      const { by } = held;
+      return { kind: 'product', by: by.id, title: by.title, pending: openPendingIds(this.#d.db, by.id), ...(held.hold !== 'running' ? { hold: held.hold } : {}), ...(held.hold === 'changes' && by.status === 'waiting' && by.waiting_kind === 'question' ? { question: true as const } : {}), ...(held.hold === 'changes' && by.status === 'ready' && by.run_at !== null && by.run_at > now ? { at: by.run_at } : {}), ...(held.copy && held.copy !== 'family' ? { copy: held.copy } : {}) };
+    }
     if (this.#running.size >= c.worker.maxParallel || !room) return { kind: 'slots' };
     return null;
   }
 
   // そのタスクの置き場（本体か作業コピー）を使っているタスク（beat 8-2。置き場を見ないときは今までどおり本体だけ）
-  #holder(task: Task): Task | undefined {
-    return this.#d.places ? this.#d.places.holder(task) : this.#d.tasks.productHolder(task);
+  #placeHold(task: Task): PlaceHold | undefined {
+    if (this.#d.places) return this.#d.places.hold(task);
+    const by = this.#d.tasks.productHolder(task);
+    return by && { by, hold: 'running', copy: null };
   }
 
   #busy(task: Task): boolean {
-    return this.#holder(task) !== undefined;
+    return this.#placeHold(task) !== undefined;
   }
 
   status() {
@@ -1133,7 +1142,7 @@ export class Worker {
   #promptEvents(taskId: string): TaskEvent[] {
     const events = this.#d.tasks.events(taskId, TASK_EVENTS_WINDOW);
     if (events.length < TASK_EVENTS_WINDOW || events.some(e => e.kind === 'run' || e.kind === 'answer_moved')) return events;
-    return [...events, ...this.#d.tasks.answersSinceLastRun(taskId, undefined, events.at(-1)!.id)];
+    return [...events, ...this.#d.tasks.answersSinceLastRun(taskId, undefined, events.at(-1)!.id, ['answer', MESSAGE_EVENT])];
   }
 
   // 作業コピーで動いた実行の前後で、本体の git（HEAD・ブランチ・参照・stash・共有の設定）が変わっていたら、タスクの経過と知らせで持ち主に伝える（止めも戻しもしない）

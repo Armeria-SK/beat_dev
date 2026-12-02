@@ -3,7 +3,7 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { redactSecrets } from '../../shared/redaction.ts';
 import type { RuntimeEvent } from '../types.ts';
-import { unreviewedTools } from './permissions.ts';
+import { buildInitProblem, unreviewedTools } from './permissions.ts';
 
 type Failed = Extract<RuntimeEvent, { type: 'failed' }>;
 
@@ -75,6 +75,8 @@ export interface TranslatorOptions {
   // 頼んだ番が中断されたあとの result は、失敗にしない
   interrupted: () => boolean;
   onSession: (id: string) => void;
+  // Build のタスクの回（AR-11b）: 起動の知らせの道具が許す一覧（BUILD_TOOLS と beat の道具）だけで、MCP のサーバーが beat だけのときに限って続ける
+  build?: boolean;
 }
 
 export class EventTranslator {
@@ -125,6 +127,14 @@ export class EventTranslator {
     if (message.permissionMode !== this.#options.expectedMode) {
       this.#guarded = true;
       return [{ type: 'failed', kind: 'process', message: `Claude Code started in the "${safeText(String(message.permissionMode), 40)}" permission mode, not the requested "${this.#options.expectedMode}". The reply was stopped.` }];
+    }
+    if (this.#options.build === true) {
+      const problem = buildInitProblem(message.tools, message.mcp_servers);
+      if (problem !== undefined) {
+        this.#guarded = true;
+        return [{ type: 'failed', kind: 'process', message: safeText(`${problem}, so the Build was not started.`, 400) }];
+      }
+      return [];
     }
     // 使う人の claude.exe が更新されて、見直していない組み込みの道具を足したら、続けない（基本の一覧を tools で固定しているので、普通は来ない。来たら止める）。tools が読めないときも確かめられない
     const unreviewed = unreviewedTools(message.tools);

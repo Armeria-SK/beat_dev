@@ -77,6 +77,11 @@ export interface RuntimeRequest {
   instructions?: string;
   // 計画モードの会話だけ（AR-9b）: beat 自身の計画の道具。Claude Code に MCP の道具として見せる。Codex には渡さない（返事の文の中の決まった塊を beat が取り出す）
   planTools?: BeatPlanTools;
+  // Build のタスクの回だけ（AR-11b）: 書く・コマンドに使える beat 自身の道具。実行役自身の道具は読むだけに絞り、許可のモードは会話の設定を見ずにいちばん慎重なもので起こす。
+  // Claude Code に MCP の道具として見せる（Codex には、まだ渡さない）
+  build?: BeatTaskTools;
+  // Build の回だけ: 持ち主の許可の決まりで読むのを断る・聞くパス（絶対パス）と、パスを決めない読む道具の決まりがあるか。Claude Code は自分の読む道具の deny の決まりにする
+  readDeny?: { all: boolean; paths: readonly string[] };
   // 続きの会話の ID（実行役が持つもの）
   resume?: string;
   // beat 自身の待ち受けのポート。Claude Code には、このポートへの接続を含むシェルの命令を、使う人の許す決まりより先に断る決まりとして渡す（実行役のシェルから beat の API を呼ばせない）。無ければ決まりを足さない
@@ -92,6 +97,13 @@ export interface BeatToolResult { text: string; isError: boolean }
 export interface BeatPlanTools {
   // 実行役に見せる道具（受け入れの項目は、固定の前は acceptance_write、固定のあとは acceptance_change の片方だけ）
   specs: readonly BeatToolSpec[];
+  call(name: string, input: unknown): Promise<BeatToolResult>;
+}
+
+// Build のタスクに渡す beat 自身の道具（AR-11b）。入力の形は beat の道具の TypeBox（そのまま JSON Schema）から作ったもの（手で写さない）。呼び出しは beat の道具の道（runToolCall）を通る
+export interface BeatSchemaToolSpec extends BeatToolSpec { inputSchema: Record<string, unknown> }
+export interface BeatTaskTools {
+  specs: readonly BeatSchemaToolSpec[];
   call(name: string, input: unknown): Promise<BeatToolResult>;
 }
 

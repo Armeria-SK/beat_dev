@@ -6,7 +6,7 @@ import { cleanRuntimeText } from '../src/engine/runtime-bridge.ts';
 import type { RunEvent } from '../src/engine/types.ts';
 import { rootKeyOf } from '../src/projects/work-folder.ts';
 import { fakeModel, settled, startApp, uuid, waitFor } from './app-setup.ts';
-import { tempDir } from './helpers.ts';
+import { removeDir, trackedTempDir } from './helpers.ts';
 import { rig, SECRET } from './helpers/runtime-rig.ts';
 import { OK_STATUS, ScriptedRuntime, scriptedFactory, type Script } from './helpers/scripted-runtime.ts';
 
@@ -294,7 +294,7 @@ test('実行役の会話は、最初の 1 回で結ばれて替わらない。�
 });
 
 test('提供元のモデルが 1 つも無くても、実行役の会話は動く', async t => {
-  const products = realpathSync.native(tempDir(t as never));
+  const products = realpathSync.native(trackedTempDir());
   const holder: { current?: ScriptedRuntime } = {};
   const s = await startApp(t, {
     models: [{ id: 'cc', runtime: 'claude-code', model: 'sonnet', vision: false }],
@@ -302,6 +302,8 @@ test('提供元のモデルが 1 つも無くても、実行役の会話は動�
     runtimeFactories: { 'claude-code': scriptedFactory(holder) },
     projectFolderExempt: [products],
   });
+  // the app stops first (startApp's own after hook), then the folder goes: a folder that cannot be removed fails the test instead of leaving the app listening
+  t.after(async () => { await removeDir(products); });
   assert.ok(s.app.runtimes.find(s.app.config(), 'claude-code').ok);
   holder.current!.script = feed => { feed.push({ type: 'text', delta: 'hi' }); feed.done(); };
   const root = join(products, 'p');
@@ -367,6 +369,21 @@ test('実行役の知らせ（止まった理由・出来事）は、状態の�
   const failed = await r.turn(uuid(++n), 'go', { projectId, modelId: 'cc' });
   assert.equal(r.s.app.runs.get(failed)!.ok, 0);
   assert.equal(stop()!.code, 'sandbox_not_ready');
+
+  await r.check();
+  r.runtime.startError = Object.assign(new Error('beat has checked Builds only with Codex 0.172.0; this is Codex 0.173.0'), { reason: 'build_unverified' });
+  const unverified = await r.turn(uuid(++n), 'go', { projectId, modelId: 'cc' });
+  const unverifiedRun = r.s.app.runs.get(unverified)!;
+  assert.equal(unverifiedRun.ok, 0);
+  assert.match(unverifiedRun.error_message!, /has not checked that it can keep a Build safe with this Codex.*0\.173\.0/u, 'the owner is told in plain words that this Codex version is not checked for Builds');
+
+  r.runtime.startError = undefined;
+  r.runtime.sendError = Object.assign(new Error('Codex said (configWarning) that it ignored settings beat gives a Build, so beat did not start it'), { reason: 'build_unverified' });
+  const late = await r.turn(uuid(++n), 'go', { projectId, modelId: 'cc' });
+  r.runtime.sendError = undefined;
+  const lateRun = r.s.app.runs.get(late)!;
+  assert.equal(lateRun.ok, 0);
+  assert.match(lateRun.error_message!, /has not checked that it can keep a Build safe with this Codex/u, 'a Build refused after it started is told the same way, not as a generic stop');
 
   const blocked = await rig(t);
   const p = await blocked.product();

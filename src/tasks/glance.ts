@@ -39,7 +39,7 @@ export interface GlanceDeps {
 
 export function conversationTaskIds(db: DatabaseSync, conversationId: string): string[] {
   const rows = db.prepare(`WITH RECURSIVE family(id, depth) AS (
-      SELECT id, 0 FROM tasks WHERE created_in_conversation = ?1
+      SELECT id, 0 FROM tasks WHERE created_in_conversation = ?1 OR conversation_id = ?1
       UNION
       SELECT child.id, family.depth + 1 FROM tasks child JOIN family ON child.spawned_by = family.id WHERE family.depth < ${GLANCE_DEPTH}
       UNION
@@ -58,11 +58,20 @@ function progressOf(deps: GlanceDeps, task: Task): GlanceProgress | null {
   return { kind: 'checklist', done: list.items.filter(item => item.status === 'done').length, total: list.items.length };
 }
 
-function resultLine(deps: GlanceDeps, summary: string | null): string | null {
+export function resultLine(deps: Pick<GlanceDeps, 'secrets'>, summary: string | null): string | null {
   if (!summary) return null;
   const line = redactSecrets(summary, deps.secrets()).split(/\r?\n/u).map(part => part.trim()).find(Boolean) ?? '';
   if (!line) return null;
   return line.length > RESULT_LINE_MAX ? `${line.slice(0, RESULT_LINE_MAX)}…` : line;
+}
+
+export function belongsToConversation(db: DatabaseSync, conversationId: string, task: Pick<Task, 'id' | 'parent_id'>): boolean {
+  const ids = conversationTaskIds(db, conversationId);
+  return ids.includes(task.id) || (task.parent_id !== null && ids.includes(task.parent_id));
+}
+
+export function taskTainted(deps: Pick<GlanceDeps, 'tasks' | 'runs'>, task: Task): boolean {
+  return deps.tasks.textTainted(task.id) || (task.conversation_id !== null && deps.runs.anyTaintedTask(task.conversation_id));
 }
 
 export function taskGlance(deps: GlanceDeps, task: Task, conversationId: string, wait?: WaitReason | null): TaskGlance {
@@ -71,7 +80,7 @@ export function taskGlance(deps: GlanceDeps, task: Task, conversationId: string,
     progress: progressOf(deps, task), next_action: task.next_action === null ? null : redactSecrets(task.next_action, deps.secrets()), result_line: resultLine(deps, task.result_summary),
     created_at: task.created_at, updated_at: task.updated_at, conversation_id: task.conversation_id,
     in_chat: task.conversation_id === conversationId,
-    tainted: deps.tasks.textTainted(task.id) || (task.conversation_id !== null && deps.runs.anyTaintedTask(task.conversation_id)),
+    tainted: taskTainted(deps, task),
     ...(wait ? { wait } : {}),
   };
 }

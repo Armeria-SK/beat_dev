@@ -112,6 +112,7 @@ export interface Acceptance {
   frozen: { version: number; hash: string; plan_hash: string | null; created_at: number; source: string; build_task_id: string | null } | null;
   tainted?: boolean;
   change?: AcceptanceChange | null;
+  proposed?: { version: number; items: AcceptanceItem[] } | null;
   unbuilt?: string[];
   open_build_task_id?: string | null;
 }
@@ -298,7 +299,7 @@ export interface TaskEvent { id: number; kind: string; actor: string; content: s
 export interface WorkerRun { kind: 'task' | 'review' | 'scout'; reviewKind?: 'memory' | 'skill'; taskId: string | null; runId: string; title: string }
 export type WaitReason = { kind: 'owner' } | { kind: 'off' } | { kind: 'paused' } | { kind: 'chat' } | { kind: 'budget'; at: number }
   | { kind: 'children'; ids: string[]; title: string; at: number | null }
-  | { kind: 'product'; by: string; title: string; pending: number[] } | { kind: 'slots' } | { kind: 'no_provider' };
+  | { kind: 'product'; by: string; title: string; pending: number[]; hold?: 'build' | 'changes'; at?: number; question?: true; copy?: 'off' | 'single' | 'ran_main' | 'not_git' | 'cap' } | { kind: 'slots' } | { kind: 'no_provider' };
 // task-pane P-1: GET /api/conversations/:id/tasks の 1 行（src/tasks/glance.ts の TaskGlance）
 export interface ConversationTask {
   id: string; title: string; status: TaskStatus; waiting_kind: 'question' | 'approval' | null; check_state: 'awaiting' | 'checked' | null;
@@ -448,8 +449,8 @@ export const api = {
     call<{ acceptance: Acceptance }>(`/api/projects/${encodeURIComponent(id)}/acceptance/changes/${encodeURIComponent(changeId)}/${decision}`, { method: 'POST', body: '{}' }),
   editAcceptance: (id: string, edit: AcceptanceEdit, conversationId?: string) =>
     call<{ acceptance: Acceptance }>(`/api/projects/${encodeURIComponent(id)}/acceptance/edit`, { method: 'POST', body: JSON.stringify(conversationId ? { ...edit, conversationId } : edit) }),
-  build: (id: string, hashes: { planHash: string; acceptanceHash: string | null }, conversationId: string) =>
-    call<{ task: Task; version: number }>(`/api/projects/${encodeURIComponent(id)}/build`, { method: 'POST', body: JSON.stringify({ ...hashes, conversationId }) }),
+  build: (id: string, hashes: { planHash: string; acceptanceHash: string | null }, conversationId: string, changeId?: string) =>
+    call<{ task: Task; version: number }>(`/api/projects/${encodeURIComponent(id)}/build`, { method: 'POST', body: JSON.stringify({ ...hashes, conversationId, ...(changeId ? { changeId } : {}) }) }),
   planReviewed: (id: string, conversationId: string, baseHash: string) => call<{ plan: PlanDoc }>(`/api/projects/${encodeURIComponent(id)}/plan/reviewed`, { method: 'POST', body: JSON.stringify({ baseHash, conversationId }) }),
   savePlan: (id: string, conversationId: string, content: string, baseHash: string | null) => call<{ plan: PlanDoc }>(`/api/projects/${encodeURIComponent(id)}/plan`, { method: 'PUT', body: JSON.stringify({ content, baseHash, conversationId }) }),
   checkFolder: (path: string) => call<FolderCheck>('/api/folders/check', { method: 'POST', body: JSON.stringify({ path }) }),

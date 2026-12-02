@@ -9,7 +9,7 @@ import { isEdgeExecutable } from '../../shared/browser-path.ts';
 import { guardText, type GuardMessageKey } from '../../shared/messages/guard.ts';
 import { toolText, type ToolMessageKey } from '../../shared/messages/tools.ts';
 import { isLoopbackUrl } from './loopback.ts';
-import { listedNavigationVerdict, loopbackVerdict, navigationMethodVerdict, routeVerdict, type RouteRefusal, type RouteVerdict, type SendGuard, type SubmitPermit } from './route.ts';
+import { listedNavigationVerdict, loopbackVerdict, navigationMethodVerdict, routeVerdict, webRuleVerdict, type RouteRefusal, type RouteVerdict, type SendGuard, type SubmitPermit, type WebRules } from './route.ts';
 
 export type BrowserFailureCode =
   | 'disabled' | 'no_browser' | 'launch_failed' | 'profile_busy' | 'paused' | 'tab_limit' | 'no_tab'
@@ -31,8 +31,8 @@ export class BrowserFailure extends Error {
   }
 
   text(language: Language): string { return browserText(language, this.key, this.params); }
-  // 文が全部アプリの決まった文か（そうなら、外から読んだ内容を含まない）
-  get appTextOnly(): boolean { return this.code !== 'nav_failed'; }
+  // 文が全部アプリの決まった文か（そうなら、外から読んだ内容を含まない）。blocked_rule の {host} は相手のページが決める（リダイレクト先・リンク・枠の URL）ので外の内容に数える（web_fetch の fetch.redirect_restricted と同じ）
+  get appTextOnly(): boolean { return this.code !== 'nav_failed' && this.key !== 'browser.blocked_rule'; }
 }
 
 // 中止の信号と競わせる。中止されたら待たずに aborted で終える（ページの仕事は続いても、結果は誰も受け取らない）
@@ -52,7 +52,13 @@ export const REFUSAL_KEYS: Record<RouteRefusal, BrowserMessageKey> = {
   listed: 'browser.blocked_listed',
   loopback: 'browser.blocked_loopback',
   submit: 'browser.blocked_submit',
+  rule: 'browser.blocked_rule',
 };
+
+// 横取りが断った遷移の失敗。rule は断った行き先のホストを添える（web_fetch の fetch.redirect_restricted と同じ）
+export function refusalFailure(refusal: RouteRefusal, host: string | undefined): BrowserFailure {
+  return new BrowserFailure('blocked', REFUSAL_KEYS[refusal], refusal === 'rule' ? { host: host ?? '?' } : undefined);
+}
 
 export interface LaunchOptions {
   profileDir: string;
@@ -67,6 +73,9 @@ export interface LaunchOptions {
   // 操作の一覧（tools.browser.sites）を、遷移のたびに読む関数。一覧のサイトへの確かめを出せない遷移（リダイレクトなど）を断るのに使う。
   // 省くと（ログイン用の窓など）この守りは働かない
   sites?: (() => readonly string[]) | undefined;
+  // web_fetch（WebFetch）の deny・ask の決まりを、遷移のたびに読む関数。タブの中の遷移（リダイレクト・その後の移動）にも決まりを当てる（route.ts の webRuleVerdict）。
+  // 省くと（ログイン用の窓など）この守りは働かない
+  webRules?: (() => WebRules) | undefined;
   // 送信の守り（9-1b の D-8）。attended: 持ち主が見ている実行（送信の許しの無い GET 以外の遷移を断る）/ unattended: 人のいない実行（加えて、公開のホストへの GET・HEAD・OPTIONS 以外の要求を全部断る）。
   // 省くと（ログイン用の窓。持ち主が自分で操作する）この守りは働かない
   sendGuard?: SendGuard | undefined;
@@ -76,7 +85,7 @@ export interface LaunchOptions {
 export type WorkLaunchOptions = Pick<LaunchOptions, 'channel' | 'executablePath' | 'headless' | 'proxy'>;
 
 // 作業用の文脈（会話ごと）。proxy はその文脈だけの中継。loopback は「許されたループバックの URL か」（許しが無ければ undefined = ループバックは全部断る）
-export interface WorkContextOptions extends Pick<LaunchOptions, 'proxy' | 'viewport' | 'locale' | 'actionTimeoutMs' | 'sites'> {
+export interface WorkContextOptions extends Pick<LaunchOptions, 'proxy' | 'viewport' | 'locale' | 'actionTimeoutMs' | 'sites' | 'webRules'> {
   loopback?: ((url: string) => boolean) | undefined;
   sendGuard: SendGuard;
 }
@@ -235,8 +244,14 @@ export interface PageHandle {
   permitSubmits(permit: SubmitPermit | undefined): void;
   // 見えている範囲だけの PNG
   screenshot(): Promise<Buffer>;
-  // 要求の横取りが最後に断った遷移の理由（goto の前に消し、断られたら入る）
+  // 要求の横取りが最後に断った遷移の理由（goto と、押す・入れる・選ぶ・キーの前に消し、断られたら入る）
   lastRefusal(): RouteRefusal | undefined;
+  // 最後に断った遷移の行き先のホスト。持たない driver（偽物）は省ける
+  lastRefusalHost?(): string | undefined;
+  // そのタブで持ち主が確かめた ask のホスト（web_fetch の決まり）。browser_open が goto のあとに入れ、goto の始めに消える
+  approveHost(host: string | undefined): void;
+  // 主フレームのほかの枠の URL（スクリーンショットの前の確かめ）。持たない driver（偽物）は省ける
+  frameUrls?(): string[];
   // 画面の大きさ（CSS ピクセル）を変える。持たない driver（偽物）は省ける
   setViewport?(size: ViewportSize): Promise<void>;
   // タブが閉じたときの知らせ（持ち主が手で閉じたとき・こちらが閉じたとき・ブラウザごと閉じたとき）。持たない driver（偽物）は省ける
@@ -428,6 +443,9 @@ export function domQuiet(limits: { quietMs: number; maxMs: number }): Promise<bo
 class PlaywrightPage implements PageHandle {
   readonly page: Page;
   refusal: RouteRefusal | undefined;
+  refusedHost: string | undefined;
+  // そのタブで持ち主が確かめた ask のホスト（approveHost）
+  approvedHost: string | undefined;
   // goto の最中だけ入る、browser_open が確かめを済ませた入口の URL（その最初の要求は、一覧のサイトの URL でも断らない）
   entry: string | undefined;
   // 送信の許し（permitSubmits）。押す・入れるの終わり（遷移を待つ間も）まで効く
@@ -459,12 +477,14 @@ class PlaywrightPage implements PageHandle {
 
   async goto(url: string, timeoutMs: number): Promise<{ status: number | undefined }> {
     this.refusal = undefined;
+    this.refusedHost = undefined;
+    this.approvedHost = undefined;
     try { this.entry = new URL(url).href; } catch { this.entry = undefined; }
     try {
       const response = await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
       return { status: response?.status() };
     } catch (e) {
-      if (this.refusal) throw new BrowserFailure('blocked', REFUSAL_KEYS[this.refusal]);
+      if (this.refusal) throw refusalFailure(this.refusal, this.refusedHost);
       const message = e instanceof Error ? e.message : String(e);
       if ((e as { name?: string }).name === 'TimeoutError') throw new BrowserFailure('timeout', 'browser.timeout', { sec: Math.round(timeoutMs / 1000) });
       throw new BrowserFailure('nav_failed', 'browser.nav_failed', { reason: clipLine(message.replace(/^page\.goto:\s*/iu, ''), 200) });
@@ -526,6 +546,8 @@ class PlaywrightPage implements PageHandle {
       const confirmed = (target.verify === undefined || await target.verify().catch(() => false)) && await this.#samePinned(target, pinned).catch(() => false);
       if (!confirmed) throw new BrowserFailure('page_changed', 'browser.page_changed');
       this.#events = { dialogs: 0, downloads: 0, fileChoosers: 0, blocked: 0 };
+      this.refusal = undefined;
+      this.refusedHost = undefined;
       const after = Math.min(timeoutMs, ACT_AFTER_CHECK_MS);
       await this.#step(after, () => work(pinned, after));
     } finally {
@@ -642,6 +664,8 @@ class PlaywrightPage implements PageHandle {
       // 判定したときと同じ焦点でなければ押さない。枠の中・閉じた shadow DOM の部品は、同じでも押さない
       if (facts.where === 'frame' || !sameFocus(facts, expected)) throw new BrowserFailure('page_changed', 'browser.page_changed');
       this.#events = { dialogs: 0, downloads: 0, fileChoosers: 0, blocked: 0 };
+      this.refusal = undefined;
+      this.refusedHost = undefined;
       const after = Math.min(timeoutMs, ACT_AFTER_CHECK_MS);
       await this.#step(after, async () => {
         if (facts.where === 'element' && element !== null) await element.press(key, { timeout: after });
@@ -658,6 +682,9 @@ class PlaywrightPage implements PageHandle {
   noteBlocked(): void { this.#events.blocked++; }
   screenshot(): Promise<Buffer> { return this.page.screenshot({ type: 'png', fullPage: false }); }
   lastRefusal(): RouteRefusal | undefined { return this.refusal; }
+  lastRefusalHost(): string | undefined { return this.refusedHost; }
+  approveHost(host: string | undefined): void { this.approvedHost = host; }
+  frameUrls(): string[] { return this.page.frames().filter(frame => frame !== this.page.mainFrame()).map(frame => frame.url()); }
   setViewport(size: ViewportSize): Promise<void> { return this.page.setViewportSize({ width: size.width, height: size.height }); }
   onClose(cb: () => void): void { this.page.on('close', cb); }
   isClosed(): boolean { return this.page.isClosed(); }
@@ -679,9 +706,11 @@ export class PlaywrightBrowser implements BrowserHandle {
   readonly #loopback: (url: string) => boolean;
   // 送信の守り（D-8）。undefined なら働かない（ログイン用の窓）
   readonly #sendGuard: SendGuard | undefined;
+  // web_fetch の決まり（遷移のたびに読む）。undefined なら働かない（ログイン用の窓）
+  readonly #webRules: (() => WebRules) | undefined;
 
-  constructor(context: BrowserContext, sites: () => readonly string[] = () => [], loopback?: ((url: string) => boolean) | undefined, sendGuard?: SendGuard | undefined) {
-    this.#context = context; this.#sites = sites; this.#loopback = loopback ?? (() => false); this.#sendGuard = sendGuard;
+  constructor(context: BrowserContext, sites: () => readonly string[] = () => [], loopback?: ((url: string) => boolean) | undefined, sendGuard?: SendGuard | undefined, webRules?: (() => WebRules) | undefined) {
+    this.#context = context; this.#sites = sites; this.#loopback = loopback ?? (() => false); this.#sendGuard = sendGuard; this.#webRules = webRules;
   }
 
   wrap(page: Page): PlaywrightPage {
@@ -717,13 +746,17 @@ export class PlaywrightBrowser implements BrowserHandle {
       const mainNavigation = request.isNavigationRequest() && frame.parentFrame() === null;
       let final: RouteVerdict = verdict;
       if (final.allow && isLoopbackUrl(request.url())) final = await this.#loopbackVerdict(request, frame, mainNavigation ? owner : undefined);
+      if (final.allow && request.isNavigationRequest() && this.#webRules !== undefined) final = webRuleVerdict({ url: request.url(), mainFrame: mainNavigation, entryUrl: mainNavigation ? owner?.entry : undefined, approvedHost: mainNavigation ? owner?.approvedHost : undefined, rules: this.#webRules() });
       if (final.allow && mainNavigation) final = await this.#listedVerdict(request, frame.page(), owner);
       if (final.allow && this.#sendGuard !== undefined) {
         final = navigationMethodVerdict({ method: request.method(), navigation: request.isNavigationRequest(), url: request.url(), permit: owner?.permit, guard: this.#sendGuard, allowed: this.#loopback });
         if (!final.allow) owner?.noteBlocked();
       }
       if (final.allow) { await route.continue(); return; }
-      if (owner && mainNavigation) owner.refusal = final.reason;
+      if (owner && mainNavigation) {
+        owner.refusal = final.reason;
+        try { owner.refusedHost = new URL(request.url()).hostname; } catch { owner.refusedHost = undefined; }
+      }
       await route.abort('blockedbyclient');
     } catch {
       await route.abort('blockedbyclient').catch(() => undefined);
@@ -799,7 +832,7 @@ export class PlaywrightDriver implements BrowserDriver {
       try {
         const context = await chromium.launchPersistentContext(options.profileDir, playwrightOptions({ ...options, channel }));
         context.setDefaultTimeout(options.actionTimeoutMs);
-        const browser = new PlaywrightBrowser(context, options.sites, undefined, options.sendGuard);
+        const browser = new PlaywrightBrowser(context, options.sites, undefined, options.sendGuard, options.webRules);
         try { await browser.install(); } catch (e) { await context.close().catch(() => undefined); throw e; }
         return browser;
       } catch (e) {
@@ -837,7 +870,7 @@ class PlaywrightWorkBrowser implements WorkBrowserHandle {
     const context = await this.#browser.newContext(workContextOptions(options));
     try {
       context.setDefaultTimeout(options.actionTimeoutMs);
-      const handle = new PlaywrightBrowser(context, options.sites, options.loopback, options.sendGuard);
+      const handle = new PlaywrightBrowser(context, options.sites, options.loopback, options.sendGuard, options.webRules);
       await handle.install();
       return handle;
     } catch (e) {
