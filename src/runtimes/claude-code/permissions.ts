@@ -2,6 +2,7 @@
 import type { HookCallback, HookCallbackMatcher, HookEvent, PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import { SECRET_GLOBS } from '../../tools/hooks/scope.ts';
 import { PERMISSIONS, permissionFor, type ApprovalDecision } from '../types.ts';
+import { BEAT_SERVER } from './beat-tools.ts';
 
 export type ClaudePermissionMode = (typeof PERMISSIONS)['claude-code'][number];
 
@@ -50,6 +51,22 @@ export const KEPT_TOOLS = [
   'NotebookEdit', 'OfferChromeSetup', 'PowerShell', 'propose_skills', 'Read', 'ReadMcpResourceDirTool', 'ReadMcpResourceTool', 'ReadNotifications', 'ReportFindings', 'SetGoal',
   'ShowOnboardingRolePicker', 'Skill', 'SubagentHandback', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskStop', 'TaskUpdate', 'TodoWrite', 'ToolSearch', 'WaitForMcpServers', 'WebFetch', 'WebSearch', 'Write',
 ] as const;
+
+// Build のタスクの回（AR-11b）に許す組み込みの道具（許す一覧）。読む道具と、害の無い TodoWrite だけ。書く・コマンド（Monitor・Agent・LSP を含む）・Web・Skill は渡さない。
+// 書く・コマンドは beat の道具（mcp__beat__*）だけで、どれも beat の道具の道（判定役・Pending・守り）を通る
+export const BUILD_TOOLS = ['Read', 'Glob', 'Grep', 'TodoWrite'] as const;
+
+// Build の回の起動の知らせが、許す一覧と beat のサーバーの外のものを言ってきたときの理由（無ければ undefined）。tools・mcp_servers が読めないときも確かめられないので理由にする
+export function buildInitProblem(tools: unknown, servers: unknown): string | undefined {
+  if (!Array.isArray(tools)) return 'Claude Code did not report its list of tools';
+  if (!Array.isArray(servers)) return 'Claude Code did not report its list of MCP servers';
+  const allowed = new Set<string>(BUILD_TOOLS);
+  const extra = tools.map(name => String(name)).filter(name => !allowed.has(name) && !name.startsWith(`mcp__${BEAT_SERVER}__`));
+  const others = servers.map(server => String((server as { name?: unknown } | null)?.name)).filter(name => name !== BEAT_SERVER);
+  if (extra.length) return `Claude Code offered tools beat does not allow in a Build (${extra.slice(0, 5).join(', ')}${extra.length > 5 ? ', ...' : ''})`;
+  if (others.length) return `Claude Code started MCP servers other than beat's (${others.slice(0, 5).join(', ')}${others.length > 5 ? ', ...' : ''})`;
+  return undefined;
+}
 
 // 本物の Claude Code 2.1.331 は、起動の知らせの tools で Agent を旧い名前 Task で言う（呼び出しの名前は Agent。本物で見た）。その別名は見直し済みの Agent として数える。tools には渡さない（Agent で足りる）
 export const REPORTED_ALIASES = ['Task'] as const;

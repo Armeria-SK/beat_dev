@@ -17,9 +17,9 @@ import {
   PERMISSIONS, type AgentRuntime, type ApprovalDecision, type RuntimeCapabilities, type RuntimeEvent, type RuntimeInput, type RuntimeModel,
   type RuntimeRequest, type RuntimeSession, type RuntimeStatus,
 } from '../types.ts';
-import { BEAT_SERVER, beatToolName, buildBeatServer } from './beat-tools.ts';
+import { BEAT_SERVER, beatToolName, buildBeatServer, buildBeatTaskServer } from './beat-tools.ts';
 import { findClaudeExecutable } from './executable.ts';
-import { answerFor, claudeMode, disallowedTools, isCodexPermission, KEPT_TOOLS, sessionOnlyUpdates, STOPPED_ANSWER, toolHooks, type ClaudePermissionMode } from './permissions.ts';
+import { answerFor, BUILD_TOOLS, claudeMode, disallowedTools, isCodexPermission, KEPT_TOOLS, sessionOnlyUpdates, STOPPED_ANSWER, toolHooks, type ClaudePermissionMode } from './permissions.ts';
 import { apiKeyInUse, EventTranslator, MIN_CLAUDE_CODE_VERSION, safeText, VERIFIED_CLAUDE_CODE_VERSION, versionAtLeast, versionParts } from './protocol.ts';
 
 export interface ClaudeCodeSdk {
@@ -245,7 +245,9 @@ class ClaudeCodeRuntime implements AgentRuntime {
     if (request.signal.aborted) throw new ClaudeCodeError('aborted', 'The reply was stopped before Claude Code started');
     // 別の実行役（Codex）の許可の値は、倒さずに断る（何も起こす前に）。それ以外の知らない値は、Claude Code の一覧への絞りで default に倒れる
     if (isCodexPermission(request.permission)) throw new ClaudeCodeError('permission', 'This permission value belongs to another runtime. Choose a Claude Code permission');
-    const permission = claudeMode(request.permission);
+    // Build のタスクの回（AR-11b）は、会話の許可の設定を見ずに default で起こす（書く道具を渡さないので、聞かずに書ける場所は無い）
+    const build = request.build;
+    const permission = build ? 'default' : claudeMode(request.permission);
     const effort = EFFORT_LEVELS.find(level => level === request.effort);
     if (isRemotePath(request.cwd) || windowsHazard(request.cwd) !== undefined) throw new ClaudeCodeError('cwd', 'The working folder cannot be a network path or a device path');
     if (!isAbsolute(request.cwd) || !statSync(request.cwd, { throwIfNoEntry: false })?.isDirectory()) throw new ClaudeCodeError('cwd', 'The working folder must be an existing folder given as an absolute path');
@@ -256,8 +258,11 @@ class ClaudeCodeRuntime implements AgentRuntime {
     const executable = await this.#executable();
     const sdk = await this.#loadSdk();
     // 計画モードの会話だけ、beat 自身の計画の道具を MCP の道具として見せる（渡された分だけ）。組み込みの道具の一覧（KEPT_TOOLS・disallowedTools）は変えない
-    const beatServer = request.planTools && request.planTools.specs.length > 0 ? await buildBeatServer(request.planTools) : undefined;
-    const beatTools: ReadonlyMap<string, string> = new Map((beatServer ? request.planTools?.specs ?? [] : []).map(spec => [beatToolName(spec.name), spec.name] as const));
+    // Build のタスクの回は、計画の道具の代わりに Build の道具（beat の道具の組）を見せ、使う人の設定（フック・allow の決まり・agent・skill・MCP）を読まない
+    const beatServer = build ? await buildBeatTaskServer(build) : request.planTools && request.planTools.specs.length > 0 ? await buildBeatServer(request.planTools) : undefined;
+    const offered = build ? build.specs : beatServer ? request.planTools?.specs ?? [] : [];
+    const beatTools: ReadonlyMap<string, string> = new Map(offered.map(spec => [beatToolName(spec.name), spec.name] as const));
+    const settingSources: Array<'user'> = build ? [] : ['user'];
     const scope = await this.#deps.processes.open();
     const id = `claude-code-${this.#next += 1}`;
     const input = new AsyncQueue<SDKUserMessage>();
@@ -265,7 +270,7 @@ class ClaudeCodeRuntime implements AgentRuntime {
     // 新しい会話は beat が付けた ID で始める（続きに使う ID を、最初の知らせより前に持てる）。続きの会話は渡された ID
     const runtimeSession = request.resume ?? randomUUID();
     const info: RuntimeSession = { id, runtimeSession, ...(scope.containReason !== undefined ? { containReason: safeText(scope.containReason, 300) } : {}) };
-    const launch: ClaudeCodeLaunch = { record: undefined, claudeCodeVersion: undefined, permission, settingSources: ['user'], model: request.model, resumed: request.resume !== undefined };
+    const launch: ClaudeCodeLaunch = { record: undefined, claudeCodeVersion: undefined, permission, settingSources, model: request.model, resumed: request.resume !== undefined };
     let session: Session;
     const canUseTool: CanUseTool = (toolName, toolInput, options) => new Promise<PermissionResult>(resolve => {
       const requestId = options.toolUseID;
@@ -289,9 +294,10 @@ class ClaudeCodeRuntime implements AgentRuntime {
           cwd: request.cwd,
           env: childEnv.env,
           permissionMode: permission,
-          settingSources: ['user'],
+          settingSources,
           systemPrompt: { type: 'preset', preset: 'claude_code', ...(request.instructions !== undefined && request.instructions !== '' ? { append: request.instructions } : {}) },
-          tools: [...KEPT_TOOLS],
+          tools: build ? [...BUILD_TOOLS] : [...KEPT_TOOLS],
+          ...(build ? { strictMcpConfig: true } : {}),
           disallowedTools: disallowedTools(request.beatPort),
           ...(beatServer ? { mcpServers: { [BEAT_SERVER]: beatServer } } : {}),
           hooks: toolHooks(),
@@ -310,7 +316,7 @@ class ClaudeCodeRuntime implements AgentRuntime {
       });
       session = {
         id, info, scope, query, input, launch, events: new AsyncQueue<RuntimeEvent>(), pending: new Map(), beatTools,
-        translator: new EventTranslator({ expectedMode: permission, interrupted: () => session.interrupting, onSession: reported => { info.runtimeSession = reported; } }),
+        translator: new EventTranslator({ expectedMode: permission, interrupted: () => session.interrupting, onSession: reported => { info.runtimeSession = reported; }, ...(build ? { build: true } : {}) }),
         sent: false, terminal: false, closed: false, interrupting: false, tripped: false, detach: () => undefined,
       };
       const initialized = await withTimeout(query.initializationResult(), this.#options.initTimeoutMs ?? DEFAULT_INIT_TIMEOUT_MS, 'Claude Code');
