@@ -1241,6 +1241,96 @@ export class ChatEngine {
     return this.#d.tools.registry.forRun(kind, { exclude });
   }
 
+  // 1 回の実行の道具の文脈（policy・作業フォルダ・控えの記録・持ち主の文・タスクの入れ物）。API のモデルの実行（#execute）と外の実行役の Build（#executeRuntimeTask）が同じこれを使う（AR-11b A3）
+  #contextFor(p: { runId: string; conversationId: string; kind: RunKind; signal: AbortSignal; config: AppConfig; project: ToolContext['project']; resolved: ToolContext['project']; place: RunPlace | undefined; task?: { task: Task; control: { value: TaskControl } } | undefined; forbid?: ReadonlySet<string> | undefined; agent?: AgentLink | undefined; scout: boolean; fix: boolean; fixPlace?: FixPlace | undefined; research?: ResearchSession | undefined }): { ctx: ToolContext; allRoots: () => string[]; touchedTasks: Set<string> } {
+    const d = this.#d;
+    const { runId, conversationId, kind, signal, config, project, resolved, place, task, forbid, agent, scout, fix, fixPlace, research } = p;
+    const allRoots = rootsLister(d.projects);
+    allRoots();
+    const productRoots = agent || kind === 'review' ? [] : allRoots;
+    // 考える実行は製品を読むだけ。直す実行は写しだけ（持ち主の足した許可フォルダは渡さない。写しは buildPolicy が書ける場所に足す）
+    const reach: AppConfig = research ? { ...config, tools: { ...config.tools, roots: [] } } : scout ? { ...config, tools: { ...config.tools, roots: project?.root ? [{ path: project.root, mode: 'read' }] : [] } }
+      : fix ? { ...config, tools: { ...config.tools, roots: [] } } : config;
+    const base = agent ? undefined : buildPolicy(reach, d.paths, undefined, productRoots);
+    const policy = agent?.parent.policy ?? (project?.root ? buildPolicy(reach, d.paths, { root: project.root }, productRoots) : base!);
+    const home = agent ? agent.parent.home ?? agent.parent.workspace : defaultWorkspace(base!, d.paths);
+    // 道具が書き込む「どう終えるか」の印は、ワーカーが読む control.value と同じ入れ物にする
+    const taskSlot = task ? { id: task.task.id, get control() { return task.control.value; }, set control(v: TaskControl) { task.control.value = v; } } : undefined;
+    const touchedTasks = new Set<string>();
+    const ctx: ToolContext = {
+      runId, conversationId, kind, signal, stopSignal: this.#hardStops.get(runId)?.signal, config, paths: d.paths, policy, workspace: agent?.parent.workspace ?? (project ? project.root ?? d.projects?.get(project.id)?.root ?? d.paths.projects : home), home, ...(project ? { project } : {}), ...(project && place ? { place } : {}), ...(kind === 'review' && resolved ? { memoryProject: resolved.id } : {}),
+      ...(() => { const evidence = this.#reviewEvidence.get(runId); this.#reviewEvidence.delete(runId); return kind === 'review' && evidence ? { reviewEvidence: evidence } : {}; })(),
+      taint: (() => { const sources = this.#initialTaint.get(runId) ?? []; this.#initialTaint.delete(runId); return { tainted: sources.length > 0, sources }; })(),
+      conversationTainted: () => d.conversations.everTainted(conversationId),
+      // 持ち主が自分で書いた文（9-1b の D-7）: タスクは持ち主の頼み、子の担当は親のもの、会話は持ち主の発言
+      ownerText: () => {
+        if (task) { const text = d.tasks?.ownerRequestText(task.task.id); return text ? [text] : []; }
+        if (agent) return agent.parent.ownerText?.() ?? [];
+        return this.#ownerTexts(conversationId);
+      },
+      log: d.log ?? (() => undefined),
+      services: this.toolServices(),
+      task: taskSlot,
+      touchedTasks,
+      ...(forbid ? { forbiddenTools: forbid } : {}),
+      ...(kind === 'chat' ? { permissionMode: this.#runMode.get(runId) ?? 'auto' } : kind === 'task' ? { permissionMode: 'auto' as const } : agent ? { permissionMode: agent.mode } : {}),
+      ...(agent ? { parent: { runId: agent.parent.runId, conversationId: agent.parent.conversationId, kind: agent.parent.kind, title: d.conversations.get(conversationId)?.title ?? '', ...(agent.parent.task ? { taskId: agent.parent.task.id } : {}) } } : {}),
+      ...(scout ? { scout: true as const, scoutFetches: agent?.parent.scoutFetches ?? { n: 0 } } : {}),
+      ...(fix ? { fix: true as const, ...(fixPlace?.job ? { fixJob: fixPlace.job } : {}) } : {}),
+      ...(research ? { research } : {}),
+    };
+    ctx.noteCreated = abs => this.created.note(ctx, abs);
+    ctx.fileReads = fileReadLog(d.kv, conversationId);
+    ctx.sentCalls = () => this.#sentCalls.get(runId) ?? new Set();
+    ctx.isCreated = abs => this.created.isCreated(abs, ctx);
+    ctx.toolWindow = () => this.created.open(ctx);
+    ctx.reachable = () => this.#reachable(kind, forbid, config, this.#modeFor(kind, conversationId, ctx.permissionMode), ctx.project !== undefined || ctx.memoryProject !== undefined, this.#frozen(ctx.project?.id));
+    return { ctx, allRoots, touchedTasks };
+  }
+
+  // 道具を 1 つ動かす道（runToolCall と、書いたあとの古い Pending の片付け）と、仕事の数え方。タスクなら関門の runTool もここで付ける。判定役の呼び方（judge）だけは呼ぶ側が決める（AR-11b A4）
+  #toolCaller(p: { ctx: ToolContext; config: AppConfig; conversationId: string; task?: { task: Task } | undefined; agent?: AgentLink | undefined; allRoots: () => string[]; counters: { toolCalls: number; workCalls: number; workDone: number; changeDone: number }; recordTaint: () => void; judge: ((prompt: ClassifierPrompt, signal: AbortSignal, call?: JudgeCall) => Promise<string | JudgeReply>) | undefined }) {
+    const d = this.#d;
+    const { ctx, config, conversationId, task, agent, allRoots, counters, recordTaint, judge } = p;
+    const tools = d.tools;
+    const sweepTask = task?.task.id ?? agent?.parent.task?.id;
+    const callTool = async (toolCall: ToolCall, truncated?: { message: string; raw: string }) => this.#sweepAfter(sweepTask, toolCall.name, config, await runToolCall(toolCall, ctx, {
+      registry: tools!.registry, approvals: tools!.approvals, pending: tools!.pending, productRoots: allRoots, db: d.conversations.db, emit: e => d.bus.publish(e), config: d.config,
+      permissionMode: () => this.#modeOf(conversationId),
+      autoClassify: judge,
+      lastUserRequest: () => (task ? d.tasks?.judgeRequest(task.task.id) ?? ''
+        : agent ? (agent.parent.task ? d.tasks?.judgeRequest(agent.parent.task.id) ?? '' : this.#lastUserRequest(agent.parent.conversationId))
+        : this.#lastUserRequest(conversationId)),
+      judgeLimits: d.judgeLimits,
+      conversationTainted: () => d.conversations.everTainted(conversationId),
+    }, truncated));
+    // 実際に動いた道具の呼び出しを「仕事」に数える（結果が誤りでも数える。Pending に預けた・断られた・引数の誤り・task_ / tool_search / question_add / pending_withdraw は数えない）。
+    // そのうち書き換え・実行の仕事（changeDone）に数えるのは、効果が write の道具（結果を問わない）・誤りなく終わった exec の道具・子の担当（agent_run）
+    const countDone = (name: string, outcome: { output: { isError?: boolean }; decision: string; invalidArguments?: boolean }) => {
+      if (outcome.decision !== 'allow' || outcome.invalidArguments || name.startsWith('task_') || name === 'tool_search' || name === 'question_add' || name === 'pending_withdraw') return;
+      counters.workDone++;
+      const effect = tools?.registry.get(name)?.effect;
+      if (effect === 'write' || (effect === 'exec' && !outcome.output.isError) || name === 'agent_run') counters.changeDone++;
+    };
+    if (ctx.kind === 'task' && tools) {
+      let inner = false;
+      ctx.runTool = async (name, input) => {
+        if (inner) return { output: { content: gateText(languageOf(config), 'run_tool.nested'), isError: true }, decision: 'deny', decidedBy: 'run_tool' };
+        inner = true;
+        try {
+          counters.toolCalls++;
+          if (!name.startsWith('task_')) counters.workCalls++;
+          const outcome = await callTool({ id: `code_${randomUUID()}`, name, arguments: input });
+          const { output, decision, decidedBy, gate } = outcome;
+          countDone(name, outcome);
+          recordTaint();
+          return { output, decision, decidedBy, ...(gate ? { gate } : {}) };
+        } finally { inner = false; }
+      };
+    }
+    return { callTool, countDone };
+  }
+
   async #execute(runId: string, conversationId: string, chain: Route[], signal: AbortSignal, kind: RunKind, task?: { task: Task; control: { value: TaskControl }; place?: string | null; fix?: FixPlace }, forbid?: ReadonlySet<string>, effort: string | null = null, agent?: AgentLink): Promise<EngineResult> {
     const d = this.#d;
     // 子の担当は、親が始めたときの設定で動く（親と同じ決まり。途中で緩めても広がらない）
@@ -1286,46 +1376,7 @@ export class ChatEngine {
     const project = kind === 'review' ? undefined : resolved;
     if (project) d.mesh?.persist(project.id);
     if (project && !project.root && !agent) d.log?.(`[WARN] The folder of product ${project.id} could not be confirmed, so run ${runId} does not get it as a writable folder`);
-    const allRoots = rootsLister(d.projects);
-    allRoots();
-    const productRoots = agent || kind === 'review' ? [] : allRoots;
-    // 考える実行は製品を読むだけ。直す実行は写しだけ（持ち主の足した許可フォルダは渡さない。写しは buildPolicy が書ける場所に足す）
-    const reach: AppConfig = research ? { ...config, tools: { ...config.tools, roots: [] } } : scout ? { ...config, tools: { ...config.tools, roots: project?.root ? [{ path: project.root, mode: 'read' }] : [] } }
-      : fix ? { ...config, tools: { ...config.tools, roots: [] } } : config;
-    const base = agent ? undefined : buildPolicy(reach, d.paths, undefined, productRoots);
-    const policy = agent?.parent.policy ?? (project?.root ? buildPolicy(reach, d.paths, { root: project.root }, productRoots) : base!);
-    const home = agent ? agent.parent.home ?? agent.parent.workspace : defaultWorkspace(base!, d.paths);
-    // 道具が書き込む「どう終えるか」の印は、ワーカーが読む control.value と同じ入れ物にする
-    const taskSlot = task ? { id: task.task.id, get control() { return task.control.value; }, set control(v: TaskControl) { task.control.value = v; } } : undefined;
-    const touchedTasks = new Set<string>();
-    const ctx: ToolContext = {
-      runId, conversationId, kind, signal, stopSignal: this.#hardStops.get(runId)?.signal, config, paths: d.paths, policy, workspace: agent?.parent.workspace ?? (project ? project.root ?? d.projects?.get(project.id)?.root ?? d.paths.projects : home), home, ...(project ? { project } : {}), ...(project && place ? { place } : {}), ...(kind === 'review' && resolved ? { memoryProject: resolved.id } : {}),
-      ...(() => { const evidence = this.#reviewEvidence.get(runId); this.#reviewEvidence.delete(runId); return kind === 'review' && evidence ? { reviewEvidence: evidence } : {}; })(),
-      taint: (() => { const sources = this.#initialTaint.get(runId) ?? []; this.#initialTaint.delete(runId); return { tainted: sources.length > 0, sources }; })(),
-      conversationTainted: () => d.conversations.everTainted(conversationId),
-      // 持ち主が自分で書いた文（9-1b の D-7）: タスクは持ち主の頼み、子の担当は親のもの、会話は持ち主の発言
-      ownerText: () => {
-        if (task) { const text = d.tasks?.ownerRequestText(task.task.id); return text ? [text] : []; }
-        if (agent) return agent.parent.ownerText?.() ?? [];
-        return this.#ownerTexts(conversationId);
-      },
-      log: d.log ?? (() => undefined),
-      services: this.toolServices(),
-      task: taskSlot,
-      touchedTasks,
-      ...(forbid ? { forbiddenTools: forbid } : {}),
-      ...(kind === 'chat' ? { permissionMode: this.#runMode.get(runId) ?? 'auto' } : kind === 'task' ? { permissionMode: 'auto' as const } : agent ? { permissionMode: agent.mode } : {}),
-      ...(agent ? { parent: { runId: agent.parent.runId, conversationId: agent.parent.conversationId, kind: agent.parent.kind, title: d.conversations.get(conversationId)?.title ?? '', ...(agent.parent.task ? { taskId: agent.parent.task.id } : {}) } } : {}),
-      ...(scout ? { scout: true as const, scoutFetches: agent?.parent.scoutFetches ?? { n: 0 } } : {}),
-      ...(fix ? { fix: true as const, ...(fixPlace?.job ? { fixJob: fixPlace.job } : {}) } : {}),
-      ...(research ? { research } : {}),
-    };
-    ctx.noteCreated = abs => this.created.note(ctx, abs);
-    ctx.fileReads = fileReadLog(d.kv, conversationId);
-    ctx.sentCalls = () => this.#sentCalls.get(runId) ?? new Set();
-    ctx.isCreated = abs => this.created.isCreated(abs, ctx);
-    ctx.toolWindow = () => this.created.open(ctx);
-    ctx.reachable = () => this.#reachable(kind, forbid, config, this.#modeFor(kind, conversationId, ctx.permissionMode), ctx.project !== undefined || ctx.memoryProject !== undefined, this.#frozen(ctx.project?.id));
+    const { ctx, allRoots, touchedTasks } = this.#contextFor({ runId, conversationId, kind, signal, config, project, resolved, place, task, forbid, agent, scout, fix, fixPlace, research });
     if (this.#defers(kind, forbid, config)) {
       // 読み込んだ道具は会話ごとに持ち越す（TE-2。kv の loaded-tools:<会話>。並びが前の実行の終わりと同じになり、前半を読める）。使えない道具は #toolsFor が外す
       // 要約のある会話には history_read を入れておく（TE-4a。手放した元の文を読み戻せるように。要約した時点で入るが、それより前に要約した会話はここで）
@@ -1370,42 +1421,7 @@ export class ChatEngine {
       return { ok: false, runId, text: '', errorKind: f.kind, errorMessage: f.message, ...(f.code ? { errorCode: f.code, errorParams: f.params ?? {} } : {}), retryable: f.retryable, ...(f.detail ? { detail: f.detail } : {}) };
     };
 
-    const tools = d.tools;
-    const sweepTask = task?.task.id ?? agent?.parent.task?.id;
-    const callTool = async (toolCall: ToolCall, truncated?: { message: string; raw: string }) => this.#sweepAfter(sweepTask, toolCall.name, config, await runToolCall(toolCall, ctx, {
-      registry: tools!.registry, approvals: tools!.approvals, pending: tools!.pending, productRoots: allRoots, db: d.conversations.db, emit: e => d.bus.publish(e), config: d.config,
-      permissionMode: () => this.#modeOf(conversationId),
-      autoClassify: (prompt, classifierSignal, judgeCall) => this.#autoAsk(lastRoute, prompt, classifierSignal, judgeCall),
-      lastUserRequest: () => (task ? d.tasks?.judgeRequest(task.task.id) ?? ''
-        : agent ? (agent.parent.task ? d.tasks?.judgeRequest(agent.parent.task.id) ?? '' : this.#lastUserRequest(agent.parent.conversationId))
-        : this.#lastUserRequest(conversationId)),
-      judgeLimits: d.judgeLimits,
-      conversationTainted: () => d.conversations.everTainted(conversationId),
-    }, truncated));
-    // 実際に動いた道具の呼び出しを「仕事」に数える（結果が誤りでも数える。Pending に預けた・断られた・引数の誤り・task_ / tool_search / question_add / pending_withdraw は数えない）。
-    // そのうち書き換え・実行の仕事（changeDone）に数えるのは、効果が write の道具（結果を問わない）・誤りなく終わった exec の道具・子の担当（agent_run）
-    const countDone = (name: string, outcome: { output: { isError?: boolean }; decision: string; invalidArguments?: boolean }) => {
-      if (outcome.decision !== 'allow' || outcome.invalidArguments || name.startsWith('task_') || name === 'tool_search' || name === 'question_add' || name === 'pending_withdraw') return;
-      counters.workDone++;
-      const effect = tools?.registry.get(name)?.effect;
-      if (effect === 'write' || (effect === 'exec' && !outcome.output.isError) || name === 'agent_run') counters.changeDone++;
-    };
-    if (kind === 'task' && tools) {
-      let inner = false;
-      ctx.runTool = async (name, input) => {
-        if (inner) return { output: { content: gateText(languageOf(config), 'run_tool.nested'), isError: true }, decision: 'deny', decidedBy: 'run_tool' };
-        inner = true;
-        try {
-          counters.toolCalls++;
-          if (!name.startsWith('task_')) counters.workCalls++;
-          const outcome = await callTool({ id: `code_${randomUUID()}`, name, arguments: input });
-          const { output, decision, decidedBy, gate } = outcome;
-          countDone(name, outcome);
-          recordTaint();
-          return { output, decision, decidedBy, ...(gate ? { gate } : {}) };
-        } finally { inner = false; }
-      };
-    }
+    const { callTool, countDone } = this.#toolCaller({ ctx, config, conversationId, task, agent, allRoots, counters, recordTaint, judge: (prompt, classifierSignal, judgeCall) => this.#autoAsk(lastRoute, prompt, classifierSignal, judgeCall) });
 
     const ceiling = kind === 'chat' ? Infinity : UNATTENDED_ITERATION_CEILING;
     // 長さの区切りは、この実行の中でやり取りが育ったときだけ。始めから超えていた実行は区切らず、縮める・あふれるの今の道に任せる（区切っても同じ始まりを繰り返すだけ）。
