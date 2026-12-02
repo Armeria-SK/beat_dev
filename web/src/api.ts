@@ -94,7 +94,7 @@ export interface QuestionAnswered { question: Question; kind: 'kept' | 'changed'
 export interface PendingQuery { status: 'waiting' | 'decided'; project?: string; before?: number; earlier?: true }
 export interface PlanDoc {
   content: string | null; hash: string | null; updated_at: number | null; updated_by: 'ai' | 'owner' | 'outside' | null; tainted: boolean; writing: boolean; reviewLocked: boolean; built_hash: string | null;
-  n?: number; sealed?: true; build_task_id?: string | null; build_status?: TaskStatus | null;
+  n?: number; sealed?: true; started?: number; build_task_id?: string | null; build_status?: TaskStatus | null;
 }
 export interface PlanEntry { n: number; title: string; current: boolean; updated_at: number | null; build_task_id: string | null; build_status: TaskStatus | null }
 export type AcceptanceSource =

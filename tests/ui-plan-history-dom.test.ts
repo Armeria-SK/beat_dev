@@ -1,4 +1,4 @@
-import { byText, cleanup, click, loadTsx, render, update } from './helpers/dom.ts';
+import { byText, cleanup, click, input, loadTsx, render, update } from './helpers/dom.ts';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { createElement, type ComponentType } from 'react';
@@ -27,15 +27,16 @@ const doc = (content: string, extra: Record<string, unknown> = {}) => ({ content
 
 function serve(lists: () => PlanEntry[]) {
   const asked: string[] = [];
-  globalThis.fetch = (async (path: string | URL | Request) => {
+  globalThis.fetch = (async (path: string | URL | Request, init?: RequestInit) => {
     const [url, query = ''] = String(path).split('?');
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-    asked.push(String(path));
+    asked.push(`${init?.method ?? 'GET'} ${String(path)}`);
     if (url === `/api/projects/${PRODUCT}/plans`) return json(200, { plans: lists() });
+    if (url === `/api/projects/${PRODUCT}/plan` && init?.method === 'PUT') return json(200, { plan: doc(String(JSON.parse(String(init.body)).content), { started: 2 }) });
     if (url === `/api/projects/${PRODUCT}/plan`) {
       return json(200, { plan: new URLSearchParams(query).get('n') === '1'
         ? doc('# Plan one\nold-step', { n: 1, sealed: true, reviewLocked: true, built_hash: 'h-# Plan one\nold-step', build_task_id: 'b1', build_status: 'done' })
-        : doc('# Plan two\nnew-step', { n: lists().length }) });
+        : doc(`# Plan ${lists().length}\nnew-step ${lists().length}`) });
     }
     if (url === `/api/projects/${PRODUCT}/acceptance`) return json(200, { acceptance, coverage });
     return json(404, { error: 'not found' });
@@ -103,5 +104,40 @@ test('ui/PlanPane（DOM）S-C2: a new revision (plan.changed) reloads the list, 
   await update(() => shown.root.render(createElement(PlanPane, { ...props, revision: '1' })));
   await settle(); await settle();
   assert.deepEqual([...picker()!.options].map(o => o.value), ['2', '1']);
-  assert.equal(asked.filter(p => p.startsWith(`/api/projects/${PRODUCT}/plans?`)).length, 2);
+  assert.equal(asked.filter(p => p.startsWith(`GET /api/projects/${PRODUCT}/plans?`)).length, 2);
+});
+
+test('ui/PlanPane（DOM）S-C2: going back to "Plan 2 (current)" follows the current plan, so when plan 3 starts the pane shows plan 3, editable', async () => {
+  let list: PlanEntry[] = [ONE, TWO];
+  serve(() => list);
+  const props = { productId: PRODUCT, conversationId: CHAT, revision: '0', taskRevision: '0', isGit: true };
+  const shown = await render(createElement(PlanPane, props));
+  await settle(); await settle();
+  await choose(picker()!, '1');
+  await settle(); await settle();
+  await choose(picker()!, '2');
+  await settle(); await settle();
+  list = [ONE, { ...TWO, current: false, build_task_id: 'b2', build_status: 'done' }, { ...TWO, n: 3, title: 'Plan three' }];
+  await update(() => shown.root.render(createElement(PlanPane, { ...props, revision: '1' })));
+  await settle(); await settle();
+  assert.equal(picker()!.value, '3');
+  assert.match(docText(), /new-step 3/u);
+  assert.equal(document.body.querySelector('[data-sealed]'), null);
+  assert.ok(byText(bar(), 'button', 'Edit'));
+});
+
+test('ui/PlanPane（DOM）S-C2: when the owner\'s own Save starts a new plan, the pane says so', async () => {
+  serve(() => [{ ...TWO, n: 1 }]);
+  await render(createElement(PlanPane, { productId: PRODUCT, conversationId: CHAT, revision: '0', taskRevision: '0', isGit: true }));
+  await settle(); await settle();
+  assert.equal(document.body.querySelector('[data-started]'), null);
+  await click(byText(bar(), 'button', 'Edit'));
+  await input(document.body.querySelector('textarea'), '# Owner plan two');
+  await click(byText(bar(), 'button', 'Save'));
+  await settle(); await settle();
+  const said = document.body.querySelector('[data-started]');
+  assert.ok(said, document.body.textContent!);
+  assert.match(said.textContent!, /Started plan 2/u);
+  await click(byText(said as HTMLElement, 'button', 'Close'));
+  assert.equal(document.body.querySelector('[data-started]'), null);
 });

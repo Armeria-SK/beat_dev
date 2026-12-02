@@ -534,6 +534,7 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
   const [mode, setMode] = useState<'read' | 'edit'>(draft ? 'edit' : 'read');
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<SaveOutcome | null>(null);
+  const [started, setStarted] = useState<number | null>(null);
   const loads = useRef(latestOnly());
   const [acc, setAcc] = useState<Acceptance | null>(null);
   const [accFailed, setAccFailed] = useState(false);
@@ -683,6 +684,7 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
       setDraft(null);
       setMode('read');
       setNotice(null);
+      setStarted(r.plan.started ?? null);
       if (askAfterSave(acc)) { setAsking(true); setAskFailed(null); }
     } catch (error) {
       setNotice(saveOutcome(error));
@@ -775,7 +777,7 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
     : undefined;
 
   const picker = choices.length > 0 && (
-    <select className="bt-select" aria-label={t('ui.plan.pick')} value={viewing?.n ?? choices[0]!.n} onChange={e => setPicked(Number(e.target.value))}>
+    <select className="bt-select" aria-label={t('ui.plan.pick')} value={viewing?.n ?? choices[0]!.n} onChange={e => { const n = Number(e.target.value); setPicked(choices.find(p => p.n === n)?.current ? null : n); }}>
       {choices.map(p => (
         <option key={p.n} value={p.n}>
           {p.current ? t('ui.plan.numberNow', p.n) : [t('ui.plan.number', p.n), ...(p.build_task_id ? [t('ui.plan.built')] : []), ...(p.build_status ? [t(STATUS_KEY[p.build_status])] : [])].join(' · ')}
@@ -846,6 +848,7 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
       {notice?.kind === 'changed' && <Notice tone="warn" icon="alert" title={t('ui.plan.changed')} action={{ label: t('ui.plan.reload'), run: () => void reload() }} also={{ label: t('ui.plan.discard'), run: discard }} />}
       {draft?.replaces && dirty && notice?.kind !== 'changed' && <Notice tone="warn" icon="alert" title={t('ui.plan.rebased')} action={{ label: t('ui.plan.discard'), run: discard }} />}
       {notice?.kind === 'failed' && <Notice tone="fail" title={t('ui.plan.saveFailed')} text={notice.detail ?? undefined} />}
+      {started !== null && <div role="status" data-started><Notice title={t('ui.plan.started', started)} text={t('ui.plan.startedText')} action={{ label: t('ui.close'), run: () => setStarted(null) }} /></div>}
       {planless ? (
         <div className="bt-empty ui-plan__empty">
           <h2 className="bt-empty__title">{t('ui.plan.noConversation')}</h2>

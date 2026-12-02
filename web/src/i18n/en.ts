@@ -1917,6 +1917,8 @@ export const en = {
   'ui.plan.built': 'built',
   'ui.plan.sealed': 'An earlier plan of this conversation. It was built and is kept to read; only the current plan can be edited or built.',
   'ui.plan.openTask': 'Open in Tasks',
+  'ui.plan.started': (n: number) => `Started plan ${n}`,
+  'ui.plan.startedText': 'The earlier plan was built and its Build has ended, so it is kept as it was. Pick it above to read it.',
   'ui.acc.source.words': 'Your words',
   'ui.acc.source.choice': 'Your answer',
   'ui.acc.source.ai': 'AI added',

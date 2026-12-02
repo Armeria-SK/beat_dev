@@ -539,6 +539,8 @@ export const EXPLAIN_KEYS = [
   'ui.plan.built',
   'ui.plan.sealed',
   'ui.plan.openTask',
+  'ui.plan.started',
+  'ui.plan.startedText',
   'ui.build.approval',
   'ui.build.question',
   'ui.build.waiting',

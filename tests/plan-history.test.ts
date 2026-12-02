@@ -140,3 +140,54 @@ test('plan-history: deleting the conversation removes the history files and keys
   assert.equal(existsSync(join(s.paths.projects, s.shop.id, 'conversation-plans', `${s.conv}.history`)), false);
   for (const key of ['plan-history', 'plan-build-task', 'plan-built']) assert.equal(s.app.kv.get(`${key}:${s.shop.id}:${s.conv}`), undefined, key);
 });
+
+test('plan-history: run-now and uncancel are refused (409 task.error.build_sealed) for the Build of a sealed plan; the Build of the current plan can still be retried', async t => {
+  const s = await setup(t);
+  const failed = await s.first();
+  s.finish(failed.id, 'failed');
+  await s.put('# Plan two');
+  const retry = await s.json(`/api/tasks/${failed.id}/run-now`, 'POST', {});
+  assert.deepEqual([retry.status, retry.body.code], [409, 'task.error.build_sealed']);
+  assert.match(String(retry.body.message ?? retry.body.error), /earlier plan/u);
+  assert.equal(s.app.tasks.get(failed.id)!.status, 'failed');
+
+  await s.json(`/api/projects/${s.shop.id}/acceptance/edit`, 'POST', { baseVersion: 1, ops: [{ op: 'add', item: { result: 'For plan two', check: { kind: 'look' } } }] });
+  const second = (await s.build()).body.task as { id: string };
+  assert.equal((await s.json(`/api/tasks/${second.id}/cancel`, 'POST', {})).status, 200);
+  const current = await s.json(`/api/tasks/${second.id}/uncancel`, 'POST', {});
+  assert.equal(current.status, 200, 'the Build of the current plan is not sealed');
+  assert.equal((await s.json(`/api/tasks/${second.id}/cancel`, 'POST', {})).status, 200);
+  await s.put('# Plan three');
+  const restore = await s.json(`/api/tasks/${second.id}/uncancel`, 'POST', {});
+  assert.deepEqual([restore.status, restore.body.code], [409, 'task.error.build_sealed']);
+  assert.equal(s.app.tasks.get(second.id)!.status, 'cancelled');
+});
+
+test('plan-history: whether the Build ended is judged by this conversation\'s own Build task, not by another open Build of the product', async t => {
+  const s = await setup(t);
+  const a = await s.first();
+  s.finish(a.id, 'done');
+  const b = s.app.conversations.create({ projectId: s.shop.id }).id;
+  const base = `/api/projects/${s.shop.id}`;
+  await s.json(`${base}/plan`, 'PUT', { content: '# Plan B', baseHash: null, conversationId: b });
+  await s.json(`${base}/acceptance/edit`, 'POST', { baseVersion: 1, ops: [{ op: 'add', item: { result: 'For B', check: { kind: 'look' } } }] });
+  const planB = (await s.json(`${base}/plan?conversationId=${b}`, 'GET')).body.plan as { hash: string };
+  const accB = (await s.json(`${base}/acceptance?conversationId=${b}`, 'GET')).body.acceptance.hash as string | null;
+  const builtB = await s.json(`${base}/build`, 'POST', { planHash: planB.hash, acceptanceHash: accB, conversationId: b });
+  assert.equal(builtB.status, 201, JSON.stringify(builtB.body));
+  assert.ok(s.app.tasks.hasOpenBuild(s.shop.id), 'the Build of B is open');
+  await s.put('# Plan two of A');
+  assert.deepEqual((await s.plans()).map(p => p.n), [1, 2], 'A starts plan 2 although B\'s Build is open');
+});
+
+test('plan-history: a Build recorded before the task ID was kept falls back to "is any Build of the product open"', async t => {
+  const s = await setup(t);
+  const task = await s.first();
+  s.app.kv.delete(`plan-build-task:${s.shop.id}:${s.conv}`);
+  await s.put('# Plan one\nedited while open');
+  assert.deepEqual((await s.plans()).map(p => p.n), [1], 'open: same plan');
+  s.finish(task.id, 'done');
+  await s.put('# Plan two');
+  const list = await s.plans();
+  assert.deepEqual(list.map(p => [p.n, p.build_task_id]), [[1, null], [2, null]], 'done: plan 2, the old row has no task ID');
+});

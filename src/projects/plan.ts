@@ -237,6 +237,8 @@ export class PlanStore {
     return Array.isArray(list) ? list as PlanHistoryEntry[] : [];
   }
 
+  sealedBuild(projectId: string, conversationId: string, taskId: string): boolean { return this.history(projectId, conversationId).some(row => row.build_task_id === taskId); }
+
   planNumber(projectId: string, conversationId: string): number { return this.history(projectId, conversationId).length + 1; }
 
   viewAt(projectId: string, conversationId: string, n: number): (PlanView & { content: string; hash: string; entry: PlanHistoryEntry }) | undefined {

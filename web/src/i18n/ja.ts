@@ -540,6 +540,8 @@ export const ja = {
   'ui.plan.built': 'Build 済み',
   'ui.plan.sealed': 'この会話の前の計画です。Build 済みで、読むためだけに残しています。直すのと Build は今の計画だけです。',
   'ui.plan.openTask': 'タスクの欄で開く',
+  'ui.plan.started': (n: number) => `計画 ${n} を始めました`,
+  'ui.plan.startedText': '前の計画は Build 済みで、その Build は終わっているので、そのまま残しています。上で選ぶと読めます。',
   'ui.build.approval': 'Build があなたの承認を待っています',
   'ui.build.question': 'Build があなたの答えを待っています',
   'ui.build.waiting': 'Build があなたを待っています',
