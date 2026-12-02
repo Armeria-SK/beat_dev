@@ -112,3 +112,39 @@ test('A-15 必ず聞くものの一覧は、守る場所の鍵だけ（増減は
   ].sort());
   assert.equal(REASON_ORDER.get('code.self_touch'), 5, 'self_touch は判定役の鍵のまま（allow で通さないのは pipeline の ownerFirst）');
 });
+
+// 3 回目の審査 2: 語つきの allow（git *）でも、git の設定でコードを仕込む形は必ず持ち主に聞く
+const GIT_CONFIG_CODE = [
+  'git -c core.hooksPath=hooks commit -m x',
+  'git -c core.pager=whoami log',
+  'git -c core.fsmonitor=whoami status',
+  'git -c alias.zz=!whoami zz',
+  'git config core.editor vim',
+  'git config alias.zz !whoami',
+  'git config --local core.hooksPath .githooks',
+];
+
+for (const rule of ['shell_run(git *)', 'Bash(git *)']) {
+  for (const judge of ['off', 'on'] as const) {
+    test(`A-15 allow ${rule} でも、git の設定を書く・-c で差し込む形は持ち主に聞く（判定役 ${judge}）`, async t => {
+      for (const command of GIT_CONFIG_CODE) {
+        const r = selfRunRig(t, c => { c.routing.judgeMode = judge; c.tools.permissions = { allow: [rule], ask: [], deny: [] }; });
+        r.judge.answer = '{"decision":"allow","reason":"fine"}';
+        const out = await r.call('shell_run', { command });
+        assert.equal(out.decidedBy, 'pending', `${command}: ${out.decidedBy}: ${out.output.content.slice(0, 200)}`);
+        // 知らないサブコマンド（別名 zz）は「外へ送るかもしれない」の札になる。どちらも持ち主が決める札で、判定役の札ではない
+        assert.ok(['owner', 'send'].includes(r.pending.list({ status: 'waiting' })[0]!.kind), command);
+        assert.deepEqual(r.ran, [], command);
+        assert.equal(r.judge.calls, 0, command);
+      }
+    });
+  }
+}
+
+test('A-15 allow git * で、設定に触らない git（status・-c user.name の commit）は今までどおり決まりで通る', async t => {
+  const r = selfRunRig(t, c => { c.tools.permissions = { allow: ['shell_run(git *)'], ask: [], deny: [] }; });
+  for (const command of ['git status', 'git -C . log -1', 'git config --get user.name', 'git config user.name beat']) {
+    const out = await r.call('shell_run', { command });
+    assert.equal(out.decidedBy, 'rule-allow', `${command}: ${out.output.content.slice(0, 200)}`);
+  }
+});

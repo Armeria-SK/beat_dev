@@ -488,8 +488,10 @@ const SAFE_GIT_KEYS = new Set(['user.name', 'user.email']);
 // 値を次の語に取る大域の旗（git -C <dir> など）
 const GIT_GLOBAL_VALUE = new Set(['-C', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--attr-source']);
 function gitConfigFindings(seg: Segment, ctx: CodeContext): CodeFinding[] {
-  if (seg.cmd !== 'git') return [];
-  const a = seg.args;
+  return seg.cmd === 'git' ? gitConfigCode(seg.args, ctx.language) : [];
+}
+
+export function gitConfigCode(a: readonly string[], language: Language): CodeFinding[] {
   // サブコマンドの前の大域の旗を読む。-c の値（user.name=…）をサブコマンドと取り違えない（許可の刷新 第 1 弾 手順 5）
   let subAt = -1;
   let withC = false;
@@ -518,7 +520,7 @@ function gitConfigFindings(seg: Segment, ctx: CodeContext): CodeFinding[] {
     const positional = rest.filter(x => !x.startsWith('-'));
     writes = editing || (!reading && positional.length >= 2 && !SAFE_GIT_KEYS.has(positional[0]!.toLowerCase()));
   }
-  return withC || writes ? [finding(ctx.language, 'code.git_config', { cmd: `git ${a.slice(0, 3).join(' ')}`.trim() }, false)] : [];
+  return withC || writes ? [finding(language, 'code.git_config', { cmd: `git ${a.slice(0, 3).join(' ')}`.trim() }, false)] : [];
 }
 
 export function codeFindings(seg: Segment, ctx: CodeContext): CodeFinding[] {

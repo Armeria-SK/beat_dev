@@ -6,7 +6,7 @@ import type { AskKind } from '../types.ts';
 import { askKindOf } from './ask-kinds.ts';
 import { entryMatches, flagsNormalized, parseAllowEntry, restrictiveCommand } from './allow-entry.ts';
 import { classifyStatements, matchStatement, noRepo, type CdUse, type CopyUse, type MatchCtx, type PathRef, type Reason, type RepoInfo } from './allowlist.ts';
-import { codeFindings, unshownCodeOf } from './code-guard.ts';
+import { codeFindings, gitConfigCode, unshownCodeOf } from './code-guard.ts';
 import { gitGlobalOf, inlineCode, innerSource, joinWords, programOdd, type DeleteTarget, type StatementFacts } from './shell-facts.ts';
 import { isCdHead } from './allowlist-core.ts';
 import { gitSubcommand } from './allowlist-git.ts';
@@ -843,6 +843,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
       else if (reason.level === 'once') addCode(fromReason(reason));
       else add('ask', fromReason(reason), askKindOf(reason.key));
     }
+    if (name === 'git' && !hard && !denied) for (const found of gitConfigCode(words.slice(1), language)) addCode({ key: found.key, text: found.reason });
     if (source !== undefined && !hard && !denied) {
       const innerReasons = () => wrapped!.reasons.forEach((reason, i) => { if (!reasons.includes(reason)) { reasons.push(reason); reasonKeys.push(wrapped!.reasonKeys[i]!); } });
       if (!wrapped) {
