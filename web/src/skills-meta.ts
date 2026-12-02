@@ -39,6 +39,7 @@ export const TOOL_LOOKS: Readonly<Record<string, ToolLook>> = {
   task_create: { icon: 'tasks', desc: 'tool.task_create' },
   task_list: { icon: 'tasks', desc: 'tool.task_list' },
   task_update: { icon: 'tasks', desc: 'tool.task_update' },
+  task_status: { icon: 'tasks', desc: 'tool.task_status' },
   task_checkpoint: { icon: 'clock', desc: 'tool.task_checkpoint' },
   task_complete: { icon: 'circleCheck', desc: 'tool.task_complete' },
   pending_withdraw: { icon: 'tasks', desc: 'tool.pending_withdraw' },

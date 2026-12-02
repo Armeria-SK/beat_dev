@@ -52,7 +52,7 @@ export function belongsToConversation(db: DatabaseSync, conversationId: string, 
   return ids.includes(task.id) || (task.parent_id !== null && ids.includes(task.parent_id));
 }
 
-function ownedItemIds(task: Pick<Task, 'acceptance_items'>): string[] {
+export function ownedItemIds(task: Pick<Task, 'acceptance_items'>): string[] {
   if (task.acceptance_items === null) return [];
   let parsed: unknown;
   try { parsed = JSON.parse(task.acceptance_items); } catch { return []; }

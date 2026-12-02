@@ -62,7 +62,7 @@ export const BEAT_TOOL_NAMES: readonly string[] = [
   'task_complete', 'task_checkpoint', 'question_add', 'ask_owner', 'tool_search',
   'memory_save', 'history_search', 'web_search', 'web_fetch', 'file_read', 'file_list', 'file_write', 'file_edit', 'shell_run', 'shell_output', 'shell_stop',
   'plan_write', 'acceptance_write', 'acceptance_change', 'mesh_search', 'mesh_read', 'mesh_state_set',
-  'task_create', 'task_list', 'task_update', 'pending_withdraw',
+  'task_create', 'task_list', 'task_update', 'pending_withdraw', 'task_status',
   'memory_update', 'memory_forget', 'memory_search', 'history_read',
   'skill_view', 'skill_draft', 'curiosity_add', 'curiosity_list', 'curiosity_update',
   'file_search', 'calculate', 'date_calc',

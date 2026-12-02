@@ -6,6 +6,7 @@ import { LocalizedError, type MessageParams } from '../shared/messages/define.ts
 import { taskText, type TaskErrorCode } from '../shared/messages/tasks.ts';
 import { DEEPENED_EVENT, OWNER_EDITED_SQL, proposalProblem, readProposal, type Proposal } from './proposal.ts';
 import { describeCron, nextRunAt } from './schedule.ts';
+import type { WaitReason } from './worker.ts';
 
 export const OWNER_FIX = 'owner_fix';
 
@@ -184,10 +185,14 @@ export class TaskStore {
   // 取り消しを戻すとき、タスクの書き換えと同じ transaction の中で呼ばれる（好奇心の状態を戻すため）
   onUncancelled: ((task: Task) => void) | undefined;
   onDeleted: ((removed: RemovedTask) => void) | undefined;
+  // 実行待ちのタスクがなぜ動かないか（app.ts が worker.waitReason につなぐ。会話の道具 task_status が読む）
+  waitReasonOf: ((task: Task) => WaitReason | null) | undefined;
 
   readonly #language: () => Language;
 
   constructor(db: DatabaseSync, now: () => number = Date.now, language: () => Language = () => DEFAULT_LANGUAGE) { this.#db = db; this.#now = now; this.#language = language; }
+
+  now(): number { return this.#now(); }
 
   get(id: string): Task | undefined {
     return this.#db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as Task | undefined;
