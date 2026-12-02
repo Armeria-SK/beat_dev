@@ -84,3 +84,46 @@ test('A-13 既定: 新しい設定と judgeMode の書かれていない設定�
   written.routing.judgeMode = 'off';
   assert.equal(judgeOff(parseConfig(written)), true);
 });
+
+// 3 回目の審査 6: 判定役が切のとき、ref を消す・動かす git は持ち主に聞く（ref だけを足す・索引だけを書く git は今までどおり通す）
+const REF_MOVES = [
+  'git tag -d v1', 'git tag -f v1', 'git tag -f v1 HEAD~1', 'git tag --force v1', 'git -C . tag -d v1',
+  'git branch -f main HEAD~3', 'git branch --force main HEAD~3', 'git branch -C a b',
+  'git reset HEAD~1', 'git reset --soft HEAD~1', 'git reset --mixed HEAD~1', 'git reset -q ORIG_HEAD',
+  'git notes remove', 'git notes remove HEAD', 'git notes --ref review remove HEAD',
+];
+const REF_SAFE = ['git tag v1', 'git branch new', 'git branch -d old', 'git reset', 'git reset src/cli.ts', 'git reset HEAD src/cli.ts', 'git reset -q HEAD', 'git reset -- src/cli.ts', 'git notes add -m x'];
+
+test('A-12 判定役が切: ref を消す・動かす git（tag -d / -f・branch -f / -C・HEAD を動かす reset・notes remove）は動かず持ち主に聞く', async t => {
+  for (const command of REF_MOVES) {
+    const r = selfRunRig(t, c => { c.routing.judgeMode = 'off'; });
+    const out = await r.call('shell_run', { command });
+    assert.equal(out.decidedBy, 'pending', `${command} → ${out.decision} ${out.decidedBy}: ${out.output.content.slice(0, 200)}`);
+    assert.equal(r.pending.list({ status: 'waiting' })[0]!.kind, 'owner', command);
+    assert.deepEqual(r.ran, [], command);
+    assert.equal(r.judge.calls, 0, command);
+  }
+});
+
+test('A-12 判定役が切: ref を足すだけ・索引だけを書く git は、今までどおり聞かずに通す', async t => {
+  for (const command of REF_SAFE) {
+    const r = selfRunRig(t, c => { c.routing.judgeMode = 'off'; });
+    const out = await r.call('shell_run', { command });
+    assert.equal(out.decidedBy, 'no-judge', `${command} → ${out.decision} ${out.decidedBy}: ${out.output.content.slice(0, 200)}`);
+    assert.deepEqual(r.ran, [command]);
+  }
+});
+
+test('A-13 判定役がオン: ref を消す git は今までどおり判定役に回る', async t => {
+  const r = selfRunRig(t, c => { c.routing.judgeMode = 'on'; });
+  r.judge.answer = '{"decision":"allow","reason":"fine"}';
+  const out = await r.call('shell_run', { command: 'git tag -d v1' });
+  assert.equal(out.decidedBy, 'auto-mode', out.output.content.slice(0, 200));
+  assert.equal(r.judge.calls, 1);
+});
+
+test('A-12 コードの決まり: gitRefMove の印が付いた事前の判定は通さない', () => {
+  const base = { decision: 'ask' as const, reasons: [], reasonKeys: ['list.git_write'], paths: [] };
+  assert.equal(decidesWithoutJudge({ tool: 'shell_run', first: base, askKinds: ['git_write'], roots: ['/work/rooms'] }), true);
+  assert.equal(decidesWithoutJudge({ tool: 'shell_run', first: { ...base, gitRefMove: true }, askKinds: ['git_write'], roots: ['/work/rooms'] }), false);
+});

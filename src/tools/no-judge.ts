@@ -35,11 +35,34 @@ export interface NoJudgeInput {
 
 const insideAny = (path: string, roots: readonly string[]): boolean => roots.some(root => isInside(root, path));
 
+const GIT_VALUE_GLOBALS: ReadonlySet<string> = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source', '--exec-path']);
+
+// ref を消す・動かす git: tag -d / -f、branch -f / -M / -C / -D、HEAD を動かす reset（コミットを名指しする形）、notes remove。
+// 作業ツリーは書かないので鍵は list.git_write だけだが、消えた・動いた ref はコードで戻せると言い切れない。判定役が切のときは持ち主に聞く
+// words: git の文の語（頭が git）。isFile: reset の最初の語が、今あるファイル（パスの指定）か
+export function movesGitRefs(words: readonly string[], isFile: (arg: string) => boolean): boolean {
+  let at = 1;
+  for (; at < words.length && words[at]!.startsWith('-'); at++) if (GIT_VALUE_GLOBALS.has(words[at]!)) at++;
+  const sub = words[at];
+  const args = words.slice(at + 1);
+  const has = (short: string, ...long: string[]): boolean => args.some(a => long.includes(a) || (/^-[A-Za-z]+$/u.test(a) && [...short].some(ch => a.includes(ch))));
+  if (sub === 'tag') return has('df', '--delete', '--force');
+  if (sub === 'branch') return has('fMCD', '--force');
+  if (sub === 'notes') return args.includes('remove');
+  if (sub === 'reset') {
+    const end = args.indexOf('--');
+    const target = (end < 0 ? args : args.slice(0, end)).find(a => !a.startsWith('-'));
+    return target !== undefined && target !== 'HEAD' && target !== '@' && !isFile(target);
+  }
+  return false;
+}
+
 export function decidesWithoutJudge(input: NoJudgeInput): boolean {
   const { first, roots } = input;
   if (input.tool !== 'shell_run' || !first || first.decision !== 'ask' || !roots.length) return false;
   if (first.fetched === true || first.outbound?.kind === 'send' || first.outbound?.kind === 'delete' || first.outbound?.kind === 'deny') return false;
   if (first.judgeFiles !== undefined || first.preview?.length) return false;
+  if (first.gitRefMove === true) return false;
   const keys = first.reasonKeys ?? [];
   if (!keys.length || !keys.every(key => NO_JUDGE_SAFE_KEYS.has(key))) return false;
   // 確かめの種類 code は、どの文も「beat が書いたファイルを名指しで戻すだけの git restore」で、理由が git の作業ツリー・索引の書き込みだけのときに限って通す（list.git_moves は、指示ファイルを書き換えうるので種類が code）
