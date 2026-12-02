@@ -233,12 +233,13 @@ test('WebFetch の domain・全体の deny / ask は browser_open にも効く',
   assert.deepEqual(opened, ['https://example.org/']);
 });
 
-test('場所なしの WebFetch の deny / ask は、ループバックの browser_open（製品の下見）には当てない。domain の決まり・外の URL・web_download・browser_open 自身の決まりには今までどおり当てる', () => {
+// ループバックの browser_open を外すと、下見のタブからリダイレクトやリンクで外の Web へ出られる（束 A で試して戻した）。場所なしの WebFetch はループバックの下見にも当てたまま
+test('場所なしの WebFetch の deny / ask は、ループバックの browser_open（製品の下見）にも、外の URL・web_download にも当たる', () => {
   const env = { windows: false, home: '/fixture', base: '/fixture' };
   for (const list of ['deny', 'ask'] as const) {
     for (const rule of ['WebFetch', 'WebFetch(*)']) {
       const rules = compileRules({ [list]: [rule] });
-      for (const host of ['localhost', '127.0.0.1', '[::1]']) assert.equal(decideByRules(rules, { tool: 'browser_open', hosts: [host] }, env), undefined, `${list} ${rule} ${host}`);
+      for (const host of ['localhost', '127.0.0.1', '[::1]']) assert.equal(decideByRules(rules, { tool: 'browser_open', hosts: [host] }, env)?.list, list, `${list} ${rule} ${host}`);
       assert.equal(decideByRules(rules, { tool: 'browser_open', hosts: ['example.com'] }, env)?.list, list, rule);
       assert.equal(decideByRules(rules, { tool: 'browser_open', hosts: ['\0'] }, env)?.list, list, rule);
       assert.equal(decideByRules(rules, { tool: 'browser_open', hosts: [] }, env)?.list, list, rule);

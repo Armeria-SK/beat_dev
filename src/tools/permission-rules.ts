@@ -8,7 +8,6 @@
 
 import { parseAllowEntry, restrictiveArgs, restrictiveCommand } from './hooks/allow-entry.ts';
 import type { ShellKind, Statement, Word } from './hooks/shell-lex.ts';
-import { isLoopbackHost } from '../shared/url.ts';
 
 export type RuleList = 'allow' | 'ask' | 'deny';
 export const RULE_LISTS: readonly RuleList[] = ['deny', 'ask', 'allow'];
@@ -42,8 +41,7 @@ export const BROWSER_ACT_TOOLS: ReadonlySet<string> = new Set(['browser_act', 'b
 const DOMAIN_TOOLS: ReadonlySet<string> = new Set(['web_fetch', ...BROWSER_ACT_TOOLS]);
 // browser_act は browser_click・browser_type の操作をまとめて行うので、その 2 つに書いた deny・ask も browser_act に当たる（allow は広げない）
 export const coversAct = (rule: PermissionRule): boolean => rule.tools.has('browser_click') || rule.tools.has('browser_type');
-// web_fetch（WebFetch）の deny・ask は、同じく外の URL を取りに行く道具にも当たる。allow は広げない（保存・ブラウザを通す決まりにはしない）。
-// web_fetch はこの PC（ループバック）を読めないので、場所なしの web_fetch の決まりは、ループバックの browser_open（製品の下見）には当てない（domain の決まりは当てる）
+// web_fetch（WebFetch）の deny・ask は、同じく外の URL を取りに行く道具にも当たる。allow は広げない（保存・ブラウザを通す決まりにはしない）
 const FETCH_LIKE_TOOLS: ReadonlySet<string> = new Set(['web_download', 'browser_open']);
 
 // 書かれた道具の名前 → 当たる道具の名前の組
@@ -283,8 +281,7 @@ export interface RuleHit { list: RuleList; rule: string }
 // deny → ask → allow の順に見る。当たりが無ければ undefined（あとはモードで決める）
 export function decideByRules(set: RuleSet, facts: CallFacts, env: MatchEnv): RuleHit | undefined {
   const own = (rule: PermissionRule) => rule.tools.has(facts.tool);
-  const preview = facts.tool === 'browser_open' && (facts.hosts ?? []).length > 0 && facts.hosts!.every(isLoopbackHost);
-  const restricts = (rule: PermissionRule) => own(rule) || (FETCH_LIKE_TOOLS.has(facts.tool) && rule.tools.has('web_fetch') && !(preview && rule.kind === 'any')) || (facts.tool === 'browser_act' && coversAct(rule));
+  const restricts = (rule: PermissionRule) => own(rule) || (FETCH_LIKE_TOOLS.has(facts.tool) && rule.tools.has('web_fetch')) || (facts.tool === 'browser_act' && coversAct(rule));
   // 読めないコマンドは、deny・ask の語の決まりに当たるかもしれない: 聞く側（ask）に倒す。ただし最後まで見てから（あとの deny・ask の決まりに当たれば、そちらが先）。deny で断るのは読めたものだけ
   let unreadable: string | undefined;
   for (const list of ['deny', 'ask'] as const) {
