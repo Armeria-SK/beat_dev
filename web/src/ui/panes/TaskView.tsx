@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { api, ApiError, type ConversationTask, type Task } from '../../api.ts';
+import { api, ApiError, type ConversationTask, type Task, type TaskEvent } from '../../api.ts';
 import { formatRelative, useT } from '../../i18n/index.ts';
 import { Markdown } from '../../Markdown.tsx';
 import { STATUS_KEY } from '../../task-meta.ts';
+import { awaitsCheck } from '../kanban.ts';
 import { latestOnly } from '../latest.ts';
 import type { PaneView } from '../panes.ts';
 import { Button, EmptyState, Icon, Notice, Pill } from '../parts.tsx';
@@ -10,6 +11,7 @@ import { routeHash } from '../routes.ts';
 import { runTaskOp, type TaskOp } from '../task-ops.ts';
 import { firstTab, isFinished, progressPercent, taskDescription, taskTone, taskViewOps, waitingStep, type TaskTab } from '../tasks-pane.ts';
 import { waitText } from '../wait.ts';
+import { CheckSection, listChanged } from './TaskCheck.tsx';
 import '../styles/tasks-pane.css';
 
 export interface TaskViewProps {
@@ -51,6 +53,7 @@ const TAB_KEY = { details: 'ui.task.details', result: 'ui.task.result' } as cons
 export function TaskView({ id, revision, glance, now, views, onOpenPane, onBack }: TaskViewProps) {
   const t = useT();
   const [task, setTask] = useState<Task | null>(null);
+  const [events, setEvents] = useState<TaskEvent[]>([]);
   const [missing, setMissing] = useState(false);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -61,7 +64,7 @@ export function TaskView({ id, revision, glance, now, views, onOpenPane, onBack 
     try {
       const detail = await api.task(id);
       if (!loads.current.isCurrent(ticket)) return;
-      setTask(detail.task); setMissing(false); setFailed(false);
+      setTask(detail.task); setEvents(detail.events); setMissing(false); setFailed(false);
     } catch (error) {
       if (!loads.current.isCurrent(ticket)) return;
       if (error instanceof ApiError && error.status === 404) { setTask(null); setMissing(true); } else setFailed(true);
@@ -117,6 +120,8 @@ export function TaskView({ id, revision, glance, now, views, onOpenPane, onBack 
         </div>
       ) : (
         <div className="ui-taskview__panel" data-taskpanel="result">
+          {task && awaitsCheck(task) && listChanged(events) && <Notice tone="warn" icon="alert" title={t('ui.check.listChanged')} text={t('ui.check.listChangedText')} />}
+          {task && awaitsCheck(task) && <CheckSection task={task} onDone={load} />}
           {task?.result_summary && isFinished(task.status)
             ? <div className="ui-task__result"><Markdown text={task.result_summary} /></div>
             : task && <p className="bt-meta">{t(isFinished(task.status) ? 'ui.taskView.noResultLeft' : 'ui.taskView.noResult')}</p>}

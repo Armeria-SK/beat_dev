@@ -49,7 +49,6 @@ export interface ConversationProps {
   panes?: PanesToggle | undefined;
   waits?: Record<string, WaitReason> | undefined;
   buildLive?: BuildLive | undefined;
-  variant?: 'page' | 'pane' | undefined;
 }
 
 export interface BuildLive { toolOf: (build: ChatBuild) => ToolItem | undefined; checklistOf: (build: ChatBuild) => ChecklistItem[] | undefined; questions: (taskId: string) => number; pending: (taskId: string) => number }
@@ -323,9 +322,8 @@ function messageRow(root: HTMLElement | null, target: number, last: number): HTM
   return row;
 }
 
-export function Conversation({ id, listTitle, aiName, product, draft, notices, liveChecklist, revision, disconnected, onReconnect, onClearNotices, onInterrupt, panes, waits, buildLive, variant = 'page' }: ConversationProps) {
+export function Conversation({ id, listTitle, aiName, product, draft, notices, liveChecklist, revision, disconnected, onReconnect, onClearNotices, onInterrupt, panes, waits, buildLive }: ConversationProps) {
   const t = useT();
-  const inPane = variant === 'pane';
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [gone, setGone] = useState(false);
   const [readList, setReadList] = useState<{ items: ChecklistItem[] } | null>(null);
@@ -379,8 +377,8 @@ export function Conversation({ id, listTitle, aiName, product, draft, notices, l
     void api.checklist(id).then(r => { if (live) setReadList({ items: r.items }); }).catch(() => undefined);
     return () => { live = false; };
   }, [id, revision]);
-  useEffect(() => { if (!inPane) void api.models().then(r => { setModels(r.models); setChatOrder(r.chatOrder); setModelsRead(true); }).catch(() => undefined); }, [inPane]);
-  const usage = useContextUsage(loaded?.conversation?.runtime_id || inPane ? null : id, draft ? -1 : revision + usageTick * 1_000_000);
+  useEffect(() => { void api.models().then(r => { setModels(r.models); setChatOrder(r.chatOrder); setModelsRead(true); }).catch(() => undefined); }, []);
+  const usage = useContextUsage(loaded?.conversation?.runtime_id ? null : id, draft ? -1 : revision + usageTick * 1_000_000);
   const meter = contextMeter(usage?.ratio);
 
   const conversation = loaded?.conversation ?? null;
@@ -553,7 +551,7 @@ export function Conversation({ id, listTitle, aiName, product, draft, notices, l
     run: () => void api.chooseModel(id, { modelId: alternative.id }).then(() => { void load(); then(); }, error => fail(error, null)),
   } : null);
   const openSettings = { label: t('ui.fail.openSettings'), run: () => { location.hash = '#/settings'; } };
-  const canRetry = !inPane && lastIsUser && !draft && !conversation?.parent_run_id && (conversation?.kind ?? 'chat') === 'chat' && !conversation?.runtime_id;
+  const canRetry = lastIsUser && !draft && !conversation?.parent_run_id && (conversation?.kind ?? 'chat') === 'chat' && !conversation?.runtime_id;
 
   function runFailure(n: Extract<RunNotice, { kind: 'error' }>): ReactNode {
     const text = noticeText(t, n);
@@ -630,10 +628,10 @@ export function Conversation({ id, listTitle, aiName, product, draft, notices, l
 
   return (
     <>
-      {!inPane && <Bar conversation={conversation} readOnly={Boolean(conversation?.parent_run_id)} title={title} product={product} meter={gone ? null : meter} panes={panes} onRenamed={() => void load()} onSummary={() => setSummaryOpen(true)} />}
-      {disconnected && !inPane && <div className="ui-offline"><Notice tone="warn" icon="alert" title={t('ui.notice.disconnected')} action={{ label: t('ui.notice.reconnect'), run: onReconnect }} /></div>}
+      <Bar conversation={conversation} readOnly={Boolean(conversation?.parent_run_id)} title={title} product={product} meter={gone ? null : meter} panes={panes} onRenamed={() => void load()} onSummary={() => setSummaryOpen(true)} />
+      {disconnected && <div className="ui-offline"><Notice tone="warn" icon="alert" title={t('ui.notice.disconnected')} action={{ label: t('ui.notice.reconnect'), run: onReconnect }} /></div>}
       <div ref={scroller} className="bt-thread" onScroll={e => { stick.current = isNearBottom(e.currentTarget); }}>
-        {conversation?.archived === 1 && !inPane && (
+        {conversation?.archived === 1 && (
           <Notice title={t('ui.notice.archived')} action={{ label: t('ui.notice.restore'), run: () => void api.unarchiveConversation(conversation.id).then(() => load()).catch(() => undefined) }} />
         )}
         {conversation?.has_summary && (
@@ -643,7 +641,7 @@ export function Conversation({ id, listTitle, aiName, product, draft, notices, l
         {summaryOpen && id && <Summary id={id} />}
         {gone && <EmptyState title={t('ui.session.gone')} text={t('ui.session.goneText')} />}
         {empty && !gone && product && !product.has_plan && <EmptyState title={t('ui.product.empty.title')} text={t('ui.product.empty.text')} />}
-        {empty && !gone && !product && !inPane && (
+        {empty && !gone && !product && (
           <EmptyState title={t('ui.empty.title')} text={t('ui.empty.text')} action={<Suggestions busy={sending} onPick={text => void pick(text)} />} />
         )}
         {items.map(render)}
@@ -656,8 +654,8 @@ export function Conversation({ id, listTitle, aiName, product, draft, notices, l
       </div>
       {running && checklist.length > 0 && <Checklist items={checklist} live className="ui-pinned bt-rise" />}
       {!(running && checklist.length > 0) && runningBuild && <Checklist items={runningBuild.checklist.items} live className="ui-pinned bt-rise" />}
-      {!inPane && !running && !gone && !helper && ask && <AskCard key={ask.key} ask={ask} busy={sending} onAnswer={text => void submit('send', text)} />}
-      {!inPane && !gone && !helper && (
+      {!running && !gone && !helper && ask && <AskCard key={ask.key} ask={ask} busy={sending} onAnswer={text => void submit('send', text)} />}
+      {!gone && !helper && (
         <Composer
           draftKey={id ?? (product ? `${NEW_DRAFT}:${product.id}` : NEW_DRAFT)} hasConversation={id !== null} product={Boolean(product)} planless={startMode === 'plan'} running={running} sending={sending} pending={pending}
           models={modelsRead ? models : null} chatOrder={chatOrder} modelId={choice.modelId} effort={choice.effort} mode={choice.permissionMode} runtime={{ bound: conversation?.runtime_id ?? null, allowed: (id === null || messages.length === 0) && Boolean(product ?? conversation?.project_id) }}

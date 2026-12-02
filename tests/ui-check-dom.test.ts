@@ -2,7 +2,7 @@ import { byText, cleanup, click, input, loadTsx, render, update } from './helper
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { createElement, type ComponentType } from 'react';
-import type { Acceptance, AcceptanceItem, Deviations, Project, Task } from '../web/src/api.ts';
+import type { Acceptance, AcceptanceItem, Deviations, Project, Task, TaskEvent } from '../web/src/api.ts';
 
 // beat 5-3c-u: 持ち主の確かめ待ち（Kanban の Awaiting check・タスクの画面の項目ごとの確かめ・Plan の欄の状態と「Differs from the plan」）。
 
@@ -231,4 +231,125 @@ test('ui/Kanban（DOM）: 終わったタスクの新しい 50 件にもめく�
   const card = container.querySelector('[data-col="check"] .bt-card');
   assert.ok(card, '確かめ待ちのカードが出る');
   assert.ok(byText(card, 'button', 'Mark checked'));
+});
+
+// slim-ui 段 A（持ち主の決め 2026-12-03「右の欄の Result に移す」）: 項目ごとの確かめは、欄で開いたタスク（TaskView）の Result に出す。
+// 送る口と動きは前の Task の画面と同じ（POST /api/tasks/:id/items/:item/check、版つき、409 で読み直す）。
+interface TaskViewProps { id: string; revision: string; now: number; views: string[]; onOpenPane: (view: string) => void }
+const { TaskView } = await loadTsx<{ TaskView: ComponentType<TaskViewProps> }>('../web/src/ui/panes/TaskView.tsx', import.meta.url);
+const { subscribe } = await import('../web/src/feedback.ts');
+const viewProps: TaskViewProps = { id: 't1', revision: '0', now: Date.now(), views: [], onOpenPane: () => undefined };
+
+const event = (id: number, kind: string, content: string | null): TaskEvent => ({ id, kind, actor: kind === 'owner_check' ? 'user' : 'beat', content, run_id: null, created_at: id });
+
+async function renderTask(t: Task, events: TaskEvent[] = [], after?: () => Task) {
+  serve((path, method) => {
+    if (path === '/api/tasks/t1') return { task: after ? after() : t, events, runs: [] };
+    if (path === `/api/projects/${PRODUCT}/acceptance`) return { acceptance: acceptance() };
+    if (method === 'POST' && path.startsWith('/api/tasks/t1/items/')) {
+      const body = sent.at(-1)!.body as { result: string };
+      return body.result === 'insufficient' ? { task: t, fix: task({ id: 'fix1', title: 'Fix A-3', status: 'ready', check_state: null }) } : { task: t };
+    }
+    return undefined;
+  });
+  const rendered = await render(createElement(TaskView, viewProps));
+  await settle();
+  return rendered.container;
+}
+
+test('ui/TaskView（DOM）: 確かめ待ちのタスクを欄で開くと Result が先で、そこに残った項目ごとの状態・証拠・Checked / Not enough。Checked は版つきで項目の口へ、Not enough はメモつきで送り、項目は残る', async () => {
+  const container = await renderTask(awaiting());
+  assert.ok(byText(container, '.ui-taskpane__bar .bt-pill', 'Awaiting check'), '状態の札は Awaiting check');
+  assert.equal(container.querySelector('[data-tasktab][aria-pressed="true"]')?.getAttribute('data-tasktab'), 'result');
+  const section = container.querySelector('[data-taskpanel="result"] section[aria-label="Awaiting check"]')!;
+  assert.ok(section, '確かめ待ちの節が Result にある');
+  assert.ok(byText(section, '.bt-meta', '1 of 3 met'));
+  const a2 = section.querySelector('[data-item="A-2"]')!;
+  const a3 = section.querySelector('[data-item="A-3"]')!;
+  assert.equal(section.querySelector('[data-item="A-1"]'), null, '済の項目は出さない');
+  assert.ok(byText(a2, '.bt-pill', 'Unverified'));
+  assert.ok(byText(a3, '.bt-pill', 'Open'));
+  assert.ok(byText(a3, 'pre', 'lint: 2 errors'), '失敗したコマンドの出力の末尾');
+  assert.match(a2.textContent!, /E-3 · shell_run · node parse\.js empty\.txt/u, '欄でも証拠は短い写し（backlog 7-9）');
+  assert.doesNotMatch(a2.textContent!, /\{"command"/u);
+  await click(byText(a2, 'button', 'Checked'));
+  await settle();
+  assert.deepEqual(sent.at(-1), { method: 'POST', path: '/api/tasks/t1/items/A-2/check', body: { result: 'checked', version: 3 } });
+  await click(byText(a3, 'button', 'Not enough'));
+  const note = a3.querySelector('input');
+  assert.ok(note, 'Not enough でメモの欄が開く');
+  await input(note, 'The lint errors are still there');
+  await click(byText(a3, 'button', 'Make a fix task'));
+  await settle();
+  assert.deepEqual(sent.at(-1), { method: 'POST', path: '/api/tasks/t1/items/A-3/check', body: { result: 'insufficient', version: 3, note: 'The lint errors are still there' } });
+  assert.ok(container.querySelector('[data-item="A-3"]'), '「まだ足りない」のあとも項目とタスクは確かめ待ちに残る');
+});
+
+test('ui/TaskView（DOM）: Mark checked は残り全部を版つきの /check で送る。確かめが済んだタスクには確かめ待ちの節を出さない', async () => {
+  let done = false;
+  const container = await renderTask(awaiting(), [], () => (done ? task({ check_state: 'checked' }) : awaiting()));
+  const section = container.querySelector('section[aria-label="Awaiting check"]')!;
+  done = true;
+  await click(byText(section, 'button', 'Mark checked'));
+  await settle();
+  assert.deepEqual(sent, [{ method: 'POST', path: '/api/tasks/t1/check', body: { version: 3 } }]);
+  assert.equal(container.querySelector('section[aria-label="Awaiting check"]'), null);
+  assert.ok(byText(container, '.ui-taskpane__bar .bt-pill', 'Done'));
+});
+
+test('ui/TaskView（DOM）: 確かめ待ちの節の上に、一覧のファイルが外で変えられた印を出す', async () => {
+  const container = await renderTask(awaiting(), [event(3, 'gate_list_changed', 'acceptance.json did not match the fixed version 3 at task_complete (changed outside beat)'), event(2, 'gate_passed', null)]);
+  assert.match(container.querySelector('[data-taskpanel="result"] .bt-notice--warn .ui-notice__text')?.textContent ?? '', /^acceptance.json was changed outside beat · beat does not accept this task as done/u, '変えられた印');
+});
+
+test('ui/TaskView（DOM）: 一覧の変更のあとに完了が受け付けられていれば、変えられた印は出さない', async () => {
+  const container = await renderTask(awaiting(), [event(3, 'gate_passed', null), event(2, 'gate_list_changed', 'x')]);
+  assert.equal(container.textContent!.includes('acceptance.json was changed outside beat'), false);
+});
+
+test('ui/TaskView（DOM）: 古い版で 409 が返ると「表示のあとで変わった」と出し、一覧を読み直して次は新しい版で送る。送れなかったメモは消さない', async () => {
+  let version = 3;
+  let reads = 0;
+  const toasts: string[] = [];
+  const stop = subscribe(item => { toasts.push(item.title); });
+  serve((path, method) => {
+    if (path === '/api/tasks/t1') return { task: awaiting(), events: [], runs: [] };
+    if (path === `/api/projects/${PRODUCT}/acceptance`) { reads += 1; return { acceptance: { ...acceptance(), version } }; }
+    if (method === 'POST' && path === '/api/tasks/t1/items/A-3/check') {
+      if ((sent.at(-1)!.body as { version: number }).version !== version) return new Refused(409, { error: 'conflict', message: 'stale' });
+      return { task: awaiting(), fix: task({ id: 'fix1', title: 'Fix A-3', status: 'ready', check_state: null }) };
+    }
+    return undefined;
+  });
+  try {
+    const { container } = await render(createElement(TaskView, viewProps));
+    await settle();
+    const before = reads;
+    version = 4;
+    const a3 = () => container.querySelector('[data-item="A-3"]')!;
+    await click(byText(a3(), 'button', 'Not enough'));
+    await input(a3().querySelector('input')!, 'Still red');
+    await click(byText(a3(), 'button', 'Make a fix task'));
+    await settle();
+    assert.equal((sent.at(-1)!.body as { version: number }).version, 3);
+    assert.ok(toasts.includes('This changed since it was shown. Look again.'), toasts.join(' | '));
+    assert.ok(reads > before, '一覧を読み直す');
+    assert.equal(a3().querySelector('input')?.value, 'Still red', '送れなかったメモは残る');
+    await click(byText(a3(), 'button', 'Make a fix task'));
+    await settle();
+    assert.deepEqual(sent.at(-1)!.body, { result: 'insufficient', version: 4, note: 'Still red' }, '読み直した版で送る');
+    assert.equal(a3().querySelector('input'), null, '送れたらメモの欄を閉じる');
+  } finally { stop(); }
+});
+
+for (const kind of ['gate_refused', 'gate_closed', 'item_check_failed']) {
+  test(`ui/TaskView（DOM）: 一覧の変更のあとに ${kind} があれば、ファイルは元に戻っているので変えられた印は出さない`, async () => {
+    const container = await renderTask(awaiting(), [event(3, kind, 'x'), event(2, 'gate_list_changed', 'x')]);
+    assert.equal(container.textContent!.includes('acceptance.json was changed outside beat'), false);
+  });
+}
+
+test('ui/TaskView（DOM）: gate_list_notified は印を消さない（知らせただけ）', async () => {
+  const container = await renderTask(awaiting(), [event(3, 'gate_list_notified', null), event(2, 'gate_list_changed', 'x')]);
+  assert.equal(container.textContent!.includes('acceptance.json was changed outside beat'), true);
 });

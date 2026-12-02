@@ -24,7 +24,6 @@ function harness(fail: Partial<Record<string, unknown>> = {}) {
       unapproveTask: id => reply(`unapprove ${id}`),
       cancelTask: (id, reason = '') => reply(`cancel ${id}${reason ? ` reason=${reason}` : ''}`),
       answerTask: (id, text) => reply(`answer ${id} ${text}`),
-      stop: runId => reply(`stop ${runId}`),
     },
     toast: item => { toasts.push(item); },
   };
@@ -72,7 +71,7 @@ test('ui/task-ops: 却下は理由を付けて取り消し、トーストの Und
   assert.equal(plain.toasts[0]!.body, 'Tidy the notes');
 });
 
-test('ui/task-ops: 取り消しは Undo つき（uncancel）。完了・今すぐ実行・止める・戻すのトーストには Undo が無い（サーバーが戻せないため）', async () => {
+test('ui/task-ops: 取り消しは Undo つき（uncancel）。今すぐ実行・やり直しのトーストには Undo が無い（サーバーが戻せないため）', async () => {
   const h = harness();
   await runTaskOp('cancel', TASK, {}, h.deps);
   assert.equal(h.toasts[0]!.title, t('ui.task.toast.cancelled'));
@@ -81,7 +80,7 @@ test('ui/task-ops: 取り消しは Undo つき（uncancel）。完了・今す�
   assert.deepEqual(h.calls, ['cancel t1', 'uncancel t1']);
 
   for (const [op, call, title] of [
-    ['done', 'done t1', 'ui.task.toast.done'], ['runNow', 'run-now t1', 'ui.task.toast.started'], ['retry', 'run-now t1', 'ui.task.toast.started'], ['restore', 'uncancel t1', 'ui.task.toast.restored'],
+    ['runNow', 'run-now t1', 'ui.task.toast.started'], ['retry', 'run-now t1', 'ui.task.toast.started'],
   ] as const) {
     const one = harness();
     assert.equal(await runTaskOp(op, TASK, {}, one.deps), true, op);
@@ -92,13 +91,6 @@ test('ui/task-ops: 取り消しは Undo つき（uncancel）。完了・今す�
   const next = harness();
   await runTaskOp('runNow', TASK, { busyWithOther: true }, next.deps);
   assert.equal(next.toasts[0]!.title, t('ui.task.toast.runNext'));
-
-  const stop = harness();
-  assert.equal(await runTaskOp('stop', TASK, {}, stop.deps), false, '実行の id が無ければ何もしない');
-  assert.deepEqual(stop.calls, []);
-  assert.equal(await runTaskOp('stop', TASK, { runId: 'run-9' }, stop.deps), true);
-  assert.deepEqual(stop.calls, ['stop run-9']);
-  assert.equal(stop.toasts[0]!.action, undefined);
 });
 
 test('ui/task-ops: 失敗したら理由のトーストを出して false を返す（成功のトーストは出さない）', async () => {
@@ -116,12 +108,6 @@ test('ui/task-ops: 取り消し・却下の前にタスクが終わっていた�
   }
   const other = harness({ cancel: new ApiError(409, { code: 'task.error.other', message: 'no' }) });
   assert.equal(await runTaskOp('cancel', TASK, {}, other.deps), false);
-});
-
-test('ui/task-ops: Mark done の前にタスクが終わっていた（409 http.already_finished）ときも、「もう終わっていた」と知らせて読み直させる（true）', async () => {
-  const h = harness({ done: new ApiError(409, { error: 'task', code: 'http.already_finished', message: 'finished' }) });
-  assert.equal(await runTaskOp('done', TASK, {}, h.deps), true);
-  assert.deepEqual(h.toasts.map(item => [item.title, item.body]), [[t('ui.task.toast.alreadyFinished'), 'Tidy the notes']]);
 });
 
 test('ui/task-ops: 返事待ちのタスクに答える', async () => {

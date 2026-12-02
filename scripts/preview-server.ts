@@ -212,6 +212,11 @@ function seedProducts(app: App): void {
   talk(shop.id, 'Fix the price rounding', ['Totals are off by one yen.', 'The tax is rounded per line. I will round once at the end.']);
   const checkout = talk(shop.id, 'Plan the checkout page', ['What should the checkout page ask for?']);
   seedPendingChange(app, shop.id, checkout);
+  // slim-ui A: a finished task that waits for the owner's check, born in a conversation, so the Tasks pane's Result tab shows the per-item check
+  const address = talk(shop.id, 'Check the address form', ['Is the address form done?', 'It is built. Two items wait for your check.']);
+  const toCheck = app.tasks.create({ title: 'Build the address form', origin: 'user', actor: 'preview', projectId: shop.id, acceptanceItems: ['A-1', 'A-2'], createdInConversation: address });
+  app.tasks.finish(toCheck.id, 'done', 'Built the **address form**. Two items wait for your check.', 'preview');
+  app.tasks.setCheckState(toCheck.id, 'awaiting');
   const kyoto = talk(notes.id, 'Outline the Kyoto trip', ['Make an outline for three days in Kyoto.', 'Day 1: east side. Day 2: Arashiyama. Day 3: Fushimi.']);
   seedResearch(app, notes.id, kyoto);
   const tasks = app.tasks;
