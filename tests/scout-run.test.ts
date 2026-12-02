@@ -227,6 +227,8 @@ test('scout (backlog 7-9): the plan headings are given without "#" marks with a 
   const chat = s.app.conversations.create({ kind: 'chat', title: 'plan', projectId: s.projectId });
   s.app.plans.write(s.projectId, chat.id, '# Shop plan\n\n## Scope\n- tests and README\n\n### CLI errors\n\n## Out of scope\n', { by: 'owner', tainted: false, conversationId: null, runId: null }, null);
   const build = s.app.tasks.create({ title: 'build again', origin: 'user', actor: 'user', projectId: s.projectId, acceptanceItems: ['i1'], createdInConversation: chat.id });
+  // Build の終わりの知らせで会話が返事をする（R-4）のは task-notice の試験で見る。台本は考える実行だけに使う
+  s.app.engine.wakeHeld = () => true;
   s.app.tasks.finish(build.id, 'done', 'built', 'user');
   const steps = loop();
   steps[3] = toolCall('proposal_add', { title: 'Add tests', kind: 'feature', why: 'There are no tests.', area: ['src'], size: 'S', goal: '## Scope' });

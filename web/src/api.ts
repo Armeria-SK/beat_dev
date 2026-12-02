@@ -139,7 +139,7 @@ export interface Message {
   toolName?: string; toolCallId?: string; isError?: boolean; gate?: ToolGate;
   attachments?: Array<{ id: string; name: string; kind: 'text' | 'pdf' | 'image' }>;
   // beat が足した一言（'continue' は返事が上限で切れたときの続きの頼み。画面に出さない）
-  note?: 'pending' | 'continue';
+  note?: 'pending' | 'continue' | 'task';
   generated?: true;
   // 外の実行役（Claude Code・Codex）が自分で動かした道具の行（beat は動かしていない）と、そのうち子の担当の道具の行
   runtime?: true; nested?: true;
