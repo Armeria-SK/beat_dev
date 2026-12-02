@@ -42,6 +42,28 @@ const TURN = 'turn-1';
 const started = it => notify('item/started', { item: it, threadId: THREAD, turnId: TURN, startedAtMs: 1 });
 const completed = it => notify('item/completed', { item: it, threadId: THREAD, turnId: TURN, completedAtMs: 2 });
 const finish = (status = 'completed', error = null) => notify('turn/completed', { threadId: THREAD, turn: { id: TURN, items: [], status, error } });
+// Build（AR-11p）: 本物の Codex と同じく、thread/start の config の mcp_servers.beat に、環境変数の合言葉で HTTP でつなぐ
+let beatRpc;
+const mcpStatus = (name, status) => notify('mcpServer/startupStatus/updated', { threadId: null, name, environmentId: null, status, error: null, failureReason: null });
+async function connectBeat(config) {
+  const beat = config?.mcp_servers?.beat;
+  if (!beat) return;
+  const token = process.env[beat.bearer_token_env_var];
+  note({ dir: 'env', hasToken: typeof token === 'string' && token.length > 0, tokenInArgs: process.argv.some(arg => token !== undefined && arg.includes(token)) });
+  if (flag('foreign-mcp')) mcpStatus('node_repl', 'starting');
+  mcpStatus('beat', 'starting');
+  let next = 1;
+  beatRpc = async (method, params) => {
+    const response = await fetch(beat.url, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: next++, method, params }) });
+    return response.json();
+  };
+  await beatRpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-codex', version: '0' } });
+  const listed = await beatRpc('tools/list', {});
+  note({ dir: 'tools', names: listed.result.tools.map(tool => tool.name), url: beat.url });
+  if (flag('late-override-warning')) { setTimeout(() => { notify('configWarning', { summary: 'Codex is ignoring 1 unrecognized configuration setting.\n  session-flags: \eatures.x\ is ignored.', details: null }); mcpStatus('beat', 'ready'); }, 1000); return; }
+  if (flag('beat-silent-exit')) { setTimeout(() => process.exit(0), 1500); return; }
+  mcpStatus('beat', flag('beat-fails') ? 'failed' : 'ready');
+}
 const commandRequest = (id, itemId, extra = {}) => out({ id, method: 'item/commandExecution/requestApproval', params: { kind: 'command', threadId: THREAD, turnId: TURN, itemId, startedAtMs: 1, environmentId: null, command: 'ls -la', cwd: 'D:\\work', commandActions: [{ type: 'listFiles', command: 'ls -la', path: null }], proposedExecpolicyAmendment: ['ls'], ...extra } });
 
 async function play() {
@@ -173,6 +195,53 @@ async function play() {
       break;
     }
     case 'ignore-interrupt': await new Promise(() => {}); break;
+    case 'build': {
+      started(item('mcpToolCall', 'm1', { server: 'beat', tool: 'file_read', arguments: { path: 'a.txt' }, status: 'inProgress' }));
+      const res = await beatRpc('tools/call', { name: 'file_read', arguments: { path: 'a.txt' } });
+      note({ dir: 'tool-result', res });
+      completed(item('mcpToolCall', 'm1', { server: 'beat', tool: 'file_read', arguments: { path: 'a.txt' }, status: 'completed', result: res.result, error: null }));
+      note({ dir: 'bad-tool', res: await beatRpc('tools/call', { name: 'not_offered', arguments: {} }) });
+      started(item('fileChange', 'f1', { status: 'inProgress', changes: [{ path: 'own.txt', kind: { type: 'add' }, diff: 'x' }] }));
+      out({ id: 110, method: 'item/fileChange/requestApproval', params: { threadId: THREAD, turnId: TURN, itemId: 'f1', startedAtMs: 1, reason: null, grantRoot: null } });
+      await waitAnswer(110);
+      completed(item('fileChange', 'f1', { status: 'declined', changes: [{ path: 'own.txt', kind: { type: 'add' }, diff: 'x' }] }));
+      finish();
+      break;
+    }
+    case 'build-shell':
+      started(item('commandExecution', 'c1', { command: 'curl http://127.0.0.1:4777/', cwd: 'D:\\work', status: 'inProgress', commandActions: [] }));
+      await sleep(800); finish();
+      break;
+    case 'build-own-write':
+      completed(item('fileChange', 'f1', { status: 'completed', changes: [{ path: 'own.txt', kind: { type: 'add' }, diff: 'x' }] }));
+      await sleep(800); finish();
+      break;
+    case 'build-other-mcp':
+      started(item('mcpToolCall', 'm9', { server: 'node_repl', tool: 'js', arguments: {}, status: 'inProgress' }));
+      await sleep(800); finish();
+      break;
+    case 'build-late-warning':
+      notify('warning', { threadId: THREAD, message: 'Codex is ignoring 1 unrecognized configuration setting.\n  session-flags: \eatures.x\ is ignored.' });
+      await sleep(800); finish();
+      break;
+    case 'build-late-foreign':
+      mcpStatus('unityMCP', 'starting');
+      await sleep(800); finish();
+      break;
+    case 'build-declines': {
+      for (let n = 0; n < 6; n += 1) commandRequest(200 + n, `c${n}`);
+      await sleep(800); finish();
+      break;
+    }
+    case 'build-elicit': {
+      const ask = (id, serverName, kind) => out({ id, method: 'mcpServer/elicitation/request', params: { threadId: THREAD, turnId: TURN, serverName, environmentId: null, mode: 'form', _meta: { codex_approval_kind: kind, tool_name: 'file_read' }, message: 'Allow?', requestedSchema: { type: 'object', properties: {} } } });
+      ask(300, 'beat', 'mcp_tool_call');
+      ask(301, 'node_repl', 'mcp_tool_call');
+      ask(302, 'beat', 'something_else');
+      await Promise.all([300, 301, 302].map(waitAnswer));
+      finish();
+      break;
+    }
     default: break;
   }
 }
@@ -207,13 +276,21 @@ reader.on('line', async line => {
       if (params.cursor === undefined) reply({ data: [model('m-one', { isDefault: true }), model('m-hidden', { hidden: true }), model('m-one')], nextCursor: 'page2' });
       else reply({ data: [model('m-two', { supportedReasoningEfforts: [] })], nextCursor: null });
       break;
+    case 'config/read': {
+      const servers = { userOne: { command: 'x', env: { KEY: 'canary-config-value-q7' } }, node_repl: { command: 'y' }, ...(flag('user-beat') ? { beat: { command: 'z' } } : {}) };
+      reply({ config: { model: 'm', mcp_servers: servers }, origins: {}, layers: null });
+      break;
+    }
     case 'thread/start':
+      if (opt('override-warning', '') !== '') notify('configWarning', { summary: `Codex is ignoring 1 unrecognized configuration setting.\n  ${opt('override-warning', '') === 'session' ? 'session-flags' : 'user (C:\\fake-home\\config.toml)'}: \`features.x\` is ignored.`, details: null });
       reply(threadReply(params, THREAD));
+      connectBeat(params.config).catch(error => note({ dir: 'mcp-error', message: String(error) }));
       break;
     case 'thread/resume':
       if (flag('resume-fails')) { out({ id, error: { code: -32600, message: 'no rollout found for thread id sk-ant-abcdefgh12345678' } }); break; }
       THREAD = params.threadId;
       reply(threadReply(params, flag('resume-other') ? 'thr-other' : params.threadId));
+      connectBeat(params.config).catch(error => note({ dir: 'mcp-error', message: String(error) }));
       break;
     case 'turn/start':
       if (flag('turn-error')) { out({ id, error: { code: -32000, message: 'turn refused, token sk-ant-abcdefgh12345678' } }); break; }

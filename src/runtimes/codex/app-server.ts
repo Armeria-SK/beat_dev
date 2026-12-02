@@ -1,13 +1,13 @@
 // Codex app-server への 1 本のつなぎ（標準入出力の 1 行 1 JSON の JSON-RPC。"jsonrpc" の印は省く）。
 // プロセスを起こすのは src/runtimes/process-manager.ts だけ。ここは、起こされたプロセス（RuntimeProcess）の上で話すだけで、何も起こさない。
-// 決まり: 送るメソッドは ClientMethods の 8 つだけ／initialize は experimentalApi を送らない／求め（id 付き）への返事は 1 つの求めに 1 回だけ／
+// 決まり: 送るメソッドは ClientMethods の 9 つだけ／initialize は experimentalApi を送らない／求め（id 付き）への返事は 1 つの求めに 1 回だけ／
 // 答えられない求め・形の読めない行は黙って捨てずに、呼ぶ側へ返す（呼ぶ側が断りで答える）
 import { redactSecrets } from '../../shared/redaction.ts';
 import type { ExitInfo, RuntimeProcess } from '../process-manager.ts';
 import type { ClientMethod, ClientMethods, JsonObject, RequestId } from './protocol.ts';
 
 export class CodexRefused extends Error {
-  readonly reason: 'not_installed' | 'login_required' | 'auth_mismatch' | 'sandbox_not_ready' | 'permission' | 'config_mismatch' | 'protocol' | 'timeout' | 'process' | 'busy';
+  readonly reason: 'not_installed' | 'login_required' | 'auth_mismatch' | 'sandbox_not_ready' | 'permission' | 'config_mismatch' | 'protocol' | 'timeout' | 'process' | 'busy' | 'build_unverified';
   constructor(reason: CodexRefused['reason'], message: string) {
     super(message);
     this.name = 'CodexRefused';

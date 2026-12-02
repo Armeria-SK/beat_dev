@@ -80,6 +80,7 @@ const en = {
   'runtime.no_images': 'A conversation that runs through an external runtime cannot take images yet, so nothing was sent. Send the message without the image, or start a conversation with a model that reads images',
   'runtime.start_failed': 'The external runtime could not be started: {detail}',
   'runtime.resume_failed': 'The external runtime could not continue this conversation: {detail}. Start a new conversation to go on',
+  'runtime.build_unverified': 'beat has not checked that it can keep a Build safe with this Codex, so the Build was not started ({detail}). A normal conversation with Codex still works',
   'runtime.auth': 'The external runtime reported a login problem: {detail}',
   'runtime.rate_limit': 'The external runtime reported a usage limit: {detail}',
   'runtime.process': 'The external runtime stopped: {detail}',
