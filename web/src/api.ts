@@ -196,6 +196,7 @@ export interface RunRow {
   input_tokens: number | null; output_tokens: number | null; cache_read_tokens: number | null; est_prompt_tokens: number | null; flags: string[];
   project_id?: string | null;
   fix_branch?: string | null;
+  pane_task_id?: string | null; pane_home?: string | null;
 }
 
 // 道具の一覧（GET /api/tools）。policy は設定の tools.policies、configurable が false の道具（タスクの進め方に必要なもの）は方針を変えられない
@@ -215,6 +216,7 @@ export interface ToolCallRow {
   // 自動承認が許した呼び出しで、判定役の短い理由（ほかは null）
   autoReason: string | null;
   project_id?: string | null;
+  pane_task_id?: string | null; pane_home?: string | null;
 }
 
 export type Book = 'user' | 'notes';
@@ -297,6 +299,12 @@ export interface WorkerRun { kind: 'task' | 'review' | 'scout'; reviewKind?: 'me
 export type WaitReason = { kind: 'owner' } | { kind: 'off' } | { kind: 'paused' } | { kind: 'chat' } | { kind: 'budget'; at: number }
   | { kind: 'children'; ids: string[]; title: string; at: number | null }
   | { kind: 'product'; by: string; title: string; pending: number[] } | { kind: 'slots' } | { kind: 'no_provider' };
+// task-pane P-1: GET /api/conversations/:id/tasks の 1 行（src/tasks/glance.ts の TaskGlance）
+export interface ConversationTask {
+  id: string; title: string; status: TaskStatus; waiting_kind: 'question' | 'approval' | null; check_state: 'awaiting' | 'checked' | null;
+  progress: { kind: 'items' | 'checklist'; done: number; total: number } | null; next_action: string | null; result_line: string | null;
+  created_at: number; updated_at: number; conversation_id: string | null; in_chat: boolean; tainted: boolean; wait?: WaitReason;
+}
 export interface WorkerStatus {
   enabled: boolean; paused: boolean;
   running: WorkerRun | null; runningAll: WorkerRun[]; maxParallel: number; nextWakeAt: number | null; runsLastHour: number; maxRunsPerHour: number;
@@ -456,6 +464,7 @@ export const api = {
   deleteConversation: (id: string) => call<{ deleted: true }>(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   summary: (id: string) => call<ConversationSummary>(`/api/conversations/${encodeURIComponent(id)}/summary`),
   checklist: (id: string) => call<ChecklistData>(`/api/conversations/${encodeURIComponent(id)}/checklist`),
+  conversationTasks: (id: string) => call<{ tasks: ConversationTask[] }>(`/api/conversations/${encodeURIComponent(id)}/tasks`),
   contextUsage: (id: string, modelId?: string) => call<ContextUsage>(`/api/conversations/${encodeURIComponent(id)}/context${modelId ? `?modelId=${encodeURIComponent(modelId)}` : ''}`),
   pending: (query: PendingQuery) =>
     call<{ items: PendingAction[] }>(`/api/pending?status=${query.status}${inProject(query.project, '&')}${query.before === undefined ? '' : `&before=${query.before}`}${query.earlier ? '&earlier=1' : ''}`),

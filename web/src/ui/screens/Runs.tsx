@@ -31,13 +31,23 @@ function timeText(at: number, today: number): string {
   return at >= today ? precise.slice(precise.indexOf(' ') + 1) : precise;
 }
 
+function SessionLinks({ conversationId, taskId, home, t }: { conversationId: string; taskId: string | null | undefined; home: string | null | undefined; t: T }) {
+  const pane = taskId && home ? { taskId, home } : null;
+  return (
+    <span className="ui-lib__links">
+      {pane && <><a className="bt-tool__link" href={routeHash({ view: 'chat', id: pane.home, taskId: pane.taskId })}>{t('ui.tasksPane.openInPane')}</a> · </>}
+      <a className="bt-tool__link" href={routeHash({ view: 'chat', id: conversationId })}>{t(pane ? 'ui.tasksPane.fullPage' : 'ui.runs.openSession')}</a>
+    </span>
+  );
+}
+
 function Detail({ row, t }: { row: LogRow; t: T }) {
   if (row.run) {
     const run = row.run;
     return (
       <div className="ui-lib__more">
         <span>{runDetail(run) || '—'}</span>
-        {run.conversation_id && <a className="bt-tool__link" href={routeHash({ view: 'chat', id: run.conversation_id })}>{t('ui.runs.openSession')}</a>}
+        {run.conversation_id && <SessionLinks conversationId={run.conversation_id} taskId={run.pane_task_id} home={run.pane_home} t={t} />}
       </div>
     );
   }
@@ -49,7 +59,7 @@ function Detail({ row, t }: { row: LogRow; t: T }) {
         <span className="bt-label">{t('ui.runs.input')}</span>
         <pre className="ui-lib__pre">{maskTarget(call.input)}</pre>
         {call.output_preview && <><span className="bt-label">{t('ui.runs.output')}</span><pre className="ui-lib__pre">{maskTarget(call.output_preview)}</pre></>}
-        {call.conversation_id && <a className="bt-tool__link" href={routeHash({ view: 'chat', id: call.conversation_id })}>{t('ui.runs.openSession')}</a>}
+        {call.conversation_id && <SessionLinks conversationId={call.conversation_id} taskId={call.pane_task_id} home={call.pane_home} t={t} />}
       </div>
     );
   }

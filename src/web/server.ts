@@ -13,6 +13,7 @@ import { previewJson } from '../shared/json-preview.ts';
 import { redactJsonValue, redactSecrets } from '../shared/redaction.ts';
 import { eraseConversation } from '../db/erase.ts';
 import { readChecklist } from '../tools/builtin/checklist-core.ts';
+import { SCOUT_RUN } from '../tasks/store.ts';
 import { judgeStats } from '../tools/judge-stats.ts';
 import { judgeOff } from '../tools/pipeline.ts';
 import { searchHistory } from '../memory/history.ts';
@@ -88,6 +89,12 @@ function settingsView(app: App) {
     restartRequired: app.restartRequired(),
     configPath: app.configStore.path,
   };
+}
+
+// task-pane P-2: タスクの会話の行には、そのタスクと、タスクを作った会話（Runs の Open in pane の行き先）を付ける
+function paneTaskSql(conversation: string): string {
+  const task = `FROM tasks pt WHERE pt.conversation_id = ${conversation} AND pt.created_in_conversation IS NOT NULL AND pt.proposed_by IS NOT '${SCOUT_RUN}' ORDER BY pt.created_at DESC LIMIT 1`;
+  return `(SELECT pt.id ${task}) AS pane_task_id, (SELECT pt.created_in_conversation ${task}) AS pane_home`;
 }
 
 function autoReasonOf(reasons: string | null): string | null {
@@ -400,7 +407,8 @@ export function createWebServer(app: App): WebServer {
     const filter = projectWhere('engine_runs', project);
     // beat 8-6b: 直す番の実行（Think · pre-fix）には、その直しのブランチ fix_branch を付ける。ほかは null
     const rows = app.db.prepare(`SELECT engine_runs.*, ${projectOfSql('engine_runs')} AS project_id,
-      (SELECT w.branch FROM worktrees w JOIN tasks t ON t.id = w.task_id WHERE w.kind = 'fix' AND t.conversation_id = engine_runs.conversation_id LIMIT 1) AS fix_branch
+      (SELECT w.branch FROM worktrees w JOIN tasks t ON t.id = w.task_id WHERE w.kind = 'fix' AND t.conversation_id = engine_runs.conversation_id LIMIT 1) AS fix_branch,
+      ${paneTaskSql('engine_runs.conversation_id')}
       FROM engine_runs WHERE 1 = 1${filter.sql} ORDER BY started_at DESC LIMIT ?`)
       .all(...filter.args, limit) as unknown as Array<RunRow & { project_id: string | null; fix_branch: string | null }>;
     sendJson(res, 200, { runs: rows.map(r => ({ ...r, flags: JSON.parse(r.flags) as string[] })), total: todayCount(app, 'engine_runs', undefined, project), judged: app.pending.judged(todayStart(app), project), judgeOff: judgeOff(app.config()) });
@@ -419,7 +427,7 @@ export function createWebServer(app: App): WebServer {
     // 自動承認が許した呼び出しには、判定役の短い理由 autoReason を添える（承認の記録 scope = 'auto' の reasons の最後の要素。ほかは null）。
     const project = projectFilterOf(url);
     const filter = projectWhere('tool_calls', project, 't');
-    const rows = app.db.prepare(`SELECT t.*, ${projectOfSql('tool_calls', 't')} AS project_id, a.reasons AS approval_reasons, a.scope AS approval_scope FROM tool_calls t LEFT JOIN approvals a ON a.id = t.approval_id
+    const rows = app.db.prepare(`SELECT t.*, ${projectOfSql('tool_calls', 't')} AS project_id, ${paneTaskSql('t.conversation_id')}, a.reasons AS approval_reasons, a.scope AS approval_scope FROM tool_calls t LEFT JOIN approvals a ON a.id = t.approval_id
       WHERE 1 = 1${filter.sql} ORDER BY t.created_at DESC LIMIT ?`).all(...filter.args, limit) as Array<Record<string, unknown> & { approval_reasons: string | null; approval_scope: string | null }>;
     sendJson(res, 200, { toolCalls: rows.map(({ approval_reasons, approval_scope, ...row }) => ({ ...row, autoReason: approval_scope === 'auto' ? autoReasonOf(approval_reasons) : null })), total: todayCount(app, 'tool_calls', undefined, project) });
   });

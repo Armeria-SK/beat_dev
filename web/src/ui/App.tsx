@@ -381,7 +381,7 @@ export function App() {
   const covered = drawer || settingsOpen || onboard !== null;
   const shut = settingsOpen || onboard !== null;
   const paneProduct = convo ? convoProduct?.id ?? null : null;
-  const panes = usePanes(paneProduct);
+  const panes = usePanes(paneProduct, chatId !== null);
   const paneCount = convo ? panes.shown.length : 0;
   const [want, setWant] = useState<{ productId: string; view: PaneView; branch?: BranchView } | null>(null);
   const openPaneOf = useCallback((productId: string, view: PaneView) => {
@@ -418,7 +418,17 @@ export function App() {
     setWant({ productId: target.productId, view: 'changes', ...(branch ? { branch } : {}) });
     location.replace(routeHash(paneTarget(target.productId, conversations)));
   }, [paneProduct, chatId, panes, conversations]);
-  const paneToggle = paneProduct ? { open: paneCount > 0, onToggle: panes.toggle, onOpenPlan: panes.openPlan, onOpenPending: () => panes.openPane('pending'), onOpenTerminal: panes.openTerminal, onOpenChanges: panes.openChanges } : undefined;
+  const paneToggle = paneProduct ? { open: paneCount > 0, onToggle: panes.toggle, onOpenPlan: panes.openPlan, onOpenPending: () => panes.openPane('pending'), onOpenTerminal: panes.openTerminal, onOpenChanges: panes.openChanges, onOpenTask: panes.openTask } : undefined;
+  // task-pane P-2: #/c/<会話>/t/<タスク> は、その会話の Tasks の欄でタスクを開く（Task の画面・Runs の Open in pane）
+  const routeTask = route.view === 'chat' && route.taskId && route.id === chatId ? route.taskId : null;
+  const openTask = useRef(panes.openTask);
+  openTask.current = panes.openTask;
+  const taskViewReady = panes.views.includes('tasks');
+  useEffect(() => {
+    if (!routeTask || !chatId || !taskViewReady) return;
+    openTask.current(routeTask);
+    location.replace(routeHash({ view: 'chat', id: chatId }));
+  }, [routeTask, chatId, taskViewReady]);
   const undone = useCallback((notice: UndoneNotice) => {
     if (chatId) dispatch({ type: 'notice', conversationId: chatId, notice: { runId: `undo:${notice.batch ?? Date.now()}`, kind: 'undo', ...notice } });
   }, [chatId, dispatch]);
@@ -499,7 +509,8 @@ export function App() {
             revision={`${live.planRevisions.get(paneProduct) ?? 0}:${live.epoch}:${runningIn(drafts, conversations, paneProduct)}`}
             pending={{ waiting: live.pendingWaiting, counts: live.pendingCounts, projects, conversations, revision: pendingRevision, blocking: worker?.blocking, count: live.pendingCounts ? pendingFor(live.pendingCounts, paneProduct) : 0 }}
             questions={{ counts: live.questionCounts, revision: questionRevision, fixRevision, count: questionsFor(live.questionCounts, paneProduct) }}
-            kanban={{ conversations, drafts, checklists, revision: live.taskRevision + live.epoch, projects, pendingByTask, questionsByTask, waits: worker?.waiting, count: kanbanPaneCount(live.tasks.values(), paneProduct) }} />
+            kanban={{ conversations, drafts, checklists, revision: live.taskRevision + live.epoch, projects, pendingByTask, questionsByTask, waits: worker?.waiting, count: kanbanPaneCount(live.tasks.values(), paneProduct) }}
+            tasks={{ drafts, notices: live.notices, revisions: live.revisions, checklists, epoch: live.epoch, aiName: profile?.name, waits: worker?.waiting, onClearNotices: clearNotices }} />
         )}
       </div>
       {drawer && <div className="ui-navveil" onClick={closeDrawer} inert={shut} />}

@@ -1,0 +1,15 @@
+.ui-taskpane { display: flex; flex-direction: column; gap: var(--space-3); }
+.ui-taskpane__row { padding: 0; }
+.ui-taskpane__open { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 44px; padding: var(--space-2) var(--space-4); border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ui-taskpane__progress { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-1); }
+.ui-taskpane__progress .bt-progress { flex: 1; min-width: 40px; }
+.ui-taskpane__outside { display: inline-flex; color: var(--warn); }
+.ui-taskpane__detail { display: flex; flex-direction: column; gap: var(--space-2); height: 100%; min-height: 0; }
+.ui-taskpane__bar { margin-bottom: 0; }
+.ui-taskpane__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.ui-taskpane__title { flex: 1 1 100%; white-space: normal; }
+.ui-taskpane__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.ui-taskpane__note { display: flex; align-items: center; gap: var(--space-1); margin: 0; }
+.ui-taskpane__thread { display: flex; flex: 1; flex-direction: column; min-height: 240px; border-top: 1px solid var(--line); padding-top: var(--space-2); }
+.ui-taskpane__thread > .bt-thread { flex: 1; }
+.ui-linkbtn { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }

@@ -99,3 +99,27 @@ test('P-1: 待つ理由は worker の waitReason をそのまま（止めてい�
   const after = await api(`/api/conversations/${CHAT}/tasks`);
   assert.equal(after.body.tasks[0].wait?.kind === 'paused', false);
 });
+
+test('P-2: Runs の行にタスクと、タスクを作った会話（欄で開く行き先）が付く。会話の実行と考える役の回には付かない', async t => {
+  const { app, api, userTask } = await taskApp(t);
+  app.conversations.ensure(CHAT);
+  const task = userTask('Pane me', { createdInConversation: CHAT });
+  app.conversations.create({ id: 'task-conv-3', kind: 'task' });
+  app.db.prepare("UPDATE tasks SET conversation_id = 'task-conv-3' WHERE id = ?").run(task.id);
+  app.runs.start('run-task', 'task', 'task-conv-3');
+  app.runs.start('run-chat', 'chat', CHAT);
+  const scout = userTask('Scout run', { createdInConversation: CHAT });
+  app.conversations.create({ id: 'scout-conv', kind: 'task' });
+  app.db.prepare("UPDATE tasks SET conversation_id = 'scout-conv', proposed_by = ? WHERE id = ?").run(SCOUT_RUN, scout.id);
+  app.runs.start('run-scout', 'task', 'scout-conv');
+  app.db.prepare("INSERT INTO tool_calls (id, run_id, conversation_id, tool, input, decision, decided_by, ok, created_at) VALUES ('tc1', 'run-task', 'task-conv-3', 'file_read', '{}', 'allow', 'policy', 1, 1)").run();
+
+  const runs = (await api('/api/runs')).body.runs as Array<{ id: string; pane_task_id: string | null; pane_home: string | null }>;
+  const byId = Object.fromEntries(runs.map(run => [run.id, [run.pane_task_id, run.pane_home]]));
+  assert.deepEqual(byId['run-task'], [task.id, CHAT]);
+  assert.deepEqual(byId['run-chat'], [null, null]);
+  assert.deepEqual(byId['run-scout'], [null, null]);
+  const calls = (await api('/api/tool-calls')).body.toolCalls as Array<{ id: string; pane_task_id: string | null; pane_home: string | null }>;
+  const call = calls.find(row => row.id === 'tc1')!;
+  assert.deepEqual([call.pane_task_id, call.pane_home], [task.id, CHAT]);
+});
