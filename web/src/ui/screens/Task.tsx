@@ -377,7 +377,7 @@ export function TaskScreen({ id, revision, worker, projects, pending }: TaskScre
           ))}
           {task.conversation_id && (
             <li className="bt-row"><div className="bt-row__main"><span className="bt-meta">{t('ui.task.session')}</span></div>
-              <div className="bt-row__end"><a className="bt-tool__link" href={routeHash({ view: 'chat', id: task.conversation_id })}>{t('ui.task.openSession')}</a></div></li>
+              <div className="bt-row__end">{task.created_in_conversation && <><a className="bt-tool__link" href={routeHash({ view: 'chat', id: task.created_in_conversation, taskId: task.id })}>{t('ui.tasksPane.openInPane')}</a> · </>}<a className="bt-tool__link" href={routeHash({ view: 'chat', id: task.conversation_id })}>{t(task.created_in_conversation ? 'ui.tasksPane.fullPage' : 'ui.task.openSession')}</a></div></li>
           )}
           {task.parent_id && (
             <li className="bt-row"><div className="bt-row__main"><span className="bt-meta">{t('ui.task.schedule')}</span></div>

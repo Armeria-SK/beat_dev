@@ -49,6 +49,7 @@ export interface ConversationProps {
   panes?: PanesToggle | undefined;
   waits?: Record<string, WaitReason> | undefined;
   buildLive?: BuildLive | undefined;
+  variant?: 'page' | 'pane' | undefined;
 }
 
 export interface BuildLive { toolOf: (build: ChatBuild) => ToolItem | undefined; checklistOf: (build: ChatBuild) => ChecklistItem[] | undefined; questions: (taskId: string) => number; pending: (taskId: string) => number }
@@ -147,7 +148,7 @@ const BUILD_TEXT = {
 
 const NEVER_NEW = (): boolean => false;
 
-function BuildRow({ build, openPending, alert, wait, live, ownToolRunning }: { build: ChatBuild; openPending: (() => void) | undefined; alert: boolean; wait: WaitReason | undefined; live: BuildLive | undefined; ownToolRunning: boolean }) {
+function BuildRow({ build, openPending, openInPane, alert, wait, live, ownToolRunning }: { build: ChatBuild; openPending: (() => void) | undefined; openInPane: ((taskId: string) => void) | undefined; alert: boolean; wait: WaitReason | undefined; live: BuildLive | undefined; ownToolRunning: boolean }) {
   const t = useT();
   const stage = buildStage(build);
   const questions = live?.questions(build.id) ?? 0;
@@ -161,7 +162,7 @@ function BuildRow({ build, openPending, alert, wait, live, ownToolRunning }: { b
   const note = [stage === 'queued' && wait ? waitText(wait) : null, questions > 0 ? t('ui.build.questions', questions) : null, held > 0 ? t('ui.build.pending', held) : null].filter(Boolean).join(' · ');
   const tool = stage === 'running' ? live?.toolOf(build) : undefined;
   const shown = tool && ownToolRunning ? { ...tool, running: undefined } : tool;
-  const toolRow = shown && build.conversation_id ? <><ToolGroup rows={[shown]} isNew={NEVER_NEW} /><div className="bt-msg bt-meta ui-build__session"><a className="bt-tool__link" href={routeHash({ view: 'chat', id: build.conversation_id })}>{t('ui.task.openSession')}</a></div></> : null;
+  const toolRow = shown && build.conversation_id ? <><ToolGroup rows={[shown]} isNew={NEVER_NEW} /><div className="bt-msg bt-meta ui-build__session">{openInPane && <><button type="button" className="bt-tool__link ui-linkbtn" onClick={() => openInPane(build.id)}>{t('ui.tasksPane.openInPane')}</button> · </>}<a className="bt-tool__link" href={routeHash({ view: 'chat', id: build.conversation_id })}>{t(openInPane ? 'ui.tasksPane.fullPage' : 'ui.task.openSession')}</a></div></> : null;
   const summary = (stage === 'done' || stage === 'check' || stage === 'failed') && build.summary ? <div className="bt-msg ui-reply ui-build__summary"><Markdown text={build.summary} /></div> : null;
   const list = stage !== 'running' && build.checklist.items.length > 0 ? <Checklist items={build.checklist.items} live={false} /> : null;
   if (stage === 'failed') return <><Notice tone="fail" alert={alert} title={t('ui.build.failed')} text={[t('ui.build.failedText'), note].filter(Boolean).join(' · ')} {...(place ? { action: place, also: openTask } : { action: openTask })} />{summary}{list}</>;
@@ -322,8 +323,9 @@ function messageRow(root: HTMLElement | null, target: number, last: number): HTM
   return row;
 }
 
-export function Conversation({ id, listTitle, aiName, product, draft, notices, liveChecklist, revision, disconnected, onReconnect, onClearNotices, onInterrupt, panes, waits, buildLive }: ConversationProps) {
+export function Conversation({ id, listTitle, aiName, product, draft, notices, liveChecklist, revision, disconnected, onReconnect, onClearNotices, onInterrupt, panes, waits, buildLive, variant = 'page' }: ConversationProps) {
   const t = useT();
+  const inPane = variant === 'pane';
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [gone, setGone] = useState(false);
   const [readList, setReadList] = useState<{ items: ChecklistItem[] } | null>(null);
@@ -377,8 +379,8 @@ export function Conversation({ id, listTitle, aiName, product, draft, notices, l
     void api.checklist(id).then(r => { if (live) setReadList({ items: r.items }); }).catch(() => undefined);
     return () => { live = false; };
   }, [id, revision]);
-  useEffect(() => { void api.models().then(r => { setModels(r.models); setChatOrder(r.chatOrder); setModelsRead(true); }).catch(() => undefined); }, []);
-  const usage = useContextUsage(loaded?.conversation?.runtime_id ? null : id, draft ? -1 : revision + usageTick * 1_000_000);
+  useEffect(() => { if (!inPane) void api.models().then(r => { setModels(r.models); setChatOrder(r.chatOrder); setModelsRead(true); }).catch(() => undefined); }, [inPane]);
+  const usage = useContextUsage(loaded?.conversation?.runtime_id || inPane ? null : id, draft ? -1 : revision + usageTick * 1_000_000);
   const meter = contextMeter(usage?.ratio);
 
   const conversation = loaded?.conversation ?? null;
@@ -551,7 +553,7 @@ export function Conversation({ id, listTitle, aiName, product, draft, notices, l
     run: () => void api.chooseModel(id, { modelId: alternative.id }).then(() => { void load(); then(); }, error => fail(error, null)),
   } : null);
   const openSettings = { label: t('ui.fail.openSettings'), run: () => { location.hash = '#/settings'; } };
-  const canRetry = lastIsUser && !draft && !conversation?.parent_run_id && (conversation?.kind ?? 'chat') === 'chat' && !conversation?.runtime_id;
+  const canRetry = !inPane && lastIsUser && !draft && !conversation?.parent_run_id && (conversation?.kind ?? 'chat') === 'chat' && !conversation?.runtime_id;
 
   function runFailure(n: Extract<RunNotice, { kind: 'error' }>): ReactNode {
     const text = noticeText(t, n);
@@ -616,7 +618,7 @@ export function Conversation({ id, listTitle, aiName, product, draft, notices, l
         return <Notice key={item.key} tone="warn" icon="alert" title={noticeText(t, n)} />;
       }
       case 'plan': return <PlanWritten key={item.key} onOpen={panes?.onOpenPlan ? () => panes.onOpenPlan?.(false) : undefined} rising={rise(item.key)} />;
-      case 'build': return <BuildRow key={item.key} build={item.build} openPending={openPending} alert={unfinished.current.has(item.build.id)} wait={waits?.[item.build.id]} live={buildLive} ownToolRunning={Boolean(draft && !draft.text && draft.activeTool)} />;
+      case 'build': return <BuildRow key={item.key} build={item.build} openPending={openPending} openInPane={panes?.onOpenTask} alert={unfinished.current.has(item.build.id)} wait={waits?.[item.build.id]} live={buildLive} ownToolRunning={Boolean(draft && !draft.text && draft.activeTool)} />;
     }
   }
 
@@ -628,10 +630,10 @@ export function Conversation({ id, listTitle, aiName, product, draft, notices, l
 
   return (
     <>
-      <Bar conversation={conversation} readOnly={Boolean(conversation?.parent_run_id)} title={title} product={product} meter={gone ? null : meter} panes={panes} onRenamed={() => void load()} onSummary={() => setSummaryOpen(true)} />
-      {disconnected && <div className="ui-offline"><Notice tone="warn" icon="alert" title={t('ui.notice.disconnected')} action={{ label: t('ui.notice.reconnect'), run: onReconnect }} /></div>}
+      {!inPane && <Bar conversation={conversation} readOnly={Boolean(conversation?.parent_run_id)} title={title} product={product} meter={gone ? null : meter} panes={panes} onRenamed={() => void load()} onSummary={() => setSummaryOpen(true)} />}
+      {disconnected && !inPane && <div className="ui-offline"><Notice tone="warn" icon="alert" title={t('ui.notice.disconnected')} action={{ label: t('ui.notice.reconnect'), run: onReconnect }} /></div>}
       <div ref={scroller} className="bt-thread" onScroll={e => { stick.current = isNearBottom(e.currentTarget); }}>
-        {conversation?.archived === 1 && (
+        {conversation?.archived === 1 && !inPane && (
           <Notice title={t('ui.notice.archived')} action={{ label: t('ui.notice.restore'), run: () => void api.unarchiveConversation(conversation.id).then(() => load()).catch(() => undefined) }} />
         )}
         {conversation?.has_summary && (
@@ -641,7 +643,7 @@ export function Conversation({ id, listTitle, aiName, product, draft, notices, l
         {summaryOpen && id && <Summary id={id} />}
         {gone && <EmptyState title={t('ui.session.gone')} text={t('ui.session.goneText')} />}
         {empty && !gone && product && !product.has_plan && <EmptyState title={t('ui.product.empty.title')} text={t('ui.product.empty.text')} />}
-        {empty && !gone && !product && (
+        {empty && !gone && !product && !inPane && (
           <EmptyState title={t('ui.empty.title')} text={t('ui.empty.text')} action={<Suggestions busy={sending} onPick={text => void pick(text)} />} />
         )}
         {items.map(render)}
@@ -654,8 +656,8 @@ export function Conversation({ id, listTitle, aiName, product, draft, notices, l
       </div>
       {running && checklist.length > 0 && <Checklist items={checklist} live className="ui-pinned bt-rise" />}
       {!(running && checklist.length > 0) && runningBuild && <Checklist items={runningBuild.checklist.items} live className="ui-pinned bt-rise" />}
-      {!running && !gone && !helper && ask && <AskCard key={ask.key} ask={ask} busy={sending} onAnswer={text => void submit('send', text)} />}
-      {!gone && !helper && (
+      {!inPane && !running && !gone && !helper && ask && <AskCard key={ask.key} ask={ask} busy={sending} onAnswer={text => void submit('send', text)} />}
+      {!inPane && !gone && !helper && (
         <Composer
           draftKey={id ?? (product ? `${NEW_DRAFT}:${product.id}` : NEW_DRAFT)} hasConversation={id !== null} product={Boolean(product)} planless={startMode === 'plan'} running={running} sending={sending} pending={pending}
           models={modelsRead ? models : null} chatOrder={chatOrder} modelId={choice.modelId} effort={choice.effort} mode={choice.permissionMode} runtime={{ bound: conversation?.runtime_id ?? null, allowed: (id === null || messages.length === 0) && Boolean(product ?? conversation?.project_id) }}

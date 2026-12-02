@@ -197,6 +197,7 @@ export interface RunRow {
   input_tokens: number | null; output_tokens: number | null; cache_read_tokens: number | null; est_prompt_tokens: number | null; flags: string[];
   project_id?: string | null;
   fix_branch?: string | null;
+  pane_task_id?: string | null; pane_home?: string | null;
 }
 
 // 道具の一覧（GET /api/tools）。policy は設定の tools.policies、configurable が false の道具（タスクの進め方に必要なもの）は方針を変えられない
@@ -216,6 +217,7 @@ export interface ToolCallRow {
   // 自動承認が許した呼び出しで、判定役の短い理由（ほかは null）
   autoReason: string | null;
   project_id?: string | null;
+  pane_task_id?: string | null; pane_home?: string | null;
 }
 
 export type Book = 'user' | 'notes';

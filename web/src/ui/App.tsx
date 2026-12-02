@@ -381,7 +381,18 @@ export function App() {
   const covered = drawer || settingsOpen || onboard !== null;
   const shut = settingsOpen || onboard !== null;
   const paneProduct = convo ? convoProduct?.id ?? null : null;
-  const panes = usePanes(paneProduct);
+  const chatProject = listed ? conversation.project_id : unlisted?.id === chatId ? unlisted.projectId : undefined;
+  const productGone = chatProject != null && paneProduct === null && (live.projectsLoaded || projectsFailing);
+  const plainChat = chatId !== null && (chatProject === null || productGone) ? chatId : null;
+  const paneScope = plainChat ?? (paneProduct !== null ? chatId : null);
+  const [plainTasks, setPlainTasks] = useState<{ id: string; has: boolean } | null>(null);
+  useEffect(() => {
+    if (!plainChat) return;
+    let gone = false;
+    api.conversationTasks(plainChat).then(r => { if (!gone) setPlainTasks({ id: plainChat, has: r.tasks.length > 0 }); }, () => undefined);
+    return () => { gone = true; };
+  }, [plainChat, live.taskRevision, live.epoch]);
+  const panes = usePanes(paneProduct, paneScope, plainTasks?.id === chatId && plainTasks.has);
   const paneCount = convo ? panes.shown.length : 0;
   const [want, setWant] = useState<{ productId: string; view: PaneView; branch?: BranchView } | null>(null);
   const openPaneOf = useCallback((productId: string, view: PaneView) => {
@@ -418,7 +429,20 @@ export function App() {
     setWant({ productId: target.productId, view: 'changes', ...(branch ? { branch } : {}) });
     location.replace(routeHash(paneTarget(target.productId, conversations)));
   }, [paneProduct, chatId, panes, conversations]);
-  const paneToggle = paneProduct ? { open: paneCount > 0, onToggle: panes.toggle, onOpenPlan: panes.openPlan, onOpenPending: () => panes.openPane('pending'), onOpenTerminal: panes.openTerminal, onOpenChanges: panes.openChanges } : undefined;
+  const paneToggle = panes.views.length > 0 ? {
+    open: paneCount > 0, onToggle: panes.toggle, onOpenTask: panes.openTask,
+    ...(paneProduct ? { onOpenPlan: panes.openPlan, onOpenPending: () => panes.openPane('pending'), onOpenTerminal: panes.openTerminal, onOpenChanges: panes.openChanges } : {}),
+  } : undefined;
+  // task-pane P-2: #/c/<会話>/t/<タスク> は、その会話の Tasks の欄でタスクを開く（Task の画面・Runs の Open in pane）
+  const routeTask = route.view === 'chat' && route.taskId && route.id === chatId ? route.taskId : null;
+  const openTask = useRef(panes.openTask);
+  openTask.current = panes.openTask;
+  const taskViewReady = panes.views.includes('tasks');
+  useEffect(() => {
+    if (!routeTask || !chatId || !taskViewReady) return;
+    openTask.current(routeTask);
+    location.replace(routeHash({ view: 'chat', id: chatId }));
+  }, [routeTask, chatId, taskViewReady]);
   const undone = useCallback((notice: UndoneNotice) => {
     if (chatId) dispatch({ type: 'notice', conversationId: chatId, notice: { runId: `undo:${notice.batch ?? Date.now()}`, kind: 'undo', ...notice } });
   }, [chatId, dispatch]);
@@ -494,12 +518,13 @@ export function App() {
             )}
           </main>
         )}
-        {paneProduct && paneCount > 0 && (
+        {panes.views.length > 0 && paneCount > 0 && (
           <Panes panes={panes} productId={paneProduct} scope={chatId ?? 'new'} inert={drawer} isGit={convoProduct?.is_git ?? true} taskRevision={`${live.taskRevision}:${live.epoch}`} backgroundRevision={`${live.backgroundRevision}:${live.epoch}`} waits={worker?.waiting} productRoot={convoProduct?.root ?? null} editRevision={paneEdits} onUndone={undone} onOpenChanges={openChangesOf}
-            revision={`${live.planRevisions.get(paneProduct) ?? 0}:${live.epoch}:${runningIn(drafts, conversations, paneProduct)}`}
-            pending={{ waiting: live.pendingWaiting, counts: live.pendingCounts, projects, conversations, revision: pendingRevision, blocking: worker?.blocking, count: live.pendingCounts ? pendingFor(live.pendingCounts, paneProduct) : 0 }}
-            questions={{ counts: live.questionCounts, revision: questionRevision, fixRevision, count: questionsFor(live.questionCounts, paneProduct) }}
-            kanban={{ conversations, drafts, checklists, revision: live.taskRevision + live.epoch, projects, pendingByTask, questionsByTask, waits: worker?.waiting, count: kanbanPaneCount(live.tasks.values(), paneProduct) }} />
+            revision={paneProduct ? `${live.planRevisions.get(paneProduct) ?? 0}:${live.epoch}:${runningIn(drafts, conversations, paneProduct)}` : `${live.epoch}`}
+            pending={{ waiting: live.pendingWaiting, counts: live.pendingCounts, projects, conversations, revision: pendingRevision, blocking: worker?.blocking, count: live.pendingCounts && paneProduct ? pendingFor(live.pendingCounts, paneProduct) : 0 }}
+            questions={{ counts: live.questionCounts, revision: questionRevision, fixRevision, count: paneProduct ? questionsFor(live.questionCounts, paneProduct) : 0 }}
+            kanban={{ conversations, drafts, checklists, revision: live.taskRevision + live.epoch, projects, pendingByTask, questionsByTask, waits: worker?.waiting, count: paneProduct ? kanbanPaneCount(live.tasks.values(), paneProduct) : 0 }}
+            tasks={{ drafts, notices: live.notices, revisions: live.revisions, checklists, epoch: live.epoch, aiName: profile?.name, waits: worker?.waiting, onClearNotices: clearNotices }} />
         )}
       </div>
       {drawer && <div className="ui-navveil" onClick={closeDrawer} inert={shut} />}

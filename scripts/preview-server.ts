@@ -289,6 +289,24 @@ function seedLibrary(app: App): void {
   run('preview-run-failed', { ok: false, modelId: 'preview-a', attempts: 1, errorKind: 'timeout', errorMessage: 'The model did not answer in time.' });
   run('preview-run-stopped', { ok: false, modelId: 'preview-a', attempts: 1, errorKind: 'cancelled', errorMessage: 'Stopped by you.' });
   app.reviews.enqueue('manual', `preview:${live.id}`, { conversationId: live.id });
+  seedConversationTasks(app, live.id);
+}
+
+function seedConversationTasks(app: App, home: string): void {
+  const { tasks, conversations } = app;
+  const work = (title: string, lines: string[]) => {
+    const task = tasks.create({ title, origin: 'user', actor: 'preview', createdInConversation: home });
+    const c = conversations.create({ kind: 'task', title });
+    lines.forEach((content, i) => conversations.append(c.id, { role: i % 2 === 0 ? 'user' : 'assistant', content }));
+    tasks.claim(task.id, 60_000, c.id);
+    return task;
+  };
+  const done = work('List the export columns', ['List the columns the export needs.', 'The export needs: date, title, status and owner.']);
+  tasks.finish(done.id, 'done', 'Four columns: date, title, status, owner.', 'preview');
+  work('Write the export function', ['Write the export function.', 'Writing it now. The CSV header is done; the rows come next.']);
+  const ask = tasks.create({ title: 'Choose the date format', origin: 'user', actor: 'preview', createdInConversation: home });
+  tasks.setWaiting(ask.id, 'question', 'ISO dates or the local format?');
+  tasks.create({ title: 'Add a test for empty exports', origin: 'user', runAt: Date.now() + 3_600_000, actor: 'preview', createdInConversation: home });
 }
 
 function refuseServerApply(server: ReturnType<typeof createWebServer>['server']): void {
