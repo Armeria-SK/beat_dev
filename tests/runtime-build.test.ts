@@ -463,6 +463,95 @@ test('no-max-parallel: a second task of a product whose Background head is the r
   assert.equal(rows().n, 0);
 });
 
+// ── AR-11b-2: ワーカーの終え方（回のあとの見張り・返事のあとの task_complete の断り・実行役の使える量の上限） ──
+
+const gitProduct = (root: string): void => {
+  writeFileSync(join(root, 'README.md'), 'product\n');
+  gitIn(root, 'init', '-q', '-b', 'main');
+  gitIn(root, 'add', '-A');
+  gitIn(root, 'commit', '-q', '-m', 'first');
+};
+
+test('post-run watch (11b-2): a runtime that writes a protected file without beat\'s tools does not get its task marked done; the task waits for the owner with the file named, and the owner continues or stops it', { skip: !gitAvailable }, async t => {
+  for (const pick of [0, 1] as const) {
+    const r = await setup(t, { background: () => ['cc', 'm1'] });
+    gitProduct(r.root);
+    r.runtime().script = async feed => {
+      // the escape hatch: the runtime writes on its own, not through beat's file_write (which refuses .env)
+      writeFileSync(join(r.root, '.env'), 'TOKEN=x\n');
+      await r.build().call('task_complete', { summary: 'all done' });
+      feed.done();
+    };
+    assert.equal(await r.s.app.worker.tick(), 'ran');
+    const task = r.s.app.tasks.get(r.task.id)!;
+    assert.deepEqual([task.status, task.waiting_kind], ['waiting', 'question'], 'not done: waiting for the owner');
+    assert.match(task.waiting_text ?? '', /\.env/u, 'the file is named');
+    const conversationId = task.conversation_id!;
+    assert.ok(conversationId);
+    assert.equal(r.s.app.db.prepare("SELECT COUNT(*) AS n FROM tool_calls WHERE conversation_id = ? AND tool = 'task_complete'").get(conversationId)!.n, 0, 'beat did not run the received task_complete');
+    const [question] = r.s.app.questions.list({ status: 'open', taskId: r.task.id });
+    assert.ok(question, 'a question for the owner');
+    assert.equal(question.blocking, true);
+    assert.deepEqual(question.options, ['Continue the Build', 'Stop the Build']);
+    assert.match(question.question, /\.env/u);
+    const alert = r.s.app.notifications.list().find(n => n.kind === 'health_alert' && /protected files/u.test(n.title));
+    assert.ok(alert && /\.env/u.test(alert.title), 'a notice names the file');
+    assert.ok(r.s.app.conversations.messages(conversationId).some(row => row.message.role === 'user' && /beat did not run your task_complete[\s\S]*\.env/u.test((row.message as { content: string }).content)), 'the next turn learns why');
+    const answered = await r.s.json(`/api/questions/${question.id}/answer`, 'POST', { choice: pick });
+    assert.equal(answered.status, 200, JSON.stringify(answered.body));
+    assert.equal(r.s.app.tasks.get(r.task.id)!.status, pick === 0 ? 'ready' : 'cancelled', pick === 0 ? 'Continue resumes the Build' : 'Stop cancels it');
+  }
+});
+
+test('post-run watch (11b-2): a Build turn with no protected change still ends as before (task_complete runs and the task is done)', { skip: !gitAvailable }, async t => {
+  const r = await setup(t, { background: () => ['cc', 'm1'] });
+  gitProduct(r.root);
+  r.runtime().script = async feed => {
+    await r.build().call('file_write', { path: 'a.txt', content: 'a\n' });
+    await r.build().call('task_complete', { summary: 'all done' });
+    feed.done();
+  };
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  assert.equal(r.s.app.tasks.get(r.task.id)!.status, 'done');
+  assert.deepEqual(r.s.app.questions.list({ status: 'open', taskId: r.task.id }), []);
+});
+
+test('11b-2: a run whose post-reply task_complete the check refused is not a "reply only" run: no replied-only line in the next prompt, and a run that did work is not counted as no progress', async t => {
+  const r = await setup(t, { runtime: true, checkCommand: 'node check.js' });
+  r.runtime().script = async feed => {
+    await r.build().call('file_write', { path: 'a.txt', content: 'a\n' });
+    await r.build().call('task_complete', { summary: 'done' });
+    feed.done();
+  };
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  const reasons = () => r.s.app.tasks.events(r.task.id).filter(e => e.kind === 'requeued').map(e => e.content);
+  assert.equal(r.s.app.tasks.get(r.task.id)!.status, 'ready');
+  assert.match(reasons()[0] ?? '', /checks did not accept it yet/u);
+  assert.equal(r.s.app.kv.get(`task-idle:${r.task.id}`), undefined, 'a run that did work is not a stagnant run');
+  r.runtime().script = async feed => { await r.build().call('task_complete', { summary: 'done' }); feed.done(); };
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  assert.doesNotMatch(r.runtime().sent.at(-1)!, /ended with a reply only/u, 'the second prompt does not say the run replied only');
+  assert.ok(!reasons().some(reason => /reply only/u.test(reason ?? '')));
+});
+
+test('11b-2: a runtime usage limit makes the Build wait 30 min without using a try, says why once, and notifies once', async t => {
+  const r = await setup(t, { runtime: true });
+  r.runtime().script = async feed => { feed.push({ type: 'failed', kind: 'rate_limit', message: 'usage limit reached' }); feed.done(); };
+  for (let i = 0; i < 2; i++) {
+    r.s.app.tasks.update(r.task.id, { runAt: null }, 'user');
+    const before = Date.now();
+    assert.equal(await r.s.app.worker.tick(), 'ran');
+    const now = r.s.app.tasks.get(r.task.id)!;
+    assert.deepEqual([now.status, now.attempts], ['ready', 0], `run ${i + 1}: no try used`);
+    assert.ok(now.run_at !== null && now.run_at >= before + 29 * 60_000, `run ${i + 1}: waits about 30 min`);
+  }
+  const reasons = r.s.app.tasks.events(r.task.id).filter(e => e.kind === 'requeued').map(e => e.content);
+  assert.equal(reasons.length, 1, 'the same reason line is not added twice');
+  assert.match(reasons[0]!, /The runtime claude-code hit its usage limit/u);
+  assert.equal(r.s.app.notifications.list().filter(n => n.kind === 'health_alert' && /usage limit/u.test(n.title)).length, 1);
+  assert.equal(r.s.app.notifications.list().some(n => n.kind === 'task_failed'), false);
+});
+
 async function waitUntil(check: () => boolean, ms = 5000): Promise<void> {
   const end = Date.now() + ms;
   while (!check()) {

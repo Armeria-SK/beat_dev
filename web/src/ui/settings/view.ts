@@ -1,4 +1,5 @@
 import type { ModelView, ProviderKeyState } from '../../api.ts';
+import { RUNTIME_BACKGROUND_HEAD_OPEN } from '../../../../src/shared/runtime-build.ts';
 import { isRuntimeEntry, type Config } from '../../settings/model.ts';
 
 export type Reach = 'ok' | 'warn' | 'danger';
@@ -98,6 +99,41 @@ export function setConversation(config: Config, id: string): Config {
   const base = stored.length === 0 ? models.filter(m => !runtimeIds.has(m.id)).map(m => m.id) : stored;
   const chat = base.filter(x => x !== id && !runtimeIds.has(x));
   return { ...config, routing: { ...config.routing, chat: [id, ...chat] } };
+}
+
+// Background の先頭に置いた実行役のモデル（無ければ ''）。実行役のモデルを Background に置けるのは先頭だけで、RUNTIME_BACKGROUND_HEAD_OPEN のときだけ（AR-11b-2）
+export function backgroundHead(config: Config): string {
+  const models = (config.models ?? []) as Array<{ id: string; runtime?: unknown }>;
+  const first = rolesOf(config).background[0];
+  return first !== undefined && models.some(m => m.id === first && isRuntimeEntry(m)) ? first : '';
+}
+
+// Background の先頭に置ける実行役のモデル。閉じているあいだは無し
+export function backgroundHeadChoices(config: Config, open: boolean = RUNTIME_BACKGROUND_HEAD_OPEN): string[] {
+  return open ? ((config.models ?? []) as Array<{ id: string; runtime?: unknown }>).filter(isRuntimeEntry).map(m => m.id) : [];
+}
+
+// Background の先頭の実行役の種類（claude-code・codex）。先頭が実行役でなければ null
+export function backgroundHeadKind(config: Config): string | null {
+  const head = backgroundHead(config);
+  if (head === '') return null;
+  const runtime = ((config.models ?? []) as Array<{ id: string; runtime?: unknown }>).find(m => m.id === head)?.runtime;
+  return ((config.runtimes ?? []) as Array<{ id: string; kind?: unknown }>).find(r => r.id === runtime)?.kind as string | undefined ?? null;
+}
+
+// Background の先頭の実行役を選ぶ（'' で外す）。後ろには提供元のモデルだけを残す。並びが空（自動 = 提供元のモデル全部）なら、その並びを写してから先頭に置く（振り返りが使う提供元のモデルを黙って外さない）
+export function setBackgroundHead(config: Config, id: string): Config {
+  const models = (config.models ?? []) as Array<{ id: string; runtime?: unknown }>;
+  const runtimeIds = new Set(models.filter(isRuntimeEntry).map(m => m.id));
+  const stored = rolesOf(config).background;
+  const tail = (stored.length === 0 && id !== '' ? models.map(m => m.id) : stored).filter(x => !runtimeIds.has(x));
+  return { ...config, routing: { ...config.routing, background: id === '' ? tail : [id, ...tail] } };
+}
+
+// Background の提供元のモデルの並びを変える。先頭の実行役のモデルはそのまま
+export function setBackgroundOrder(config: Config, ids: readonly string[]): Config {
+  const head = backgroundHead(config);
+  return { ...config, routing: { ...config.routing, background: head === '' ? [...ids] : [head, ...ids.filter(x => x !== head)] } };
 }
 
 export function setFallback(config: Config, ids: readonly string[]): Config {

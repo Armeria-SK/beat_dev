@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { DEFAULT_LANGUAGE, providerModels, type AppConfig, type Language } from '../config/schema.ts';
+import { DEFAULT_LANGUAGE, isRuntimeModel, providerModels, type AppConfig, type Language } from '../config/schema.ts';
 import type { Conversations } from '../db/conversations.ts';
 import type { KV } from '../db/kv.ts';
 import { Runs } from '../db/runs.ts';
 import { UNATTENDED_ITERATION_CEILING, type ChatEngine } from '../engine/chat.ts';
-import type { EngineResult } from '../engine/types.ts';
+import type { EngineResult, RunGuarded } from '../engine/types.ts';
 import type { CuriosityStore } from '../curiosity/store.ts';
 import { curiosityText } from '../curiosity/text.ts';
 import { bookPressureText, conversationWindow, isNoProposal, productMemoryBudget, productMemoryText, reviewEvidence, reviewPrompt, reviewUptoKey, type ReviewEvidence, reviewWindowLimits, seedSkillUpto, SKILL_REVIEW_TOOLS, skillUpto, skillUptoKey, TIDY_FORBIDDEN_TOOLS, TRIGGER_TEXT, type ReviewJob, type ReviewJobs, type ReviewKind, type WindowLimits } from '../memory/review.ts';
@@ -1238,6 +1238,34 @@ export class Worker {
     return true;
   }
 
+  // その実行が使った外の実行役の ID（実行の記録のモデルから。分からなければモデルの ID）
+  #runtimeOf(runId: string): string {
+    const modelId = new Runs(this.#d.db).get(runId)?.model_id ?? '';
+    const model = this.#d.config().models.find(m => m.id === modelId);
+    return model && isRuntimeModel(model) ? model.runtime : modelId;
+  }
+
+  // 守りの変化を見た Build を、持ち主が「続ける・止める」を選ぶまで待たせる（質問の答えで動き出す。止めるを選べば取り消す）。変わったファイルの名前を質問と知らせに出す。
+  // 質問を置けないときは失敗にする（済みにはしない。持ち主は Run now でやり直せる）
+  #guardedWait(task: Task, guarded: RunGuarded, runId: string): void {
+    const { tasks, notifications } = this.#d;
+    const language = this.#language();
+    this.#d.kv.delete(`task-idle:${task.id}`);
+    this.#d.kv.delete(splitKey(task.id));
+    const named = [...guarded.paths, ...guarded.git.map(part => `.git (${part})`)].join(', ');
+    const files = named === '' ? taskText(language, 'guarded.files_unseen') : guarded.more > 0 ? taskText(language, 'guarded.more', { files: named, more: guarded.more }) : named;
+    const question = taskText(language, 'guarded.question', { title: task.title, runtime: this.#runtimeOf(runId), files });
+    try {
+      if (!this.#d.questions) throw new Error('no question store');
+      this.#d.questions.addGuardedStop({ projectId: task.project_id, taskId: task.id, conversationId: tasks.get(task.id)?.conversation_id ?? null, question });
+      tasks.setWaiting(task.id, 'question', question, runId);
+    } catch (error) {
+      this.#d.log(`[WARN] Could not ask the owner about task ${task.id}, so it is stopped as failed: ${(error as Error).message}`);
+      tasks.finish(task.id, 'failed', question, 'beat', runId);
+    }
+    notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.runtime_guarded', { title: task.title, files }), body: question, link: `#/tasks/${task.id}`, dedupKey: `runtime-guarded:${task.id}:${runId}`, projectId: task.project_id });
+  }
+
   #followUpAnswers(taskId: string, runId: string): void {
     for (const id of this.#d.questions?.followUpUnread(taskId, runId) ?? []) this.requestRun(id);
   }
@@ -1262,6 +1290,11 @@ export class Worker {
     if (status !== 'running') {
       this.#d.kv.delete(splitKey(task.id));
       if (status === 'done' || status === 'failed' || status === 'cancelled') this.#followUpAnswers(task.id, runId);
+      return;
+    }
+    // 外の実行役の Build の回のあとの見張りが守りの変化を見た: 終え方（task_complete など）に関係なく済みにせず、持ち主待ちにする（AR-11b-2）
+    if (result.guarded) {
+      this.#guardedWait(task, result.guarded, runId);
       return;
     }
     // 割り込みは、やり直しと同じに数える（区切りの数を消しも増やしもしない）
@@ -1366,6 +1399,14 @@ export class Worker {
       tasks.setReady(task.id, { runAt: now, reason: result.split === 'context' ? taskText(language, 'reason.context_split') : taskText(language, 'reason.split', { max: UNATTENDED_ITERATION_CEILING }) });
       return;
     }
+    if (result.ok && result.completeRefused) {
+      // 返事のあとに beat が動かした task_complete を関門・確かめのコマンドが断った回は、返事だけの回ではない（断りの文は次の回の頼みに入っている）。
+      // 仕事をしていない回だけ進展なしに数える（断りが続く数は関門と確かめのコマンドの側でも数える）
+      if (result.workDone > 0 || answered) this.#d.kv.delete(idleKey);
+      else if (this.#noProgress(task, runId)) return;
+      tasks.setReady(task.id, { runAt: now, reason: taskText(language, 'reason.complete_refused') });
+      return;
+    }
     if (result.ok && answered) {
       if (result.text.trim()) tasks.update(task.id, { appendNote: taskText(language, result.truncated ? 'note.memo_truncated' : 'note.memo', { text: result.text.trim().slice(0, 500) }) }, 'beat', runId);
       tasks.setReady(task.id, { runAt: now, reason: taskText(language, 'reason.answered') });
@@ -1380,6 +1421,15 @@ export class Worker {
     }
     if (result.errorKind === 'cancelled') {
       tasks.setReady(task.id, { runAt: now + STOPPED_RESUME_MS, reason: taskText(language, 'reason.stopped') });
+      return;
+    }
+    // 外の実行役の使える量の上限（枠切れ・契約の残高切れ）は、提供元の残高切れと同じく試行を使わずに待つ（AR-11b-2）
+    if (result.errorKind === 'rate_limit' && result.errorCode === 'engine.runtime.rate_limit') {
+      const runtime = this.#runtimeOf(runId);
+      const reason = taskText(language, 'reason.runtime_limit', { runtime, detail: result.errorMessage.split('\n')[0]!, delay: CREDIT_WAIT_MIN });
+      const last = tasks.events(task.id).find(e => e.kind === 'requeued');
+      tasks.setReady(task.id, { runAt: now + CREDIT_WAIT_MIN * 60_000, ...(last?.content === reason ? {} : { reason }) });
+      notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.runtime_limit', { runtime }), body: result.errorMessage, link: '#/settings', dedupKey: `runtime-limit:${runtime}` });
       return;
     }
     if (result.errorKind === 'billing') {

@@ -1324,7 +1324,7 @@ export class ChatEngine {
       // 道具の行は橋が出す（tool.call・tool.result）。同じ出来事で画面に行が二重に出ないよう、その 2 つだけ流さない
       emit: event => { if (event.type !== 'tool.call' && event.type !== 'tool.result') d.bus.publish(event); },
     });
-    let completion: { text: string; isError: boolean } | undefined;
+    let completion: { text: string; isError: boolean; refused: boolean } | undefined;
     const call = async (name: string, args: unknown): Promise<{ text: string; isError: boolean }> => {
       counters.toolCalls++;
       if (!name.startsWith('task_')) counters.workCalls++;
@@ -1332,7 +1332,8 @@ export class ChatEngine {
       countDone(name, outcome);
       recordTaint();
       const result = { text: outcome.output.content, isError: outcome.output.isError === true || outcome.decision !== 'allow' };
-      if (name === DEFERRED_COMPLETE) completion = result;
+      // 断ったのが task_complete 自身（関門・確かめのコマンド）なら refused。許しの段で止まった（Pending・禁止）ものは数えない
+      if (name === DEFERRED_COMPLETE) completion = { ...result, refused: outcome.decision === 'allow' && outcome.output.isError === true };
       return result;
     };
     const defs = runtimeBuildTools(this.#toolsFor('task', undefined, config, 'auto', project !== undefined, this.#frozen(project?.id)));
@@ -1343,6 +1344,12 @@ export class ChatEngine {
       await run.idle();
       return result;
     }
+    // 回のあとの見張りが守りの変化を見た回は、受け取った task_complete を beat が動かしていない。その旨を次の回の頼みの文へ入れる（AR-11b-2）
+    if (result.guarded && run.ended() && control.value.outcome === 'none') {
+      const named = result.guarded.paths.length ? result.guarded.paths.join(', ') : result.guarded.git.length ? `.git (${result.guarded.git.join(', ')})` : 'unknown (beat could not see the files)';
+      const saved = d.conversations.append(conversationId, { role: 'user', content: `beat did not run your task_complete: during your turn, files beat protects changed without going through beat's tools (${named}). The owner decides whether this Build goes on. Write files and run commands only with beat's tools.`, generated: true }, runId);
+      d.bus.publish({ type: 'message.saved', runId, conversationId, messageId: saved.id, role: 'user' });
+    }
     // 関門が task_complete を断ったら、その文を次の回の頼みの文へ入れる（実行役の回はもう閉じているので、同じ回の中では返せない。A7）
     if (control.value.outcome === 'none' && completion?.isError) {
       const saved = d.conversations.append(conversationId, { role: 'user', content: `beat ran your task_complete after your reply ended, and it was not accepted:\n\n${completion.text}\n\nFix what it names, then call task_complete again.`, generated: true }, runId);
@@ -1352,7 +1359,8 @@ export class ChatEngine {
       const left = openPendingIds(d.conversations.db, task.id);
       if (left.length) control.value = { outcome: 'await_pending', ids: left };
     }
-    return result.ok ? { ...result, workDone: counters.workDone, changeDone: counters.changeDone } : result;
+    const refused = result.ok && !result.guarded && control.value.outcome === 'none' && completion?.refused === true;
+    return result.ok ? { ...result, workDone: counters.workDone, changeDone: counters.changeDone, ...(refused ? { completeRefused: true as const } : {}) } : result;
   }
 
   #frozen(projectId: string | undefined): boolean {

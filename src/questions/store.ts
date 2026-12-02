@@ -279,10 +279,23 @@ export class QuestionStore {
     return copied;
   }
 
+  // 外の実行役の Build が守るファイルを beat の道具の外で変えた回のあと、持ち主が「続ける・止める」を決めるまでタスクを待たせる質問（AR-11b-2）。
+  // beat が立てる質問なので、タスクの質問の数の上限・同じ文の重なりの確かめは当てない（立てられないと、タスクが待たずに先へ進む）
+  addGuardedStop(input: { projectId: string | null; taskId: string; conversationId: string | null; question: string }): QuestionRow {
+    const language = DEFAULT_LANGUAGE;
+    const row = this.#insert({
+      kind: 'ai', category: 'security', projectId: input.projectId, taskId: input.taskId, conversationId: input.conversationId, question: input.question, why: questionText(language, 'guarded_why'),
+      options: [questionText(language, 'guarded_go'), questionText(language, 'guarded_stop')], chosen: null, blocking: true, tainted: true,
+    }, true);
+    this.options.onChange?.({ id: row.id, projectId: row.project_id, status: 'open' });
+    return row;
+  }
+
+  // 「止める」を選ぶとタスクを取り消す質問（前の形の待ちを写したもの・守りの変化の持ち主待ち）で、止めるが選ばれたか
   #legacyStop(row: QuestionRow, options: readonly string[], choice: number | null): boolean {
     const language = DEFAULT_LANGUAGE;
-    return row.kind === 'ai' && row.why === questionText(language, 'legacy_why') && options.length === 2
-      && options[0] === questionText(language, 'legacy_go') && options[1] === questionText(language, 'legacy_stop') && choice === 1;
+    if (row.kind !== 'ai' || options.length !== 2 || choice !== 1) return false;
+    return (['legacy', 'guarded'] as const).some(form => row.why === questionText(language, `${form}_why`) && options[0] === questionText(language, `${form}_go`) && options[1] === questionText(language, `${form}_stop`));
   }
 
   #waitedOn(taskId: string): number | undefined {

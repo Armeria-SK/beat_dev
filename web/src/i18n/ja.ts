@@ -383,6 +383,8 @@ export const ja = {
   'ui.set.models.judgeBackups': (names: string) => `続いてこの順に使います（設定ファイルで指定）: ${names}`,
   'ui.set.models.fallbackDesc': 'モデルにつながらないとき、この順に使います',
   'ui.set.models.backgroundDesc': 'タスクと振り返りが、この順に使います',
+  'ui.set.models.backgroundRuntimeDesc': (name: string) => `製品のフォルダで動く Build は ${name} で動きます。読むのは ${name} 自身、ファイルを書く・コマンドを動かすのは beat の道具だけです。振り返りとほかのタスクは、下のモデルをこの順に使います`,
+  'ui.set.models.backgroundUnsupportedDesc': (name: string) => `${name} ではまだ Build を動かせないので、Build・振り返り・ほかのタスクは、下のモデルをこの順に使います`,
   'ui.set.models.scoutDesc': 'Research モードの製品について考え続け、作業を提案します。モデルを選ぶまではオフです',
   'ui.set.models.scoutEffortDesc': 'Scout が 1 回ごとにどれだけ深く考えるか。有料のモデルでは、深くするほど 1 回あたりの費用が増えます',
   'ui.set.models.scoutEffortNone': 'このモデルには深さの設定がありません',

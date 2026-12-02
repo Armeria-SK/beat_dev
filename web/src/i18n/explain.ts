@@ -382,6 +382,8 @@ export const EXPLAIN_KEYS = [
   'ui.set.models.judgeBackups',
   'ui.set.models.fallbackDesc',
   'ui.set.models.backgroundDesc',
+  'ui.set.models.backgroundRuntimeDesc',
+  'ui.set.models.backgroundUnsupportedDesc',
   'ui.set.models.scoutDesc',
   'ui.set.models.scoutEffortDesc',
   'ui.set.models.scoutEffortNone',

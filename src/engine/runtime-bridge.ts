@@ -34,7 +34,7 @@ import type { RunBus } from './bus.ts';
 import { planBlocksOf, unreadPlanBlocks, type PlanBlockTool } from './runtime-plan-blocks.ts';
 import type { RuntimeApprovals } from './runtime-approvals.ts';
 import type { RuntimeTaskRun } from './runtime-task-tools.ts';
-import type { ChatMessage, EngineErrorKind, EngineResult, ToolGate } from './types.ts';
+import type { ChatMessage, EngineErrorKind, EngineResult, RunGuarded, ToolGate } from './types.ts';
 import { runtimeRequirementsText, type RuntimePlanChannel } from './workspace.ts';
 
 export interface RuntimeTurnDeps {
@@ -646,8 +646,21 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
       log(`[WARN] Could not record the files changed during run ${runId}: ${clean((error as Error).message)}`);
     }
   }
+  // Build の回で、守りに当たる変化を見た、または見張りを始めたのに返事のあとの一覧が取れなかった: 受け取っていた task_complete は動かさず（関門のコマンドも流さない）、ワーカーに持ち主待ちを頼む（AR-11b-2）
+  const lost = building !== undefined && watch !== undefined && held.session !== undefined && changes === undefined;
+  const alerted = (changes?.files ?? []).filter(file => file.marks.some(mark => mark !== 'guarded'));
+  const guarded: RunGuarded | undefined = building && (changes?.alert || lost) ? {
+    paths: alerted.slice(0, 10).map(file => clean(file.path, 300)),
+    more: Math.max(0, alerted.length - 10) + (changes?.more ?? 0),
+    git: (changes?.git ?? []).filter(part => GIT_ALERT_PARTS.has(part)),
+    unseen: changes ? changes.unseen : true,
+  } : undefined;
+  if (guarded) {
+    flags.push('runtime_build_guarded');
+    if (building?.run.ended()) log(`[WARN] Did not run the task_complete of run ${runId}: files beat protects changed outside its tools during the turn`);
+  }
   // Build の回: 実行役が閉じて、変わったファイルを取ったあとで、受け取っていた task_complete を beat が同じ文脈で本物の道具として動かす（関門のコマンドは beat が流す。A7）。止めた回では動かさない
-  if (building && !(!outcome.ok && outcome.cancelled === true)) {
+  if (building && !guarded && !(!outcome.ok && outcome.cancelled === true)) {
     try {
       const finished = await building.run.finish();
       if (finished) {
@@ -692,11 +705,11 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
   if (outcome.ok) {
     deps.runs.finish(runId, { ok: true, modelId: input.modelId, model: input.model, attempts: 1, stop: 'end_turn', iterations: 1, toolCalls: toolCount, flags });
     deps.bus.publish({ type: 'run.end', runId, conversationId, ok: true });
-    return { ok: true, runId, text, modelId: input.modelId, usage: {}, stop: 'end_turn', workDone: 0, changeDone: 0, iterations: 1 };
+    return { ok: true, runId, text, modelId: input.modelId, usage: {}, stop: 'end_turn', workDone: 0, changeDone: 0, iterations: 1, ...(guarded ? { guarded } : {}) };
   }
   const code = outcome.cancelled ? 'provider.cancelled' : `engine.${outcome.key}`;
   const message = outcome.cancelled ? providerText(language, 'cancelled') : engineText(language, outcome.key, outcome.params);
   deps.runs.finish(runId, { ok: false, modelId: input.modelId, model: input.model, attempts: 1, iterations: 1, toolCalls: toolCount, errorKind: outcome.kind, errorMessage: message, flags });
   deps.bus.publish({ type: 'run.end', runId, conversationId, ok: false, errorKind: outcome.kind, errorMessage: message, errorCode: code, ...(outcome.cancelled ? {} : { errorParams: outcome.params }) });
-  return { ok: false, runId, text: '', errorKind: outcome.kind, errorMessage: message, errorCode: code, ...(outcome.cancelled ? {} : { errorParams: outcome.params }), retryable: false };
+  return { ok: false, runId, text: '', errorKind: outcome.kind, errorMessage: message, errorCode: code, ...(outcome.cancelled ? {} : { errorParams: outcome.params }), retryable: false, ...(guarded ? { guarded } : {}) };
 }
