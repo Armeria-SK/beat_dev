@@ -19,7 +19,7 @@ export type Placement =
 
 export interface PlaceDeps {
   db: DatabaseSync;
-  tasks: Pick<TaskStore, 'get' | 'list'>;
+  tasks: Pick<TaskStore, 'get' | 'list' | 'openBuild'>;
   projects: Pick<ProjectStore, 'get'>;
   worktrees: Pick<Worktrees, 'get' | 'createWorktree' | 'reactivate' | 'place'>;
   config: () => Pick<AppConfig, 'worker'>;
@@ -93,6 +93,19 @@ export class TaskPlaces {
     return this.mainHolder(task) !== undefined;
   }
 
+  // build-wait P7（持ち主の Q1 = A）: 同じ製品で Build が開いている間（ready・running・waiting）、本体はその Build の家族のもの。家族でないタスクにはその Build を返す
+  openBuildFor(task: Task): Task | undefined {
+    if (!task.project_id) return undefined;
+    const build = this.#d.tasks.openBuild(task.project_id);
+    if (build === null) return undefined;
+    let id: string | null = task.id;
+    for (let i = 0; id && i < CHAIN_MAX; i++) {
+      if (id === build) return undefined;
+      id = this.#d.tasks.get(id)?.spawned_by ?? null;
+    }
+    return this.#d.tasks.get(build);
+  }
+
   #ranBefore(task: Task): boolean {
     return this.#d.db.prepare("SELECT 1 FROM task_events WHERE task_id = ? AND kind = 'run' LIMIT 1").get(task.id) !== undefined;
   }
@@ -123,7 +136,7 @@ export class TaskPlaces {
     if (row && row.state !== 'branch') {
       return this.#d.tasks.list({ statuses: ['running'], project: task.project_id }).find(other => other.id !== task.id && this.rowOf(other.id)?.id === row.id);
     }
-    const main = this.mainHolder(task);
+    const main = this.mainHolder(task) ?? this.openBuildFor(task);
     return main && !this.branchable(task) ? main : undefined;
   }
 
@@ -139,7 +152,7 @@ export class TaskPlaces {
       const back = await this.#d.worktrees.reactivate(row.id);
       if (back.ok) return { kind: 'worktree', row: back.row };
     }
-    if (!this.mainBusy(task)) return { kind: 'main' };
+    if (!this.mainBusy(task) && !this.openBuildFor(task)) return { kind: 'main' };
     if (!this.branchable(task) || !task.project_id) return { kind: 'wait' };
     const project = this.#d.projects.get(task.project_id);
     if (!project) return { kind: 'wait' };
