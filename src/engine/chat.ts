@@ -66,6 +66,8 @@ import { providerText } from '../shared/messages/providers.ts';
 import { engineText, type EngineMessageKey } from '../shared/messages/engine.ts';
 import { openPendingIds } from '../tasks/pending-wake.ts';
 import { buildSection, type BuildLine } from '../tasks/build-status.ts';
+import { conversationTaskIds, taskGlance } from '../tasks/glance.ts';
+import { OPEN_TASK_STATUSES, tasksSection, type OpenTaskLine } from '../tasks/glance-section.ts';
 import type { MessageParams } from '../shared/messages/define.ts';
 import { toolText, type ToolMessageKey } from '../shared/messages/tools.ts';
 import { plainLine, stripHidden } from '../shared/plain-text.ts';
@@ -202,6 +204,9 @@ export interface ScoutRoute { modelId: string; providerId: string; local: boolea
 const MAX_COMPACTIONS_PER_RUN = 5;
 // 1 つの会話で、実行中に待たせておける発言の数
 const MAX_PENDING_MESSAGES = 10;
+// task-pane R-4: タスクの知らせで、持ち主の発言なしに会話の返事を続けて始めるのはここまで（持ち主が送ると数え直す）
+export const TASK_WAKE_MAX = 3;
+export const TASK_WAKE_KV = 'notice-wakes:';
 const COMPACT_TRANSCRIPT_CHARS = 60_000;
 const COMPACT_NOTE_CHARS = 300;
 // 要約の「触ったファイル」の数と、1 つのパスの字数の上限（TE-5）
@@ -277,6 +282,7 @@ export type SendOutcome =
   | { ok: false; httpStatus: number; errorKind: EngineErrorKind | 'busy' | 'not_found'; errorMessage: string; errorCode?: string; errorParams?: MessageParams; detail?: ContextDetail; problems?: ModelProblem[] };
 
 type Route = { model: ProviderModelConfig; provider: ProviderConfig; backup?: boolean };
+type NoteKind = 'pending' | 'task';
 
 interface ChatItem { content: string; images: ImageRef[]; attachments: AttachmentMeta[]; generated?: true; askAnswer?: true }
 
@@ -335,7 +341,7 @@ export function firstChatRuntimeModel(config: AppConfig): RuntimeModelConfig | u
 
 // 会話の tail の状態（kv の tail-state:<会話>。TE-1）: 最後に送った節と時刻、時刻・各節のいまの文を載せている発言の id（要約・削りでその発言が送る範囲から外れたら、全部を付け直す）
 // tainted: 外から読んだ一覧・裏のコマンドの節を載せた tail の発言の id（その tail は以後も送るので、要約で外れるまで次の実行を「外から読んだ」で始める）
-interface TailState { sent?: TailSent; carriers: Partial<Record<'time' | 'checklist' | 'background' | 'product' | 'build', number>>; tainted?: Partial<Record<'checklist' | 'background', number[]>> }
+interface TailState { sent?: TailSent; carriers: Partial<Record<'time' | 'checklist' | 'background' | 'product' | 'build' | 'tasks', number>>; tainted?: Partial<Record<'checklist' | 'background', number[]>> }
 // 1 回の実行の要約の状態: 要約した回数・失敗したか（失敗したら外すだけ）・要約した発言の合計・要約せずに外した発言の合計
 interface CompactionState { count: number; failed: boolean; summarized: number; trimmed: number }
 
@@ -403,10 +409,12 @@ export class ChatEngine {
   #agentSpawned = new Map<string, number>();
   // 実行中に送られて、まだ履歴に入っていない発言（会話ごと。再起動で消える）
   #pending = new Map<string, PendingMessage[]>();
-  #notes = new Map<string, Array<{ content: string; fetched: boolean }>>();
+  #notes = new Map<string, Array<{ content: string; fetched: boolean; kind: NoteKind; wake: boolean }>>();
   #noteWaiters = new Map<string, () => void>();
   lastUserActivity = 0;
   onRunEnd: ((run: { runId: string; conversationId: string; kind: RunKind }) => void) | undefined;
+  // 真のあいだは、タスクの知らせで会話を起こさない（ワーカーの一時停止。app が結ぶ）
+  wakeHeld: (() => boolean) | undefined;
 
   readonly created: CreatedFiles;
 
@@ -455,6 +463,7 @@ export class ChatEngine {
   // 履歴に入れ、実行が先に終わったら、その発言で新しい実行を始める。interrupt なら、今の実行を止めて、待っていた発言と一緒に新しい実行を始める
   send(conversationId: string, text: string, images: ImageRef[] = [], attachments: AttachmentMeta[] = [], choice: SendChoice = {}, options: { interrupt?: boolean; projectId?: string | undefined; generated?: boolean } = {}): SendOutcome {
     // ask_owner の札が開いているあいだに届いた発言は、札の答えとして印を付ける（サーバー側で決める。発言の文では決めない）
+    this.#d.kv.delete(`${TASK_WAKE_KV}${conversationId}`);
     const item: ChatItem = { content: text, images, attachments, ...(options.generated ? { generated: true as const } : {}), ...(this.#askOpen(conversationId) ? { askAnswer: true as const } : {}) };
     const running = this.#byConversation.get(conversationId);
     if (running === undefined) return this.#beginChat(conversationId, [item], choice, options.projectId);
@@ -503,7 +512,8 @@ export class ChatEngine {
   }
 
   // 発言を保存して、チャットの実行を始める（1 つ以上の発言を順に保存し、1 つの実行で読ませる）。使えるモデルが無ければ、何も保存せずに断る
-  #beginChat(conversationId: string, items: ChatItem[], choice: SendChoice, projectId?: string): SendOutcome {
+  // woken: タスクの知らせで起こした実行（R-4）。持ち主の動きに数えない（lastUserActivity を進めない）
+  #beginChat(conversationId: string, items: ChatItem[], choice: SendChoice, projectId?: string, woken = false): SendOutcome {
     const existing = this.#d.conversations.get(conversationId);
     const pinned = choice.modelId !== undefined ? choice.modelId : existing?.model_id ?? null;
     const effort = choice.effort !== undefined ? choice.effort : existing?.effort ?? null;
@@ -515,7 +525,7 @@ export class ChatEngine {
     const chain = this.#chain('chat', pinned);
     if (!chain.usable.length) return this.#noUsableModel(chain.problems);
     const preempted = this.#preemptFor(chain.usable);
-    this.lastUserActivity = this.#d.now?.().getTime() ?? Date.now();
+    if (!woken) this.lastUserActivity = this.#d.now?.().getTime() ?? Date.now();
     // ユーザーが同じ id へ新しく送ったときは、消したばかりの会話の覚えを外す（動いていた実行の遅れた書き込みだけを見送るため）
     this.#d.conversations.reopen(conversationId);
     if (existing) {
@@ -596,16 +606,38 @@ export class ChatEngine {
     return { ...outcome, output: { ...outcome.output, content: [outcome.output.content, ...lines].join('\n\n') } };
   }
 
-  addNote(conversationId: string, content: string, fetched: boolean): void {
+  // kind 'task': タスクの知らせ（task-pane R-3）。wake なら、止まっている会話は保存したあと起こし、回の最後の往復のあとに届いたものは回の終わりに起こす（R-4）
+  addNote(conversationId: string, content: string, fetched: boolean, kind: NoteKind = 'pending', wake = false): void {
     if (!this.#d.conversations.get(conversationId)) return;
     if (this.#byConversation.has(conversationId)) {
       const queue = this.#notes.get(conversationId) ?? [];
-      queue.push({ content, fetched });
+      queue.push({ content, fetched, kind, wake });
       this.#notes.set(conversationId, queue);
       this.#noteWaiters.get(conversationId)?.();
       return;
     }
-    this.#saveNote(conversationId, { content, fetched });
+    this.#saveNote(conversationId, { content, fetched, kind, wake });
+    if (wake) this.#wakeForNotice(conversationId);
+  }
+
+  // task-pane R-4: タスクの知らせが入った止まっている会話で、新しい発言を足さずに返事を 1 回始める（Claude Code の task-notification で主が起きるのと同じ）。
+  // 知らせを書いた処理（タスクの変化の取引の中のこともある）が終わってから始める。持ち主の発言なしに続けて起こすのは TASK_WAKE_MAX 回まで（超えたら知らせは保存だけ）。
+  // 会話のいまの権限モード・モデルのまま始め、外を読んだ知らせは #taintFromHistory が拾う。実行役の会話・保管した会話・ワーカーの一時停止中・ask_owner の答え待ちは起こさない（知らせは保存済みで、持ち主の答えの実行が読む）
+  #wakeForNotice(conversationId: string): void {
+    queueMicrotask(() => {
+      const d = this.#d;
+      try {
+        if (this.#byConversation.has(conversationId) || this.wakeHeld?.() === true || this.#askOpen(conversationId)) return;
+        const row = d.conversations.get(conversationId);
+        if (!row || row.kind !== 'chat' || row.archived === 1 || this.#runtimeRoute(conversationId, row, row.model_id) !== undefined) return;
+        const key = `${TASK_WAKE_KV}${conversationId}`;
+        const woken = Number(d.kv.get(key) ?? '0');
+        if (woken >= TASK_WAKE_MAX) return;
+        const outcome = this.#beginChat(conversationId, [], {}, undefined, true);
+        if (outcome.ok) d.kv.set(key, String(woken + 1));
+        else d.log?.(`[WARN] Could not start a reply to a task notice in conversation ${conversationId}: ${outcome.errorMessage}`);
+      } catch (error) { d.log?.(`[ERROR] Failed to start a reply to a task notice in conversation ${conversationId}: ${(error as Error).message}`); }
+    });
   }
 
   #waitForNote(conversationId: string, ms: number, signal: AbortSignal): Promise<boolean> {
@@ -626,9 +658,9 @@ export class ChatEngine {
     });
   }
 
-  #saveNote(conversationId: string, note: { content: string; fetched: boolean }, runId?: string): void {
+  #saveNote(conversationId: string, note: { content: string; fetched: boolean; kind: NoteKind; wake?: boolean }, runId?: string): void {
     if (note.fetched) this.#d.conversations.markTainted(conversationId);
-    const saved = this.#d.conversations.append(conversationId, { role: 'user', content: note.content, generated: true, note: 'pending', ...(note.fetched ? { fetched: true as const } : {}) }, runId);
+    const saved = this.#d.conversations.append(conversationId, { role: 'user', content: note.content, generated: true, note: note.kind, ...(note.fetched ? { fetched: true as const } : {}) }, runId);
     this.#d.bus.publish({ type: 'message.saved', runId: runId ?? '', conversationId, messageId: saved.id, role: 'user' });
   }
 
@@ -645,11 +677,13 @@ export class ChatEngine {
     }
   }
 
-  #flushNotes(conversationId: string, runId: string): void {
+  // 実行の終わりに、まだ入れていない知らせを保存する。起こす知らせがあれば true（呼ぶ側が会話を起こす）
+  #flushNotes(conversationId: string, runId: string): boolean {
     const queue = this.#notes.get(conversationId);
-    if (!queue?.length) return;
+    if (!queue?.length) return false;
     this.#notes.delete(conversationId);
     try { for (const note of queue) this.#saveNote(conversationId, note); } catch (error) { this.#d.log?.(`[ERROR] run ${runId}: failed to save a Pending note: ${(error as Error).message}`); }
+    return queue.some(note => note.wake);
   }
 
   #noteSinceReply(conversationId: string): boolean {
@@ -752,6 +786,7 @@ export class ChatEngine {
 
   retry(conversationId: string): SendOutcome {
     if (this.#byConversation.has(conversationId)) return this.#busy('send.busy');
+    this.#d.kv.delete(`${TASK_WAKE_KV}${conversationId}`);
     const last = this.#d.conversations.messages(conversationId, 1).at(-1);
     if (!last || last.role === 'assistant') return { ok: false, httpStatus: 409, errorKind: 'not_found', errorMessage: engineText(languageOf(this.#d.config()), 'send.nothing_to_retry'), errorCode: 'engine.send.nothing_to_retry' };
     const conversation = this.#d.conversations.get(conversationId);
@@ -1111,6 +1146,7 @@ export class ChatEngine {
       })
       .then(result => { ended = result; return result; })
       .finally(() => {
+        const stopped = this.#stopped.has(runId);
         this.#active.delete(runId);
         this.created.end(runId).catch(() => {});
         this.#byConversation.delete(conversationId);
@@ -1133,10 +1169,12 @@ export class ChatEngine {
         this.#researchSessions.delete(runId);
         setTimeout(() => { this.#preempted.delete(runId); this.#scoutEnds.delete(runId); this.#scoutChildren.delete(runId); }, 60_000).unref?.();
         // 待っている発言の引き取り（会話の実行の鎖が途切れないよう、ロックを外した直後に、同じ呼び出しの中で次の実行を始める）
-        this.#flushNotes(conversationId, runId);
+        const notice = this.#flushNotes(conversationId, runId);
         if (kind === 'chat') {
           try { this.#drainPending(conversationId, runId, ended); } catch (error) { this.#d.log?.(`[ERROR] Failed to pick up the waiting messages: ${(error as Error).stack ?? error}`); }
         }
+        // 止めた・失敗した実行のあとは起こさない（持ち主の Stop を知らせで覆さない）
+        if (notice && ended?.ok === true && !stopped) this.#wakeForNotice(conversationId);
         try { this.onRunEnd?.({ runId, conversationId, kind }); } catch (error) { this.#d.log?.(`[ERROR] onRunEnd: ${(error as Error).message}`); }
       });
     this.#active.set(runId, { runId, conversationId, kind, ...(info.taskId !== undefined ? { taskId: info.taskId } : {}), providers: info.providers, primary: info.primary, controller, done });
@@ -1530,6 +1568,8 @@ export class ChatEngine {
       if (d.conversations.get(conversationId)?.summary) this.preload(conversationId, [HISTORY_READ]);
       // 製品の中の実行は、よく読み込む道具を 1 回目の呼び出しから並べる（browser-rethink P1。途中の読み込みは道具の後ろ全部のキャッシュを書き直すため）
       this.preload(conversationId, this.#usualTools(project, this.#modeFor(kind, conversationId, ctx.permissionMode), chain[0]!.model));
+      // 開いているタスクの一覧（R-5）を載せる会話は、task_status を 1 回目の呼び出しから並べる（一覧の ID をすぐ読めるように）
+      if (kind === 'chat' && this.#openTasks(conversationId).length) this.preload(conversationId, ['task_status']);
       const loaded = new Set<string>(this.#carriedTools(conversationId));
       const sent = new Set<string>();
       this.#loaded.set(runId, { loaded, sent });
@@ -2088,7 +2128,8 @@ export class ChatEngine {
     // 止めたタスクのうち、同じ返事のあいだに動き直したもの（止められていない実行がいる）は、止めた扱いにしない
     const restarted = new Set([...this.#active.values()].filter(active => active.taskId !== undefined && !this.#preempted.has(active.runId)).map(active => active.taskId!));
     const paused = new Set((p.runId ? this.#preemptedTasks.get(p.runId) ?? [] : []).filter(id => !restarted.has(id)));
-    const openBuilds = p.kind === 'chat' ? (d.tasks?.buildsFrom(p.conversationId) ?? []).filter(task => task.status === 'ready' || task.status === 'running' || task.status === 'waiting').slice(-3).reverse() : [];
+    const builds = p.kind === 'chat' ? d.tasks?.buildsFrom(p.conversationId) ?? [] : [];
+    const openBuilds = builds.filter(task => task.status === 'ready' || task.status === 'running' || task.status === 'waiting').slice(-3).reverse();
     const build = buildSection(openBuilds.map((task): BuildLine => ({ id: task.id, status: task.status as BuildLine['status'], pausedNow: paused.has(task.id), pending: task.status === 'waiting' ? openPendingIds(d.conversations.db, task.id) : [] })));
     const bare = p.forbid instanceof ResearchAllow;
     const row = p.project?.root && !bare ? d.projects?.get(p.project.id) : undefined;
@@ -2103,7 +2144,10 @@ export class ChatEngine {
     const ownerTag = config.ui.explainLanguage === 'auto' ? product?.docLanguage : config.ui.explainLanguage;
     const owner = p.kind === 'task' && !bare && ownerTag ? engineText(language, 'run.owner_language', { language: languageName(ownerTag) }) : '';
     const dynamic = [buildDynamic(config.timezone, language, now, mode, product, requirements), owner, deferred, mesh, p.runId ? fence.clean(summary) : summary].filter(Boolean).join('\n\n');
-    const sections = { checklist, background, product: productStatus, build };
+    // 開いているタスクの一覧（R-5）。Build は上の節が伝えるので入れない
+    const buildIds = new Set(builds.map(task => task.id));
+    const tasks = p.kind === 'chat' ? tasksSection(this.#openTaskLines(p.conversationId).filter(line => !buildIds.has(line.id)), d.registry.secrets()) : '';
+    const sections = { checklist, background, product: productStatus, build, tasks };
     const system = { frozen: p.snapshot, dynamic, tail: fenceTail(buildTail(config.timezone, language, now, sections), fence.nonce) };
     const apiTools = specs;
     const factor = d.kv.getJson<number>(`calibration:${model.id}`) ?? 1;
@@ -2147,7 +2191,7 @@ export class ChatEngine {
       if (due) {
         const carriers: TailState['carriers'] = lost ? {} : { ...state.carriers };
         carriers.time = last.id;
-        for (const key of ['product', 'build', 'checklist', 'background'] as const) {
+        for (const key of ['product', 'build', 'tasks', 'checklist', 'background'] as const) {
           if (lost || (state.sent?.[key] ?? '') !== sections[key]) { if (sections[key]) carriers[key] = last.id; else delete carriers[key]; }
         }
         const upto = conversation?.summary_upto ?? 0;
@@ -2362,6 +2406,24 @@ export class ChatEngine {
   #modeFor(kind: RunKind, conversationId: string, startedMode: PermissionMode | undefined): PermissionMode {
     const current = this.#modeOf(conversationId);
     return kind === 'chat' || kind === 'agent' ? stricterMode(startedMode ?? current, current) : 'auto';
+  }
+
+  // この会話から作った、まだ開いているタスク（task-pane R-5 の一覧。古い順）
+  #openTasks(conversationId: string): Task[] {
+    const store = this.#d.tasks;
+    if (!store) return [];
+    return conversationTaskIds(this.#d.conversations.db, conversationId).map(id => store.get(id)).filter((task): task is Task => task !== undefined && OPEN_TASK_STATUSES.includes(task.status));
+  }
+
+  #openTaskLines(conversationId: string): OpenTaskLine[] {
+    const d = this.#d;
+    const store = d.tasks;
+    if (!store) return [];
+    const deps = { db: d.conversations.db, kv: d.kv, tasks: store, runs: d.runs, secrets: () => d.registry.secrets() };
+    return this.#openTasks(conversationId).map(task => {
+      const glance = taskGlance(deps, task, conversationId);
+      return { id: task.id, status: task.status, waitingKind: task.waiting_kind, wait: task.status === 'ready' ? store.waitReasonOf?.(task)?.kind ?? null : null, progress: glance.progress, title: task.title, tainted: glance.tainted };
+    });
   }
 
   // 会話で読み込んだ道具の名前（TE-2。kv の loaded-tools:<会話>。会話を消すと消える）

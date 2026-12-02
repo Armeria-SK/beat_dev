@@ -51,6 +51,8 @@ test('4-1 タスク: この PC のモデルを選んだ会話から作ったタ�
   await runIn(s, uuid(1), 'loc', [call('task_create', { title: 'この PC の会話のタスク', requested_by_user: true }), reply('作りました')]);
   assert.deepEqual(marks(s), [0]);
   s.adapter().calls.length = 0;
+  // 終わりの知らせで会話が返事をする（R-4）のは task-notice の試験で見る。ここではタスクの実行のモデルだけを見る
+  s.app.engine.wakeHeld = () => true;
   s.adapters.get('ext')!.scripts = [complete];
   assert.equal(await s.app.worker.tick(), 'ran');
   assert.deepEqual(s.adapters.get('ext')!.calls.map(c => c.model.id), ['ext1']);
