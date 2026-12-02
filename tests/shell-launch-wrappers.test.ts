@@ -6,6 +6,7 @@ import { outboundOf, pushesOf, type OutboundEnv } from '../src/tools/hooks/outbo
 import { codeFindings } from '../src/tools/hooks/code-guard.ts';
 import { segments } from '../src/tools/hooks/parse-cmd.ts';
 import { sedRuns, straceStart } from '../src/tools/hooks/launch-wrappers.ts';
+import { worktreeGitRefusal } from '../src/tools/hooks/worktree-git.ts';
 import { tempDir } from './helpers.ts';
 
 type Shell = 'bash' | 'powershell';
@@ -36,7 +37,7 @@ test('P6b: Git tools that run a command inside but cannot be read (chroot, mintt
     'bash -c "chroot / git push origin main"', 'bash -c "mintty -e git push origin main"', `bash -c "vim -c '!git push origin main' -c q"`, `bash -c "vi +'!git push' -c q"`,
     `bash -c "ex -s -c '!git push' -c q"`, `bash -c "view -c '!git push'"`, `bash -c "rvim -c q"`, 'chroot / git push origin main', 'mintty git push origin main',
     'bash -c "strace -e trace=all git push origin main"', 'bash -c "strace -u me git push origin main"', 'bash -c "strace -m all git push origin main"',
-    'bash -c "strace --unknown-flag git push origin main"', 'bash -c "strace -p 123"',
+    'bash -c "strace --unknown-flag git push origin main"', 'strace --trace git push origin main', 'bash -c "strace --trace git push origin main"', 'bash -c "strace -p 123"',
   ];
   assert.deepEqual(wrong(shapes, c => kindOf(c) === 'send'), []);
 });
@@ -47,12 +48,15 @@ test('P6b: GNU sed e (command and s///e flag) is send, in bash -c and bare; sed 
     `bash -c "sed '1e git push origin main' a.txt"`, `bash -c "sed 's/.*/git push origin main/e' a.txt"`, `sed -n 's/x/y/pe' a.txt`, `sed -e 'p' -e '1e hostname' a.txt`,
     `sed --expression='1e hostname' a.txt`, `sed -ne '1e hostname' a.txt`, `sed -e '/a/{e hostname' -e '}' a.txt`, `sed '1!e hostname' a.txt`, `sed '1,$e' a.txt`,
     `sed -f script.sed a.txt`, `sed --file=script.sed a.txt`, `sed "$S" a.txt`, `sed 's/a/b/;e hostname' a.txt`, `sed 'b x;e hostname' a.txt`, `sed '$!N;e hostname' a.txt`,
-    `sed 's/a/b/w out.txt' -e '1e hostname' a.txt`,
+    `sed 's/a/b/w out.txt' -e '1e hostname' a.txt`, `sed ':a e hostname' a.txt`, `sed 'v 4.2 e hostname' a.txt`, `sed 'tx e hostname' a.txt`,
+    `sed ':x
+t x e hostname' a.txt`, `sed 'b end e hostname' a.txt`, 'sed "s/a/b/$F" a.txt', 'sed -e "1p" -e "$P" a.txt', 'sed "s/a/$(id)/" a.txt', 'sed "${N}e" a.txt',
   ];
   assert.deepEqual(wrong(sends, c => kindOf(c) === 'send'), []);
   const quiet = [
     `sed 's/a/b/' a.txt`, `sed -n '/e/p' a.txt`, `sed -i 's/e/E/g' a.txt`, `sed -i.bak -e 's/x/y/' a.txt`, `sed '1i hello; e not run' a.txt`, `sed '$a\\\nend; e no' a.txt`,
     `sed 'y/abc/efg/' a.txt`, `sed -e '/x/w out.txt; e no' a.txt`, `sed -E 's/(e+)/[\\1]/g' a.txt`, `sed '\\,e,d' a.txt`, `bash -c "sed 's/e/f/' a.txt"`,
+    'sed -n "${N}p" a.txt', 'sed -i "s/a/$X/" a.txt', 'sed -i "s/version = .*/version = ${V}/" a.txt', `sed -e 'a\\' -e 'e is appended text' a.txt`, `sed ':a p' a.txt`, `sed -n '/x/b end p' a.txt`,
   ];
   assert.deepEqual(wrong(quiet, c => kindOf(c) === undefined), []);
 });
@@ -87,4 +91,14 @@ test('P6b: straceStart and sedRuns', () => {
   assert.equal(sedRuns([{ text: '-n' }, { text: 's/a/b/p' }]), false);
   assert.equal(sedRuns([{ text: '-ie' }, { text: 's/a/b/' }]), false);
   assert.equal(sedRuns([{ text: '-i' }, { text: '1e x' }]), true);
+});
+
+test('P6b review: sed with a variable inside a literal script is not wt.opaque in a worktree task; a variable-only script still is', t => {
+  const ws = realish(tempDir(t));
+  const policy: ScopePolicy = { roots: [{ path: ws, mode: 'write' }], deny: [] };
+  const refusal = (command: string) => worktreeGitRefusal(checkShellCommand(command, ws, { policy, outsideRoots: 'ask', shell: 'bash', windows: false }).statements,
+    { worktree: ws, productRoot: `${ws}-main`, cwd: ws, command, remotes: () => ['origin'], sharedConfig: () => '' });
+  assert.equal(refusal('sed -n "${N}p" a.txt')?.key, undefined);
+  assert.equal(refusal('sed -i "s/a/$X/" a.txt')?.key, undefined);
+  assert.equal(refusal('sed "$S" a.txt')?.key, 'wt.opaque');
 });

@@ -11,7 +11,7 @@ const STRACE_VALUES = new Set([...'abEIoOpPsSUX']);
 const STRACE_LONG_SWITCHES = new Set(['--follow-forks', '--output-separately', '--summary-only', '--summary', '--summary-wall-clock', '--stack-trace', '--no-abbrev', '--instruction-pointer',
   '--decode-fds', '--decode-pids', '--quiet', '--daemonize', '--relative-timestamps', '--absolute-timestamps', '--syscall-times', '--timestamps', '--debug', '--help', '--version',
   '--no-delta', '--events', '--trace-children', '--crack-error-numbers', '--timestamp', '--toggle', '--usecs', '--new-window']);
-const STRACE_LONG_VALUES = new Set(['--output', '--trace', '--signal', '--status', '--env', '--pid', '--attach', '--user', '--string-limit', '--columns', '--trace-path', '--summary-sort-by',
+const STRACE_LONG_VALUES = new Set(['--output', '--signal', '--status', '--env', '--pid', '--attach', '--user', '--string-limit', '--columns', '--trace-path', '--summary-sort-by',
   '--buffer-size', '--mask', '--flush-period']);
 
 // strace の中のコマンドが始まる位置。中のコマンドが無い（-p で動いているものにつなぐ）・読めないなら null
@@ -45,14 +45,15 @@ function sedPartEnd(src: string, start: number, delim: string): number {
   return -1;
 }
 
-// GNU sed のスクリプトがコマンドを動かしうるか（e の命令・s の e の旗）。読み切れない形も動かしうる扱い
+// GNU sed のスクリプトがコマンドを動かしうるか（e の命令・s の e の旗）。読み切れない形も動かしうる扱い。\0 は変数の置き場で、番地の数としてだけ読む
+// b・t・T・:・v の名前は空白でも終わり、区切りなしで次の命令が続く（GNU sed 4.9）
 export function sedScriptRuns(script: string): boolean {
   const n = script.length;
   let i = 0;
   const blank = (): void => { while (i < n && (script[i] === ' ' || script[i] === '\t')) i++; };
   const toLineEnd = (): void => { while (i < n && script[i] !== '\n') i++; };
-  const toLabelEnd = (): void => { while (i < n && script[i] !== '\n' && script[i] !== ';') i++; };
-  const digits = (): void => { while (i < n && /[0-9]/u.test(script[i]!)) i++; };
+  const toLabelEnd = (): void => { while (i < n && !/[\s;]/u.test(script[i]!)) i++; };
+  const digits = (): void => { while (i < n && /[0-9\0]/u.test(script[i]!)) i++; };
   for (;;) {
     while (i < n && /[\s;}]/u.test(script[i]!)) i++;
     if (i >= n) return false;
@@ -61,7 +62,7 @@ export function sedScriptRuns(script: string): boolean {
       blank();
       const c = script[i];
       if (c === '$') i++;
-      else if (c !== undefined && /[0-9]/u.test(c)) { digits(); if (script[i] === '~') { i++; digits(); } }
+      else if (c !== undefined && /[0-9\0]/u.test(c)) { digits(); if (script[i] === '~') { i++; digits(); } }
       else if (c === '/' || c === '\\') {
         const delim = c === '/' ? '/' : script[i + 1];
         if (delim === undefined || delim === '\n' || delim === '\\') return true;
@@ -106,7 +107,7 @@ export function sedScriptRuns(script: string): boolean {
         break;
       }
     } else if ('rRwW'.includes(cmd)) toLineEnd();
-    else if ('btT:v'.includes(cmd)) toLabelEnd();
+    else if ('btT:v'.includes(cmd)) { blank(); toLabelEnd(); continue; }
     else if ('qQlL'.includes(cmd)) { blank(); digits(); }
     else if (!'pdDnNPhHgGxzF='.includes(cmd)) return true;
     blank();
@@ -114,7 +115,14 @@ export function sedScriptRuns(script: string): boolean {
   }
 }
 
-// sed の呼び出しがコマンドを動かしうるか。-f のスクリプト（ファイルの中身は読めない）・変数のスクリプトも動かしうる扱い
+// 変数の語の $NAME・${NAME} を \0 に置く。置けない展開（$( )・`・$1 など）が残れば null
+const VARIABLE = /\$\{[^}]*\}|\$(?:env:)?[A-Za-z_][A-Za-z0-9_]*/gu;
+const neutral = (text: string): string | null => {
+  const out = text.replace(VARIABLE, '\0');
+  return /\$\(|`|\$[0-9@*#?!$-]/u.test(out) ? null : out;
+};
+
+// sed の呼び出しがコマンドを動かしうるか。-e の分は GNU と同じに改行でつないで読む。-f のスクリプト（ファイルの中身は読めない）と、置けない展開の残る変数の語は動かしうる扱い
 export function sedRuns(args: ReadonlyArray<{ text: string; dynamic?: boolean | undefined }>): boolean {
   const scripts: Array<{ text: string; dynamic?: boolean | undefined }> = [];
   let first: { text: string; dynamic?: boolean | undefined } | undefined;
@@ -145,5 +153,6 @@ export function sedRuns(args: ReadonlyArray<{ text: string; dynamic?: boolean | 
     }
   }
   if (scripts.length === 0) { if (!first) return false; scripts.push(first); }
-  return scripts.some(s => s.dynamic === true || sedScriptRuns(s.text));
+  const texts = scripts.map(s => (s.dynamic === true ? neutral(s.text) : s.text));
+  return texts.some(t => t === null) || sedScriptRuns(texts.join('\n'));
 }
