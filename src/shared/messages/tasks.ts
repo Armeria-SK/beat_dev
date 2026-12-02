@@ -122,6 +122,8 @@ const en = {
   'notify.judge_off_start.body': 'Actions the code cannot tell are safe are checked with you, and no judge model is called. If you did not choose this, turn the judge on in Settings and check what changed the file',
   'notify.permissions_lost.title': 'Some old deny / ask settings could not be carried over, so they no longer apply',
   'notify.permissions_lost.body': 'These lines of the old settings could not be written as permission rules. Write them again under Settings › Permissions: {lines}',
+  'notify.permissions_allow_meaning.title': 'The commands you had allowed now work as Allow rules',
+  'notify.permissions_allow_meaning.body': 'The old allowed-command list was moved to Settings › Permissions › Allow without asking: {lines}. As in Claude Code, a command that matches an Allow rule runs without asking, including commands that send data out or delete files (before, those were still checked with you). Remove any rule you do not want there',
   'notify.judge_on_file.title': 'The settings file was changed to run with the judge, so the judge was kept off',
   'notify.judge_on_file.body': 'This change did not come from beat. If you want to run with the judge, turn it on in Settings (or restart beat to use the file as written). If you did not change the file, check what did',
 

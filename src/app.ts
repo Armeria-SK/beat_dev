@@ -548,6 +548,15 @@ export class App {
       this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.permissions_lost.title'), body: taskText(language, 'notify.permissions_lost.body', { lines: this.configStore.lost.slice(0, 8).join(' / ') }), link: '#/settings', dedupKey: `permissions-lost:${this.bus.bootId}` });
       this.#lostNotified = lost;
     }
+    // 古い tools.shell.allow は、Claude Code と同じ意味の Allow の決まり（送る・消すも聞かずに通る）として働くようになった。意味が変わったことを、最初の 1 回だけ持ち主に知らせる
+    const carried = this.configStore.rewritten.flatMap(line => /^tools\.shell\.allow "(.*)" → tools\.permissions\.allow /u.exec(line)?.[1] ?? []);
+    if (carried.length && this.notifications && !this.kv.get(ALLOW_MEANING_NOTIFIED)) {
+      const language = languageOf(this.configStore.current());
+      const lines = carried.slice(0, 8).join(', ');
+      this.log(`[INFO] Old tools.shell.allow entries now work as Allow rules in Settings › Permissions: a command that matches one runs without asking, including commands that send data out or delete files. Entries: ${lines}`);
+      this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.permissions_allow_meaning.title'), body: taskText(language, 'notify.permissions_allow_meaning.body', { lines }), link: '#/settings', dedupKey: `permissions-allow-meaning:${this.bus.bootId}` });
+      this.kv.set(ALLOW_MEANING_NOTIFIED, String(Date.now()));
+    }
   }
 
   baseTokens(model?: Pick<ModelConfig, 'id'>): number {
@@ -747,6 +756,7 @@ export class App {
 
 const LEGACY_WAITS_COPIED = 'questions:legacy-waits-copied';
 const JUDGE_DEFAULT_OFF_NOTIFIED = 'permissions:judge-default-off-notified';
+const ALLOW_MEANING_NOTIFIED = 'permissions:allow-meaning-notified';
 const TASK_ENDED: ReadonlySet<string> = new Set(['done', 'failed', 'cancelled']);
 
 const questionKey = (row: Pick<QuestionRow, 'id' | 'blocking'>): string => `${row.blocking === 1 ? BLOCKING_QUESTION_KEY : 'question:'}${row.id}`;
