@@ -536,9 +536,6 @@ export function BackgroundPanel() {
       <Row k="bg:perHour" title={t('ui.set.bg.perHour')} desc={t('ui.set.bg.perHourDesc')}>
         <NumberField k="bg:perHour" value={worker.maxRunsPerHour as number} min={1} max={120} label={t('ui.set.bg.perHour')} onCommit={v => set('bg:perHour', { maxRunsPerHour: v })} />
       </Row>
-      <Row k="bg:parallel" title={t('ui.set.bg.parallel')} desc={t('ui.set.bg.parallelDesc')}>
-        <NumberField k="bg:parallel" value={worker.maxParallel as number} min={1} max={4} label={t('ui.set.bg.parallel')} onCommit={v => set('bg:parallel', { maxParallel: v })} />
-      </Row>
     </Group>
   );
 }

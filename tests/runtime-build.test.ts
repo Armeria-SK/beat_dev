@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -427,3 +428,45 @@ test('the owner read rules (file_read deny and ask, the migrated defaults too) r
   assert.ok(deny.paths.some(path => path.toLowerCase() === join(r.root, 'private').toLowerCase()), 'an ask rule, from the product folder');
   assert.equal(deny.paths.length, 4, '~/.ssh, ~/.aws, ~/.gnupg and ./private; the shell rule is not a read rule');
 });
+
+const gitAvailable = spawnSync('git', ['--version']).status === 0;
+const GIT_ENV = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+const gitIn = (dir: string, ...args: string[]): void => {
+  const out = spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: GIT_ENV });
+  if (out.status !== 0) throw new Error(`git ${args.join(' ')}: ${out.stderr}`);
+};
+
+test('no-max-parallel: a second task of a product whose Background head is the runtime waits for the product folder (copy runtime), gets no working copy, and runs on the runtime once the first ends', { skip: !gitAvailable }, async t => {
+  const r = await setup(t, { background: () => ['cc'] });
+  gitIn(r.root, 'init', '-q', '-b', 'main');
+  gitIn(r.root, 'add', '-A');
+  gitIn(r.root, 'commit', '-q', '-m', 'first');
+  const second = r.s.app.tasks.create({ title: 'Also build', origin: 'user', actor: 'user', projectId: r.projectId });
+  let finishFirst!: () => void;
+  const firstGate = new Promise<void>(resolve => { finishFirst = resolve; });
+  r.runtime().script = async feed => { await firstGate; await r.build().call('task_complete', { summary: 'first done' }); feed.done(); };
+  const first = r.s.app.worker.tick();
+  await waitUntil(() => r.runtime().starts.length === 1);
+  assert.equal(r.s.app.tasks.get(r.task.id)!.status, 'running', 'the first task runs on the runtime');
+  assert.notEqual(await r.s.app.worker.tick(), 'ran', 'the second task does not start beside it');
+  const rows = () => r.s.app.db.prepare("SELECT COUNT(*) AS n FROM worktrees WHERE kind = 'task'").get() as { n: number };
+  assert.equal(rows().n, 0, 'no working copy is made for a task that goes to the runtime');
+  assert.equal(r.s.app.tasks.get(second.id)!.status, 'ready');
+  assert.deepEqual(r.s.app.worker.status().waiting[second.id], { kind: 'product', by: r.task.id, title: 'Build it', pending: [], copy: 'runtime' });
+  finishFirst();
+  assert.equal(await first, 'ran');
+  assert.equal(r.s.app.tasks.get(r.task.id)!.status, 'done');
+  r.runtime().script = async feed => { await r.build().call('task_complete', { summary: 'second done' }); feed.done(); };
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  assert.equal(r.runtime().starts.length, 2, 'the second task ran on the runtime, in the product folder');
+  assert.equal(r.s.app.tasks.get(second.id)!.status, 'done');
+  assert.equal(rows().n, 0);
+});
+
+async function waitUntil(check: () => boolean, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}

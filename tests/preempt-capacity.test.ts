@@ -68,7 +68,7 @@ function silent(): Script {
 const reviewOn = (c: AppConfig): void => { c.memory.review = true; c.memory.reviewIdleMinutes = 1440; };
 
 // split: 会話の鎖は cloud（先頭）→ local、裏の鎖は local だけ（会話の鎖の後ろに、裏の実行と同じ提供元がある形）
-async function setup(t: { after: (fn: () => void) => void }, options: { providerMax: number; workerMax?: number; split?: boolean; edit?: (c: AppConfig) => void }) {
+async function setup(t: { after: (fn: () => void) => void }, options: { providerMax: number; split?: boolean; edit?: (c: AppConfig) => void }) {
   const paths = resolvePaths(tempDir(t));
   mkdirSync(paths.data, { recursive: true });
   const config = testConfig();
@@ -88,7 +88,6 @@ async function setup(t: { after: (fn: () => void) => void }, options: { provider
     config.routing = { chat: ['m'], background: ['m'], retriesPerModel: 0 };
   }
   config.memory.review = false;
-  config.worker.maxParallel = options.workerMax ?? 2;
   options.edit?.(config);
   writeFileSync(paths.config, JSON.stringify(config));
   const clock = { now: Date.parse('2026-11-25T20:00:00Z') };
@@ -293,6 +292,44 @@ test('空きの数には会話の実行も入る（maxParallel 2・会話 1 本�
   await s.app.engine.wait(one.runId);
 });
 
+test('no-max-parallel: 持ち主が会話していない間は、会話と同じ提供元（枠 2）でも裏の実行が枠を 2 つとも使う', async t => {
+  const s = await setup(t, { providerMax: 2 });
+  ['A', 'B', 'C'].forEach(title => s.userTask(title));
+  const g1 = gated();
+  const g2 = gated();
+  const first = await startTask(s, g1.script);
+  const second = await startTask(s, g2.script);
+  assert.equal(s.app.worker.status().runningAll.length, 2, '裏の実行が 2 本動く');
+  g1.release(); g2.release();
+  assert.deepEqual(await within(Promise.all([first.ticking, second.ticking]), '2 本とも終わる'), ['ran', 'ran']);
+});
+
+test('no-max-parallel: 持ち主が 10 分以内に会話を送っていれば、会話と同じ提供元（枠 2）の 1 つを会話に空けておき、会話を送っても何も止めない。10 分たてば 2 つとも使う', async t => {
+  const s = await setup(t, { providerMax: 2 });
+  s.adapter().scripts.push(reply('はい'));
+  const hello = s.app.engine.send('c0', 'こんにちは');
+  assert.ok(hello.ok, JSON.stringify(hello));
+  await s.app.engine.wait(hello.runId);
+  const tasks = ['A', 'B', 'C'].map(title => s.userTask(title));
+  const g = gated();
+  const { ticking, run } = await startTask(s, g.script);
+  assert.equal(await within(s.app.worker.tick(), '2 本目は始めずに返る'), 'busy');
+  assert.equal(s.app.worker.status().runningAll.length, 1, '会話のために 1 つ空けるので、裏の実行は 1 本だけ');
+  assert.deepEqual(s.app.worker.waitReason(s.app.tasks.get(tasks[1]!.id)!), { kind: 'slots' });
+  s.adapter().scripts.push(reply('はい'));
+  const sent = s.app.engine.send('c1', 'もうひとつ');
+  assert.ok(sent.ok, JSON.stringify(sent));
+  await s.app.engine.wait(sent.runId);
+  assert.equal(s.app.engine.wasPreempted(run.runId), false, '会話の枠が空いているので止めない');
+  assert.deepEqual(s.pausedWarnings(sent.runId), [], '止めていないので知らせない');
+  s.clock.now += 10 * 60_000;
+  const g2 = gated();
+  const second = await startTask(s, g2.script);
+  assert.equal(s.app.worker.status().runningAll.length, 2, '最後の送信から 10 分たてば、枠を 2 つとも使う');
+  g.release(); g2.release();
+  assert.deepEqual(await within(Promise.all([ticking, second.ticking]), '2 本とも終わる'), ['ran', 'ran']);
+});
+
 test('止める候補が無ければ、何も止めない（会話の実行は止めない。枠の待ち行列に任せる）', async t => {
   const s = await setup(t, { providerMax: 1 });
   s.adapter().scripts.push(hang(), reply('はい'));
@@ -387,6 +424,8 @@ test('止めかけの実行は、空きの数にも止める候補にも入れ�
   await Promise.all([s.app.engine.wait(x.runId), s.app.engine.wait(a.runId)]);
   // T2 は止めかけのまま残り、あとから T4 が始まる（数は 2 のうち T2 と T4）
   const g4 = gated();
+  // 会話の送信から時間がたった（持ち主が会話していない）ので、裏の実行は枠を全部使ってよい
+  s.app.engine.lastUserActivity = 0;
   const second = await startTask(s, g4.script);
   assert.equal(second.run.taskId, t4.id, '前提: T4 があとから始まった');
   s.adapter().scripts.push(reply('はい'));

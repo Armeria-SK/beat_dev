@@ -45,7 +45,7 @@ import { mainGitChanges, mainGitPrint, type MainGitPrint, type Worktrees } from 
 import type { BackgroundJobs } from '../tools/shell/background.ts';
 
 const IDLE_POLL_MS = 5 * 60_000;
-const mayBranch = (c: AppConfig): boolean => c.worker.worktrees !== false && c.worker.maxParallel >= 2;
+const mayBranch = (c: AppConfig): boolean => c.worker.worktrees !== false;
 const LEASE_MS = 30 * 60_000;
 const RETRY_DELAYS_MIN = [1, 5, 15];
 // 提供元のクレジット切れで断られたタスクは、試行に数えずこの間待つ
@@ -206,7 +206,7 @@ export class Worker {
   readonly #d: WorkerDeps;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #nextWakeAt: number | undefined;
-  // 動いている裏の実行（キーは runId）。入れた順 = 始めた順。worker.maxParallel 本まで
+  // 動いている裏の実行（キーは runId）。入れた順 = 始めた順。数の上限は無い（提供元の枠が空いている分だけ始める）
   readonly #running = new Map<string, WorkerRunning>();
   // 閉じようとして閉じられなかった作業コピーの行（このプロセスでは毎回は試し直さない）
   readonly #closeTried = new Set<string>();
@@ -401,7 +401,7 @@ export class Worker {
       const { by } = held;
       return { kind: 'product', by: by.id, title: by.title, pending: openPendingIds(this.#d.db, by.id), ...(held.hold !== 'running' ? { hold: held.hold } : {}), ...(held.hold === 'changes' && by.status === 'waiting' && by.waiting_kind === 'question' ? { question: true as const } : {}), ...(held.hold === 'changes' && by.status === 'ready' && by.run_at !== null && by.run_at > now ? { at: by.run_at } : {}), ...(held.copy && held.copy !== 'family' ? { copy: held.copy } : {}) };
     }
-    if (this.#running.size >= c.worker.maxParallel || !room) return { kind: 'slots' };
+    if (!room) return { kind: 'slots' };
     return null;
   }
 
@@ -431,7 +431,7 @@ export class Worker {
     }
     return {
       enabled: c.worker.enabled, paused: this.paused,
-      running: [...this.#running.values()][0] ?? null, runningAll: [...this.#running.values()], maxParallel: c.worker.maxParallel, nextWakeAt: this.#nextWakeAt ?? null,
+      running: [...this.#running.values()][0] ?? null, runningAll: [...this.#running.values()], nextWakeAt: this.#nextWakeAt ?? null,
       runsLastHour: this.runsLastHour(), maxRunsPerHour: c.worker.maxRunsPerHour, waiting, blocking,
     };
   }
@@ -440,7 +440,7 @@ export class Worker {
     const c = this.#d.config();
     if (this.#scoutRunning()) this.#whileScout(c);
     // 選ぶ部分は 1 本ずつ（#ticking）。実行を始めたら（await の前に）外して、枠が残っていれば次を選べるようにする
-    if (this.#ticking || this.#running.size >= c.worker.maxParallel) return 'busy';
+    if (this.#ticking) return 'busy';
     this.#ticking = true;
     this.#pokedWhileTicking = false;
     let released = false;
@@ -449,7 +449,7 @@ export class Worker {
       released = true;
       this.#ticking = false;
       this.#pokedWhileTicking = false;
-      if (this.#running.size < this.#d.config().worker.maxParallel) this.poke();
+      this.poke();
     };
     try {
       const now = this.#now();

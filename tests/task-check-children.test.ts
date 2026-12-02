@@ -293,7 +293,7 @@ test('5-3a: 子を待っている Build で持ち主が Run now を何度押し�
 });
 
 test('5-3a: 1 つの製品で同時に動くタスクは 1 つ（ほかの製品・製品の無いタスクは動く）。今すぐ実行も同じ枠', async t => {
-  const s = await setup(t, c => { c.worker.maxParallel = 2; });
+  const s = await setup(t);
   const { row: shop } = s.product('shop', null);
   const { row: blog } = s.product('blog', null);
   const a = s.app.tasks.create({ title: 'a', origin: 'user', projectId: shop.id, actor: 'user' });
@@ -681,7 +681,7 @@ test('build-wait P1: 子を待つ Build の待ちの理由は children（子の 
 });
 
 test('build-wait P1: 本体を別のタスクが使っている Build の待ちの理由は product で、そのタスク（by・題）とそのタスクの開いた Pending の番号が入る', async t => {
-  const s = await setup(t, c => { c.worker.maxParallel = 2; });
+  const s = await setup(t);
   const { row } = s.product('shop', null);
   const holder = s.app.tasks.create({ title: 'Fix the cache', origin: 'user', projectId: row.id, actor: 'user' });
   const build = s.app.tasks.create({ title: 'Build: shop', origin: 'user', projectId: row.id, actor: 'user', acceptanceItems: ['A-1'] });
@@ -694,7 +694,7 @@ test('build-wait P1: 本体を別のタスクが使っている Build の待ち�
 });
 
 test('build-wait P1b: 本体を使うタスクの開いた Pending の番号ごとに、それのせいで待っているタスク（Build かどうか）が status().blocking に入る', async t => {
-  const s = await setup(t, c => { c.worker.maxParallel = 2; });
+  const s = await setup(t);
   const { row } = s.product('shop', null);
   const holder = s.app.tasks.create({ title: 'Fix the cache', origin: 'user', projectId: row.id, actor: 'user' });
   const build = s.app.tasks.create({ title: 'Build: shop', origin: 'user', projectId: row.id, actor: 'user', acceptanceItems: ['A-1'] });

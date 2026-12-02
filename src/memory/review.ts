@@ -131,7 +131,7 @@ export class ReviewJobs {
   }
 
   // 古い順に、まだ始まっていない振り返りを 1 本。同じ会話の振り返りがもう動いているものは飛ばす
-  // （worker.maxParallel が 2 以上でも、同じ発言を 2 本が同時に振り返って記憶を二重に書かないため。飛ばした分は実行待ちのまま、先の分が終われば選ばれる）
+  // （裏の実行は同時にいくつでも動くので、同じ発言を 2 本が同時に振り返って記憶を二重に書かないため。飛ばした分は実行待ちのまま、先の分が終われば選ばれる）
   // 持ち主が手で頼んだ振り返り（manual）は、自動の振り返りより先に選び、上限の半分での見送り（skipPiled）も受けない（上限そのものはワーカーが先に見る）
   next(options: { skipPiled?: boolean; kinds?: readonly ReviewKind[] } = {}): ReviewJob | undefined {
     const kinds = options.kinds ?? ['memory', 'skill'];

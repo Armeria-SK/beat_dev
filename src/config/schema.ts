@@ -299,7 +299,6 @@ export const AppConfig = Type.Object({
   worker: Type.Object({
     enabled: Type.Boolean({ default: true }),
     maxRunsPerHour: Type.Integer({ minimum: 1, maximum: 120, default: 6 }),
-    maxParallel: Type.Integer({ minimum: 1, maximum: 4, default: 1 }),
     curiosityPerDay: Type.Integer({ minimum: 0, maximum: 48, default: 2 }),
     worktreeRoot: Type.Optional(Type.String({ maxLength: 1024 })),
     worktrees: Type.Optional(Type.Boolean()),

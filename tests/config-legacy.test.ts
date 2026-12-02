@@ -37,8 +37,8 @@ function ownerShapedConfig() {
   return config;
 }
 
-test('古い鍵の一覧: この段では models[].toolMode・language・tools.maxIterations・tools.web.searxngUrl・tools.shell.approvalTimeoutSec・tools.taintEscalation・mcp.servers[].localOk・worker.remindAfterHours・models[].maxTools・memory.reviewAfterToolCalls・worker.autonomy・worker.idleMinutes・worker.selfTasksNeedApproval・worker.quietStart・worker.quietEnd', () => {
-  assert.deepEqual(LEGACY_KEYS.map(key => key.path), ['models[].toolMode', 'language', 'tools.maxIterations', 'tools.web.searxngUrl', 'tools.shell.approvalTimeoutSec', 'tools.taintEscalation', 'tools.hooks.preToolUse[].afterOutside', 'mcp.servers[].localOk', 'worker.remindAfterHours', 'models[].maxTools', 'memory.reviewAfterToolCalls', 'worker.autonomy', 'worker.idleMinutes', 'worker.selfTasksNeedApproval', 'worker.quietStart', 'worker.quietEnd']);
+test('古い鍵の一覧: この段では models[].toolMode・language・tools.maxIterations・tools.web.searxngUrl・tools.shell.approvalTimeoutSec・tools.taintEscalation・mcp.servers[].localOk・worker.remindAfterHours・models[].maxTools・memory.reviewAfterToolCalls・worker.autonomy・worker.idleMinutes・worker.selfTasksNeedApproval・worker.quietStart・worker.quietEnd・worker.maxParallel', () => {
+  assert.deepEqual(LEGACY_KEYS.map(key => key.path), ['models[].toolMode', 'language', 'tools.maxIterations', 'tools.web.searxngUrl', 'tools.shell.approvalTimeoutSec', 'tools.taintEscalation', 'tools.hooks.preToolUse[].afterOutside', 'mcp.servers[].localOk', 'worker.remindAfterHours', 'models[].maxTools', 'memory.reviewAfterToolCalls', 'worker.autonomy', 'worker.idleMinutes', 'worker.selfTasksNeedApproval', 'worker.quietStart', 'worker.quietEnd', 'worker.maxParallel']);
 });
 
 test('mcp.servers[].localOk の古い設定が読め、読んだ設定に残らず、入力は書き換えない', () => {
@@ -102,6 +102,8 @@ const IGNORED_ROWS: Array<{ name: string; key: string; set: (raw: Record<string,
     key: 'worker.quietStart', set: raw => { raw.worker = { ...(raw.worker ?? {}), quietStart: '23:00' }; }, has: config => 'quietStart' in config.worker },
   { name: '7-4 worker.quietEnd: "07:00" の古い設定で起動でき、読んだ設定に残らず、起動のログの Ignored の 1 行に入る',
     key: 'worker.quietEnd', set: raw => { raw.worker = { ...(raw.worker ?? {}), quietEnd: '07:00' }; }, has: config => 'quietEnd' in config.worker },
+  { name: 'no-max-parallel worker.maxParallel: 3 の古い設定で起動でき、読んだ設定に残らず、起動のログの Ignored の 1 行に入る',
+    key: 'worker.maxParallel', set: raw => { raw.worker = { ...(raw.worker ?? {}), maxParallel: 3 }; }, has: config => 'maxParallel' in config.worker },
 ];
 
 for (const row of IGNORED_ROWS) {
