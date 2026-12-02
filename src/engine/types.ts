@@ -6,6 +6,7 @@ export type EngineErrorKind =
   | 'timeout'
   | 'rate_limit'
   | 'auth'
+  | 'billing'
   | 'context_overflow'
   | 'provider_error'
   | 'cancelled'

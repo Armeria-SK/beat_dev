@@ -9,6 +9,7 @@ export const providerJa = {
   'http.not_found': "モデルか API が見つかりません（HTTP 404）",
   'http.server': "プロバイダーがエラーを返しました（HTTP {status}）",
   'http.rejected': "リクエストが断られました（HTTP {status}）",
+  'http.credit': "提供元のアカウントのクレジットが足りません（HTTP {status}）。提供元のアカウントを確かめてください。モデルは Settings › Models にあります",
   'cancelled': "止めました",
   'timeout': "プロバイダーが時間内に答えませんでした",
   'connect': "プロバイダーにつながりません",

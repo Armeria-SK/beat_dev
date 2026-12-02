@@ -8,6 +8,7 @@ const en = {
   'http.not_found': 'The model or API was not found (HTTP 404)',
   'http.server': 'The provider reported an error (HTTP {status})',
   'http.rejected': 'The request was rejected (HTTP {status})',
+  'http.credit': 'The provider account has run out of credit (HTTP {status}). Check the account with the provider; the model is in Settings › Models',
   'cancelled': 'Stopped',
   'timeout': 'The provider did not respond in time',
   'connect': 'Cannot connect to the provider',

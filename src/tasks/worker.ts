@@ -20,9 +20,10 @@ import { denyPathsResolved } from '../config/permissions.ts';
 import type { TaskControl } from '../tools/types.ts';
 import { OWNER_FIX, OWNER_RUN_KV, SCOUT_RUN, TASK_EVENTS_WINDOW, type Task, type TaskEvent, type TaskStore } from './store.ts';
 import type { ScoutRoute } from '../engine/chat.ts';
+import { CREDIT_ERROR } from '../providers/http.ts';
 import type { PlanStore } from '../projects/plan.ts';
 import type { ProjectRow } from '../projects/store.ts';
-import { CREDIT_ERROR, nextMidnight, noteCloudRun, cloudRunsLastHour, pickScoutProject, restScout, restUntil, saveScoutState, scoutBusy, scoutFailed, scoutMaterials, scoutProjects, scoutsOn, scoutState, SCOUT_SHORT_WAIT_MS } from '../scout/run.ts';
+import { nextMidnight, noteCloudRun, cloudRunsLastHour, pickScoutProject, restScout, restUntil, saveScoutState, scoutBusy, scoutFailed, scoutMaterials, scoutProjects, scoutsOn, scoutState, SCOUT_SHORT_WAIT_MS } from '../scout/run.ts';
 import { dropUnrecordedFixes, fixCandidate, markFixTried, recordFix } from '../scout/fix.ts';
 import { runFix } from '../scout/fix-run.ts';
 import type { FixCopies } from '../scout/fix-copy.ts';
@@ -47,6 +48,8 @@ const IDLE_POLL_MS = 5 * 60_000;
 const mayBranch = (c: AppConfig): boolean => c.worker.worktrees !== false && c.worker.maxParallel >= 2;
 const LEASE_MS = 30 * 60_000;
 const RETRY_DELAYS_MIN = [1, 5, 15];
+// 提供元のクレジット切れで断られたタスクは、試行に数えずこの間待つ
+const CREDIT_WAIT_MIN = 30;
 const STAGNATION_LIMIT = 3;
 // 区切り（人のいない実行の回数の上限）が続いたとき、持ち主に 1 回だけ知らせる数。止めはしない
 // 終わり方を決めずに区切りで終わった回がこの数だけ続いたら、1 回だけ知らせる
@@ -1367,6 +1370,14 @@ export class Worker {
     }
     if (result.errorKind === 'cancelled') {
       tasks.setReady(task.id, { runAt: now + STOPPED_RESUME_MS, reason: taskText(language, 'reason.stopped') });
+      return;
+    }
+    if (result.errorKind === 'billing') {
+      const reason = taskText(language, 'reason.credit', { detail: result.errorMessage.split('\n')[0]!, delay: CREDIT_WAIT_MIN });
+      const last = tasks.events(task.id).find(e => e.kind === 'requeued');
+      tasks.setReady(task.id, { runAt: now + CREDIT_WAIT_MIN * 60_000, ...(last?.content === reason ? {} : { reason }) });
+      const model = new Runs(this.#d.db).get(runId)?.model_id ?? '';
+      notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.credit', { model }), body: result.errorMessage, link: '#/settings', dedupKey: `credit:${model}` });
       return;
     }
     const attempts = task.attempts + 1;

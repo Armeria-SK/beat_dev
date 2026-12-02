@@ -7,6 +7,7 @@ import type { AppConfig } from '../src/config/schema.ts';
 import type { RunEvent, StopReason, ToolCall } from '../src/engine/types.ts';
 import { DEDUP_MS } from '../src/notify/notifications.ts';
 import { resolvePaths } from '../src/paths.ts';
+import { classifyHttpFailure } from '../src/providers/http.ts';
 import { ProviderError } from '../src/providers/types.ts';
 import { OWNER_FIX } from '../src/tasks/store.ts';
 import { taskPrompt } from '../src/tasks/worker.ts';
@@ -329,6 +330,27 @@ test('失敗は時間をおいて再試行し、上限を超えたら失敗に�
   assert.equal(await s.app.worker.tick(), 'ran');
   assert.equal(s.app.tasks.get(task.id)!.status, 'failed');
   assert.equal(s.app.notifications.list()[0]?.kind, 'task_failed');
+});
+
+test('build-wait P2: 提供元のクレジット切れで断られたタスクは試行に数えず 30 分待つ。理由の行は同じ文なら足さず、知らせは 1 回だけ', async t => {
+  const s = await setup(t);
+  const task = s.userTask('クレジットの切れた仕事');
+  const credit = () => fail(classifyHttpFailure(400, 'Your credit balance is too low to access the Anthropic API.'));
+  s.adapter().scripts.push(credit(), credit(), credit(), credit());
+  for (let i = 0; i < 4; i++) {
+    assert.equal(await s.app.worker.tick(), 'ran');
+    const now = s.app.tasks.get(task.id)!;
+    assert.deepEqual([now.status, now.attempts, now.run_at], ['ready', 0, s.clock.now + 30 * MIN], `${i + 1} 回目: 失敗にせず、試行も数えない`);
+    s.clock.now += 30 * MIN;
+  }
+  const reasons = s.app.tasks.events(task.id).filter(e => e.kind === 'requeued').map(e => e.content);
+  assert.deepEqual(reasons, ['The model provider refused because the account is out of credit (The provider account has run out of credit (HTTP 400). Check the account with the provider; the model is in Settings › Models). This does not use up a try; beat tries again in 30 min']);
+  const alerts = s.app.notifications.list().filter(n => n.kind === 'health_alert' && n.title.includes('out of credit'));
+  assert.equal(alerts.length, 1);
+  assert.equal(s.app.notifications.list().some(n => n.kind === 'task_failed'), false);
+  const logged = s.app.db.prepare('SELECT error_kind, error_message FROM engine_runs ORDER BY started_at DESC LIMIT 1').get() as { error_kind: string; error_message: string };
+  assert.equal(logged.error_kind, 'billing');
+  assert.match(logged.error_message, /credit balance is too low/u, '相手の本文は実行ログに残る');
 });
 
 test('A-4 道具で終え方を決めないまま 3 回続いたら、理由つきの failed にして質問票に stuck の行を足す（間は休まない。2 回目の指示にその旨の 1 行）', async t => {

@@ -15,7 +15,6 @@ export const SCOUT_BACKOFF_MIN = [1, 5, 15, 60] as const;
 export const SCOUT_FAIL_REST = 3;
 export const SCOUT_SHORT_WAIT_MS = 60_000;
 export const REJECTED_SHOWN_MS = 30 * 86_400_000;
-export const CREDIT_ERROR = /credit balance|billing|insufficient_quota/iu;
 const CLOUD_KEY = 'scout:cloud-runs';
 const HOUR = 3_600_000;
 
