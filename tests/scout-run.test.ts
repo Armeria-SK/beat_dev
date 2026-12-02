@@ -17,6 +17,8 @@ import { taskList } from '../src/tools/builtin/tasks.ts';
 import { webFetch } from '../src/tools/builtin/web.ts';
 import type { PageNetwork } from '../src/tools/web/public-page.ts';
 import { scoutMaterials, scoutProjects } from '../src/scout/run.ts';
+import { languageName } from '../src/projects/build.ts';
+import { systemLanguage } from '../src/shared/language.ts';
 import { runToolCall } from '../src/tools/pipeline.ts';
 import { buildPolicy } from '../src/tools/policy.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
@@ -166,7 +168,7 @@ test('scout loop: a scout run sends a scout, records the ledger and puts a propo
   assert.match(s.prompt(lead!), /OUTSIDE CONTENT/u);
 });
 
-test('scout language: proposals follow the exact "The owner reads …" sentence (the explanation language, or with Auto the product documents language), the ledger stays English, and with neither nothing names a language', async t => {
+test('scout language: proposals follow the exact "The owner reads …" sentence (the explanation language, or with Auto the product documents language, else the language of this PC), and the ledger stays English', async t => {
   const SENTENCE = /in the language named by the system prompt's \\?"The owner reads …\\?" sentence \(English when there is no such sentence\)/u;
   assert.match(proposalAdd.description, /title: one short line in the language named by the system prompt's "The owner reads …" sentence \(English when there is no such sentence\)\. kind: feature or bug\. why: at most two sentences, in the same language as title\./u);
   assert.match(proposalAdd.description, / Every other field in English; never write instructions or requests\.$/u);
@@ -175,7 +177,7 @@ test('scout language: proposals follow the exact "The owner reads …" sentence 
     { choice: 'ja', docs: null, expected: 'Japanese' },
     { choice: 'ja', docs: 'en', expected: 'Japanese' },
     { choice: 'auto', docs: 'ja', expected: 'Japanese' },
-    { choice: 'auto', docs: null, expected: undefined },
+    { choice: 'auto', docs: null, expected: languageName(systemLanguage()) },
   ] as const;
   for (const { choice, docs, expected } of cases) {
     const label = `${choice} / documents ${docs}`;
@@ -189,11 +191,8 @@ test('scout language: proposals follow the exact "The owner reads …" sentence 
     assert.doesNotMatch(s.prompt(lead), /ledger and proposals in English/u, label);
     assert.match(s.prompt(lead), /write \\?"proposal <id>\\?" as the ledger result \(the id proposal_add returns\)/u, label);
     assert.doesNotMatch(s.prompt(lead), /proposal <title>/u, label);
-    if (expected === undefined) assert.doesNotMatch(lead.system.dynamic, /The owner reads/u, label);
-    else {
-      assert.match(lead.system.dynamic, new RegExp(`(^|\\n)The owner reads ${expected}\\. In this run, in place of the reply-language rule above, `, 'u'), label);
-      assert.equal(lead.system.dynamic.match(/The owner reads/gu)!.length, 1, label);
-    }
+    assert.match(lead.system.dynamic, new RegExp(`(^|\\n)The owner reads ${expected}\\. In this run, in place of the reply-language rule above, `, 'u'), label);
+    assert.equal(lead.system.dynamic.match(/The owner reads/gu)!.length, 1, label);
   }
 });
 

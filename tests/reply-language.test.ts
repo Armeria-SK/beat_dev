@@ -13,6 +13,8 @@ import type { StopReason, ToolCall } from '../src/engine/types.ts';
 import { buildDynamic, ensureWorkspace, readTemplate, WORKSPACE_FILES } from '../src/engine/workspace.ts';
 import { resolvePaths } from '../src/paths.ts';
 import { systemLocale } from '../src/tools/browser/driver.ts';
+import { languageName } from '../src/projects/build.ts';
+import { ownerLanguageTag, systemLanguage } from '../src/shared/language.ts';
 import { attachmentBlock, LEGACY_ATTACHMENT_FRAMES, stripAttachments, type Upload } from '../src/uploads/store.ts';
 import { CONVERSATION, settled, startApp } from './app-setup.ts';
 import { tempDir, testConfig, type Script, withLoad } from './helpers.ts';
@@ -75,9 +77,10 @@ test('返事の言語: 新しい会話の固定の system は英語のルール�
   assert.deepEqual(s.app.db.prepare(LANGUAGE_KV).all(), []);
 });
 
-test('説明の言語: ja・en にすると、タスクの実行の動的な部分に持ち主が読む言語の指示が付く。auto と、会話の実行には付かない', async t => {
+test('説明の言語: タスクの実行の動的な部分に持ち主が読む言語の指示が付く（ja・en はそれ、auto は製品の文書の言語が無ければこの PC の言語）。会話の実行には付かない', async t => {
   const dynamics = new Map<string, string>();
-  for (const [choice, name] of [['ja', 'Japanese'], ['en', 'English'], ['auto', undefined]] as const) {
+  const system = languageName(systemLanguage());
+  for (const [choice, name] of [['ja', 'Japanese'], ['en', 'English'], ['auto', system]] as const) {
     const s = await startApp(t, { configure: c => { c.ui.explainLanguage = choice; } });
     s.adapter().scripts = [say('done'), say('こんにちは')];
     const task = s.app.tasks.create({ title: 'Build the shop', origin: 'user', actor: 'user' });
@@ -87,20 +90,30 @@ test('説明の言語: ja・en にすると、タスクの実行の動的な部�
     const dynamic = s.adapter().calls.at(-1)!.system.dynamic;
     dynamics.set(choice, dynamic);
     assert.ok(dynamic.includes(REPLY_DIRECTIVE), choice);
-    if (name === undefined) assert.doesNotMatch(dynamic, /The owner reads/u, choice);
-    else assert.match(dynamic, new RegExp(`^The owner reads ${name}\\. In this run, in place of the reply-language rule above, write the progress text between tool calls, the task_complete summary, notes and questions in ${name}, even if the task, the files or these instructions are in another language\\. The product's documents \\(plan, acceptance items, deviation notes\\) keep the language named for them\\. Code, commands and quoted text stay as they are\\.$`, 'mu'), choice);
+    assert.match(dynamic, new RegExp(`^The owner reads ${name}\\. In this run, in place of the reply-language rule above, write the progress text between tool calls, the task_complete summary, notes and questions in ${name}, even if the task, the files or these instructions are in another language\\. The product's documents \\(plan, acceptance items, deviation notes\\) keep the language named for them\\. Code, commands and quoted text stay as they are\\.$`, 'mu'), choice);
 
     const sent = await s.json(`/api/conversations/${CONVERSATION}/messages`, 'POST', { text: 'こんにちは' });
     await settled(s.app, sent.body.runId);
     assert.doesNotMatch(s.adapter().calls.at(-1)!.system.dynamic, /The owner reads/u, `${choice}: 会話の返事は持ち主が書いた言語のまま`);
   }
-  const base = dynamics.get('auto')!;
-  for (const [choice, name] of [['ja', 'Japanese'], ['en', 'English']] as const) {
-    const sentence = /^The owner reads .*$/mu.exec(dynamics.get(choice)!)![0];
-    assert.ok(sentence.startsWith(`The owner reads ${name}.`), choice);
-    const gap = `${REPLY_DIRECTIVE}\n\n`;
-    assert.equal(dynamics.get(choice), base.replace(gap, `${gap}${sentence}\n\n`), `${choice}: auto の文に、文を 1 つ足しただけ`);
+  const without = (dynamic: string) => dynamic.replace(/^The owner reads .*\n\n/mu, '');
+  for (const choice of ['ja', 'en', 'auto']) {
+    assert.equal(dynamics.get(choice)!.match(/The owner reads/gu)!.length, 1, choice);
+    assert.ok(dynamics.get(choice)!.includes(`${REPLY_DIRECTIVE}\n\nThe owner reads `), `${choice}: 返事の言語の決まりのすぐ後`);
+    assert.equal(without(dynamics.get(choice)!), without(dynamics.get('ja')!), `${choice}: 違うのはその 1 文だけ`);
   }
+});
+
+test('持ち主が読む言語の札: ja・en はそれ、auto は製品の文書の言語、無ければこの PC の言語（地域を外した主な部分）', () => {
+  const config = (explainLanguage: 'auto' | 'en' | 'ja') => ({ ...testConfig(), ui: { explainLanguage } });
+  const french = () => 'fr';
+  assert.equal(ownerLanguageTag(config('ja'), 'en', french), 'ja');
+  assert.equal(ownerLanguageTag(config('en'), 'ja', french), 'en');
+  assert.equal(ownerLanguageTag(config('auto'), 'ja', french), 'ja');
+  assert.equal(ownerLanguageTag(config('auto'), null, french), 'fr');
+  assert.equal(ownerLanguageTag(config('auto'), undefined, french), 'fr');
+  assert.equal(systemLanguage(), new Intl.Locale(Intl.DateTimeFormat().resolvedOptions().locale).language);
+  assert.doesNotMatch(systemLanguage(), /-/u);
 });
 
 test('説明の言語: 調べる実行には、ja・en でも持ち主が読む言語の指示が付かず、auto と同じ動的な部分になる', async t => {

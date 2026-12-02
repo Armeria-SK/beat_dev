@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import { builtinTools } from '../src/app.ts';
 import { ownerSpeech } from '../src/db/conversations.ts';
 import { OwnerAct, OWNER_TEXT_MAX } from '../src/research/run.ts';
+import { languageName } from '../src/projects/build.ts';
+import { systemLanguage } from '../src/shared/language.ts';
 import { settled, uuid, waitFor } from './app-setup.ts';
 import { storeText } from '../src/shared/messages/stores.ts';
 import { ATTACHMENT_OPEN } from '../src/uploads/store.ts';
@@ -607,4 +609,26 @@ test('自動の始まり: 外の実行役に結ばれた会話を元にしては
   const started = await s.app.research.autoStart(input);
   assert.ok(started, 'the same product and conversation start research once the conversation is not bound to a runtime');
   await s.settle();
+});
+
+test('言語: 調べる頼みは、持ち主が読む言語（説明の言語、auto は製品の文書の言語、無ければこの PC の言語）で機能の名前・説明・最後の 1 行を書かせ、名前・URL・抜き書きはそのまま', async t => {
+  const cases = [
+    { choice: 'ja', docs: null, expected: 'Japanese' },
+    { choice: 'en', docs: 'ja', expected: 'English' },
+    { choice: 'auto', docs: 'ja', expected: 'Japanese' },
+    { choice: 'auto', docs: null, expected: languageName(systemLanguage()) },
+  ] as const;
+  for (const { choice, docs, expected } of cases) {
+    const label = `${choice} / documents ${docs}`;
+    const s = await researchApp(t, { configure: c => { c.ui.explainLanguage = choice; } });
+    if (docs) s.app.projects.setDocLanguage(s.projectId, docs);
+    s.adapter().scripts.push(reply('Tell me more.'), ...BATCH_PART());
+    await s.send(1, 'Markdown のメモアプリが欲しい');
+    await s.settle(label);
+    const part = s.app.research.store.parts(s.records()[0]!.id)[0]!;
+    const prompt = s.users(part.conversationId)[0]!.content;
+    assert.ok(prompt.includes(`The owner reads ${expected}. Write feature names, details and your final line in ${expected}, even though these instructions and the pages are in another language. Product and library names, URLs and sentences copied from pages stay exactly as they are.`), label);
+    assert.equal(prompt.match(/The owner reads/gu)!.length, 1, label);
+    assert.ok(prompt.indexOf('The owner reads') < prompt.indexOf("The owner's own words"), `${label}: 持ち主の言葉の枠の外`);
+  }
 });
