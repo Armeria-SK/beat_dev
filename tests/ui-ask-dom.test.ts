@@ -1,5 +1,6 @@
 import { byText, cleanup, click, input, loadTsx, render, update } from './helpers/dom.ts';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, mock, test } from 'node:test';
 import { createElement, type ComponentType } from 'react';
 import type { ChecklistItem, Message } from '../web/src/api.ts';
@@ -150,4 +151,28 @@ test('ui/ask-dom: hidden while a run is going and in helper conversations; back 
   await cleanup();
   const helper = await renderChat({ helper: true });
   assert.equal(card(helper.container) === null, true, 'not in a helper conversation');
+});
+
+test('ui/ask-dom: a question that arrives after the owner scrolled up during the run is brought into view (the thread goes back to the bottom)', async () => {
+  const running = await renderChat({ draft: { runId: 'r2', conversationId: CHAT, modelId: 'm', text: 'working' } });
+  const thread = running.container.querySelector<HTMLElement>('.bt-thread')!;
+  let top = 0;
+  Object.defineProperty(thread, 'scrollHeight', { configurable: true, get: () => 2000 });
+  Object.defineProperty(thread, 'clientHeight', { configurable: true, get: () => 400 });
+  Object.defineProperty(thread, 'scrollTop', { configurable: true, get: () => top, set: (value: number) => { top = value; } });
+  top = 300;
+  await update(() => { thread.dispatchEvent(new window.Event('scroll', { bubbles: true })); });
+  await running.rerender(0, { runId: 'r2', conversationId: CHAT, modelId: 'm', text: 'working more' });
+  assert.equal(top, 300, 'while the run streams, the place the owner scrolled to is kept');
+  await running.rerender(1, undefined);
+  assert.ok(card(running.container), 'the card is shown once the run ended');
+  assert.equal(top, 2000, 'the thread is at the bottom, where the card is');
+});
+
+test('ui/ask-dom: the thread gives the card the full lane width (without the rule it falls back to the 320px of .bt-card)', () => {
+  const css = readFileSync(new URL('../web/src/ui/styles/frame.css', import.meta.url), 'utf8');
+  const rule = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].find(m => m[1]!.split(',').some(s => s.trim() === '.bt-app__main .bt-thread > .ui-ask'));
+  assert.ok(rule, 'a rule for the card as a thread row');
+  assert.match(rule[2]!, /max-width:\s*720px/u);
+  assert.match(rule[2]!, /width:\s*100%/u);
 });
