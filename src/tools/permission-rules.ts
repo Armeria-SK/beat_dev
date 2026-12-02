@@ -98,6 +98,8 @@ export function parsePermissionRule(text: string): PermissionRule {
   // Claude Code の名前は大文字小文字を問わない。beat の道具の名前はそのまま
   const tools = FAMILIES.get(claude ? key : name) ?? new Set([name]);
   if (spec === '' || spec === '*') return { text: raw, tools, kind: 'any' };
+  // ホストの決まりは browser_act に書く（押す・打つ・まとめ操作の全部に当たる）。browser_click・browser_type だけに書いた決まりは、まとめ操作の中の同じ操作を止めない
+  if (name !== 'browser_act' && BROWSER_ACT_TOOLS.has(name)) throw new RuleError(`permission rule "${text}": write browser_act(${spec}) instead. It covers clicking, typing and browser_act steps on that site; ${name} alone would miss the same action inside browser_act`);
   const family = [...tools][0]!;
   if (SHELL_TOOLS.has(family)) return { text: raw, tools, kind: 'shell', ...shellSpec(spec, text) };
   if (READ_TOOLS.has(family) || WRITE_TOOLS.has(family)) return { text: raw, tools, kind: 'path', pattern: pathSpec(spec, text) };

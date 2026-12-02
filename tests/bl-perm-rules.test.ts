@@ -233,3 +233,17 @@ test('A path rule cannot carry a domain: specifier (it would silently match noth
   for (const bad of ['web_download(domain:evil.com)', 'Edit(domain:evil.com)', 'Read(domain:=x.example.com)', 'file_read(C:/a:b)']) assert.throws(() => parsePermissionRule(bad), RuleError, bad);
   for (const good of ['web_download(downloads)', 'file_read(C:/Users/me/x)', 'file_read(C:\\x)', 'Edit(~/notes)']) assert.doesNotThrow(() => parsePermissionRule(good), good);
 });
+
+// 3 回目の審査 5: browser_click(domain:…)・browser_type(domain:…) は、まとめ操作（browser_act）の中のクリック・入力を止めないので、読み込みで断って書き方を示す
+test('browser_click・browser_type にホストの指定を書くと読み込みで断り、browser_act(domain:…) と書くよう示す。道具ごとの決まり（指定なし）は今までどおり', () => {
+  for (const tool of ['browser_click', 'browser_type']) {
+    for (const list of ['allow', 'ask', 'deny'] as const) {
+      const errors = ruleErrors({ [list]: [`${tool}(domain:example.com)`] });
+      assert.equal(errors.length, 1, `${list} ${tool}`);
+      assert.match(errors[0]!, /browser_act\(domain:example\.com\)/u);
+    }
+    assert.throws(() => parsePermissionRule(`${tool}(domain:=pay.example.com)`), RuleError);
+    assert.deepEqual([...parsePermissionRule(tool).tools], [tool]);
+    assert.equal(parsePermissionRule(`${tool}(*)`).kind, 'any');
+  }
+});
