@@ -242,3 +242,19 @@ test('WebFetch の allow は web_download・browser_open を通す決まりに�
     assert.equal(decideByRules(rules, { tool: 'browser_open', hosts: ['example.com'] }, env), undefined, allow);
   }
 });
+
+test('包んだコードの中で git の旗を挟んでも ask Bash(git commit *) は持ち主に聞く（判定役オン・判定役は呼ばれない）', async t => {
+  for (const command of ['powershell -NoProfile -Command "git -C . commit -m x"', "Start-Process git -ArgumentList '-C','.','commit','-m','x' -Wait", "iex 'git -C . commit -m x'"]) {
+    const r = rig(t, { ask: ['Bash(git commit *)'] }, 'on');
+    r.config.tools.shell.shell = 'powershell';
+    r.judge.answer = '{"decision":"allow","reason":"fine"}';
+    const out = await r.call('shell_run', { command });
+    assert.equal(out.decidedBy, 'pending', `${command}: ${out.decidedBy}: ${out.output.content.slice(0, 200)}`);
+    const rows = r.pending.list({ status: 'waiting' });
+    assert.equal(rows.length, 1, command);
+    assert.notEqual(rows[0]!.kind, 'judge', command);
+    assert.notEqual(rows[0]!.kind, 'judge_failed', command);
+    assert.deepEqual(r.ran, [], command);
+    assert.equal(r.judge.calls, 0, command);
+  }
+});
