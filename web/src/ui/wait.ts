@@ -1,6 +1,8 @@
 import type { WaitReason } from '../api.ts';
 import { formatDateTimeSmart, t } from '../i18n/index.ts';
 
+const COPY = { cap: 'ui.wait.copy.cap', not_git: 'ui.wait.copy.not_git', off: 'ui.wait.copy.off', single: 'ui.wait.copy.single', ran_main: 'ui.wait.copy.ran_main' } as const;
+
 export function waitText(reason: WaitReason, now = Date.now()): string {
   switch (reason.kind) {
     case 'owner': return t('ui.wait.owner');
@@ -16,7 +18,7 @@ export function waitText(reason: WaitReason, now = Date.now()): string {
       const main = reason.hold === 'build' ? (ids ? t('ui.wait.buildPending', reason.title, ids) : t('ui.wait.build', reason.title))
         : reason.hold === 'changes' ? (ids ? t('ui.wait.changesPending', reason.title, ids) : t('ui.wait.changes', reason.title))
         : ids ? t('ui.wait.productPending', reason.title, ids) : t('ui.wait.product', reason.title);
-      return reason.copy ? `${main} · ${t(`ui.wait.copy.${reason.copy}`)}` : main;
+      return reason.copy ? `${main} · ${t(COPY[reason.copy])}` : main;
     }
     case 'slots': return t('ui.wait.slots');
     case 'no_provider': return t('ui.wait.noProvider');
