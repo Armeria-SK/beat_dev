@@ -7,3 +7,6 @@ export const RUNTIME_BACKGROUND_HEAD_OPEN = false;
 export function runtimeModelPlaceable(route: string, index: number, open: boolean = RUNTIME_BACKGROUND_HEAD_OPEN): boolean {
   return index === 0 && (route === 'chat' || (open && route === 'background'));
 }
+
+// 外の実行役の Build の回が動いているあいだ、タスクごとに置く kv の印（値は { run, runtime }）。ワーカーが回を終えるときに消す。起動し直したときに残っていれば、その回は見張りが終わっていない
+export const RUNTIME_BUILD_KV = 'runtime-build:';

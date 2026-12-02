@@ -100,8 +100,9 @@ export type EngineResult =
     guarded?: RunGuarded;
   };
 
-// 回のあとの見張りが見た、守りに当たる変化。paths: 印の付いたファイル（先頭から）、more: 書き切れなかった数、git: 変わった git の守る所（config・hooks など）、unseen: 返事のあとの状態を取れず、一覧が無い
-export interface RunGuarded { paths: string[]; more: number; git: string[]; unseen: boolean }
+// 回のあとの見張りが見た、守りに当たる変化。paths: 印の付いたファイル（先頭から）、more: 書き切れなかった数、git: 変わった git の守る所（config・hooks など）、unseen: 返事のあとの状態を取れず、一覧が無い、
+// commanded: その回で beat の shell_run が動いた（変化はそのコマンドのせいかもしれない）、restarted: 回の途中で beat が起動し直した
+export interface RunGuarded { paths: string[]; more: number; git: string[]; unseen: boolean; commanded: boolean; restarted?: true }
 
 export type RunEvent =
   | { type: 'run.start'; runId: string; conversationId: string; modelId: string }

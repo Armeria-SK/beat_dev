@@ -1,10 +1,11 @@
 // 外の実行役（Claude Code・Codex）で 1 回の返事を動かす橋（beat auth-runtime AR-7）。
 // 分かれ道は ChatEngine#beginChat の中だけにあり、ここは「発言を渡す → 出来事を写して保存する」だけを持つ。実行役が動かした道具を、beat が動かし直すことはない。
 // 道具の行は、名前を `<種類>:<道具>` にして beat の道具の登録に結び付かないようにし（: は beat の道具の名前に無い）、tool_calls・file_changes の表には書かない。
-import { lstatSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GIT_ALERT_PARTS } from '../changes/git-print.ts';
-import { beginWatch, endWatch, saveRunChanges, type RunWatch, type RuntimeRunChanges } from '../changes/runtime.ts';
+import { sha256 } from '../changes/record.ts';
+import { ALERT_MARKS, beginWatch, endWatch, saveRunChanges, type RunWatch, type RuntimeRunChanges } from '../changes/runtime.ts';
 import { readRulePaths } from '../config/permissions.ts';
 import type { AppConfig } from '../config/schema.ts';
 import type { Conversations } from '../db/conversations.ts';
@@ -29,6 +30,7 @@ import { pendingText } from '../shared/messages/pending.ts';
 import { providerText } from '../shared/messages/providers.ts';
 import { plainBlock, plainLine } from '../shared/plain-text.ts';
 import { redactExact, redactJsonValue, redactSecrets } from '../shared/redaction.ts';
+import { RUNTIME_BUILD_KV } from '../shared/runtime-build.ts';
 import { TOOL_INPUT_PREVIEW_CHARS, TOOL_OUTPUT_LIMIT } from '../tools/pipeline.ts';
 import type { RunBus } from './bus.ts';
 import { planBlocksOf, unreadPlanBlocks, type PlanBlockTool } from './runtime-plan-blocks.ts';
@@ -256,6 +258,7 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
   let timedOut = false;
   let planText = '';
   let watch: RunWatch | undefined;
+  const turnStarted = Date.now();
   // Build の回: 渡した beat の道具の名前、実行役自身の求めを断った数（上限で止めた）、終え方が決まったあとに止めたか
   const buildOffered = new Set(building?.run.tools.specs.map(spec => spec.name) ?? []);
   let buildDeclines = 0;
@@ -514,6 +517,12 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
       if (began === 'stopped') return cancelled();
       watch = began;
     }
+    // Build の回は、返事の前の状態が取れないと、実行役が変えたファイルを見られない（済みにする前の見張りが効かない）。そのときは実行役を起こさない（黙って提供元へも移さない）
+    if (building && !watch?.before.ok) return fail('provider_error', 'runtime.build_unwatched', { state: watch && !watch.before.ok ? watch.before.state : 'unknown' });
+    // Build の回が始まったことを残す（返事の途中で beat が止まったら、起動し直したときに見張りの代わりに持ち主待ちにする。ワーカーが回を終えるときに消す）
+    if (building && deps.kv) {
+      try { deps.kv.setJson(`${RUNTIME_BUILD_KV}${building.id}`, { run: runId, runtime: runtimeId }); } catch (error) { log(`[WARN] Could not mark the Build turn of task ${building.id} as started: ${clean((error as Error).message)}`); }
+    }
     try {
       held.session = await deps.runtimes.registry.start(config, runtimeId, {
         conversationId, cwd: folder.root, model: input.model, signal, beatPort: config.server.port,
@@ -648,12 +657,28 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
   }
   // Build の回で、守りに当たる変化を見た、または見張りを始めたのに返事のあとの一覧が取れなかった: 受け取っていた task_complete は動かさず（関門のコマンドも流さない）、ワーカーに持ち主待ちを頼む（AR-11b-2）
   const lost = building !== undefined && watch !== undefined && held.session !== undefined && changes === undefined;
-  const alerted = (changes?.files ?? []).filter(file => file.marks.some(mark => mark !== 'guarded'));
-  const guarded: RunGuarded | undefined = building && (changes?.alert || lost) ? {
+  // 持ち主の許しが要るファイル（製品の CLAUDE.md・AGENTS.md など。印 guarded）は、この回に beat の道具が書いた中身のまま（Pending で持ち主が通した書き込みを含む）でなければ守りの変化に数える
+  const ownWrite = (path: string): boolean => {
+    if (!building || !input.projectId || !workRoot) return false;
+    try {
+      const last = deps.conversations.db.prepare("SELECT after_hash FROM file_changes WHERE project_id = ? AND conversation_id = ? AND path = ? AND created_at >= ? AND action IN ('create', 'modify') ORDER BY id DESC LIMIT 1").get(input.projectId, conversationId, path, turnStarted) as { after_hash: string | null } | undefined;
+      return last?.after_hash != null && last.after_hash === sha256(readFileSync(join(workRoot, ...path.split('/'))));
+    } catch { return false; }
+  };
+  const alerted = (changes?.files ?? []).filter(file => file.marks.some(mark => ALERT_MARKS.has(mark)) || (file.marks.includes('guarded') && !ownWrite(file.path)));
+  // 一覧は印の付いたものが先に並ぶので、書き切れなかった分（more）に印の付いたものがありうるのは、一覧の全部に印が付いているときだけ
+  const overflow = changes && changes.more > 0 && changes.files.every(file => file.marks.length > 0) ? changes.more : 0;
+  const commanded = (): boolean => {
+    try {
+      return deps.conversations.db.prepare("SELECT 1 FROM tool_calls WHERE run_id = ? AND tool = 'shell_run' AND decision = 'allow' UNION ALL SELECT 1 FROM pending_actions WHERE run_id = ? AND tool = 'shell_run' AND status IN ('ran', 'failed') LIMIT 1").get(runId, runId) !== undefined;
+    } catch { return true; }
+  };
+  const guarded: RunGuarded | undefined = building && (changes?.alert || lost || alerted.length > 0) ? {
     paths: alerted.slice(0, 10).map(file => clean(file.path, 300)),
-    more: Math.max(0, alerted.length - 10) + (changes?.more ?? 0),
+    more: Math.max(0, alerted.length - 10) + overflow,
     git: (changes?.git ?? []).filter(part => GIT_ALERT_PARTS.has(part)),
     unseen: changes ? changes.unseen : true,
+    commanded: commanded(),
   } : undefined;
   if (guarded) {
     flags.push('runtime_build_guarded');

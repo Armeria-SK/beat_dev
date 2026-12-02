@@ -99,6 +99,7 @@ const en = {
   'runtime.guard.build_only': 'Not allowed by beat: in a Build, the runtime writes files and runs commands only through the beat tools, so its own request was declined. You were not asked',
   'runtime.guard.build_ended': 'Not allowed by beat: this Build turn had already ended (the task was completed, checkpointed or a question was asked). You were not asked',
   'runtime.build_unsupported': 'The external runtime "{id}" cannot run a Build yet. Use Claude Code or a model with an API key for Builds',
+  'runtime.build_unwatched': 'The state of the product files could not be taken before the Build ({state}), so the runtime was not started: without it, beat cannot see which files the runtime changes. Check that the product folder is a git repository that works',
   'runtime.build_worktree': 'The external runtime "{id}" cannot run a Build in a separate working copy yet, so the task waits',
   'runtime.build_declined': 'The external runtime asked {count} times to use its own tools in one Build turn, so the turn was stopped by beat. In a Build it may only read with its own tools; writing and commands go through the beat tools',
   'runtime.tool_lost': '(The result did not arrive)',

@@ -43,6 +43,8 @@ const en = {
   'legacy_none': 'The task is waiting for your reply.',
   'legacy_stopped': 'The owner chose to stop here.',
   'guarded_why': "A runtime (Claude Code) writes and runs commands only through beat's tools during a Build. These files changed some other way, so the task was stopped before it was marked done. Check the files, then continue the Build or stop it.",
+  'guarded_why_command': "A runtime (Claude Code) writes files only through beat's tools during a Build, and beat's file tools did not write these files. A command run during the turn may have changed them (for example a shell_run that wrote into .git). The task was stopped before it was marked done. Check the files, then continue the Build or stop it.",
+  'guarded_pick': 'Pick “Continue the Build” or “Stop the Build”. A written answer cannot decide this question',
   'guarded_go': 'Continue the Build',
   'guarded_stop': 'Stop the Build',
   'ask_shown': 'The owner sees {count} question(s) as a card. Stop here; their answers arrive as their next message (they may type something else instead).',

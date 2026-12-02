@@ -57,7 +57,7 @@ export interface RuntimeRunChanges {
 export const MAX_DIRTY = 2000;
 const READ_BUDGET = 64 * 1024 * 1024;
 const WATCH_TIMEOUT_MS = 20_000;
-const ALERT_MARKS: ReadonlySet<RunMark> = new Set<RunMark>(['protected', 'unsafe', 'link', 'outside']);
+export const ALERT_MARKS: ReadonlySet<RunMark> = new Set<RunMark>(['protected', 'unsafe', 'link', 'outside']);
 
 const sha = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');
 

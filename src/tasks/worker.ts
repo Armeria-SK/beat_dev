@@ -7,6 +7,7 @@ import type { KV } from '../db/kv.ts';
 import { Runs } from '../db/runs.ts';
 import { UNATTENDED_ITERATION_CEILING, type ChatEngine } from '../engine/chat.ts';
 import type { EngineResult, RunGuarded } from '../engine/types.ts';
+import { RUNTIME_BUILD_KV } from '../shared/runtime-build.ts';
 import type { CuriosityStore } from '../curiosity/store.ts';
 import { curiosityText } from '../curiosity/text.ts';
 import { bookPressureText, conversationWindow, isNoProposal, productMemoryBudget, productMemoryText, reviewEvidence, reviewPrompt, reviewUptoKey, type ReviewEvidence, reviewWindowLimits, seedSkillUpto, SKILL_REVIEW_TOOLS, skillUpto, skillUptoKey, TIDY_FORBIDDEN_TOOLS, TRIGGER_TEXT, type ReviewJob, type ReviewJobs, type ReviewKind, type WindowLimits } from '../memory/review.ts';
@@ -245,6 +246,7 @@ export class Worker {
 
   start(): void {
     this.#stopped = false;
+    this.#recoverRuntimeBuilds();
     const recovered = this.#d.tasks.recoverExpiredLeases({ all: true });
     if (recovered) this.#d.log(`[INFO] Put ${recovered} task(s) that had stopped midway back in the queue`);
     const reviews = this.#d.reviews?.recoverRunning() ?? 0;
@@ -1239,31 +1241,60 @@ export class Worker {
   }
 
   // その実行が使った外の実行役の ID（実行の記録のモデルから。分からなければモデルの ID）
-  #runtimeOf(runId: string): string {
-    const modelId = new Runs(this.#d.db).get(runId)?.model_id ?? '';
+  #runtimeOf(runId: string, fallback = ''): string {
+    const modelId = new Runs(this.#d.db).get(runId)?.model_id ?? fallback;
     const model = this.#d.config().models.find(m => m.id === modelId);
-    return model && isRuntimeModel(model) ? model.runtime : modelId;
+    return model && isRuntimeModel(model) ? model.runtime : modelId || fallback;
+  }
+
+  // 外の実行役の Build の回の途中で beat が止まった（起動し直した）タスクは、返事のあとの見張りが無いので、待ち行列へ戻さず持ち主待ちにする（AR-11b-2）
+  #recoverRuntimeBuilds(): void {
+    const marks = this.#d.db.prepare('SELECT key FROM kv WHERE key >= ? AND key < ?').all(RUNTIME_BUILD_KV, `${RUNTIME_BUILD_KV.slice(0, -1)};`) as Array<{ key: string }>;
+    for (const { key } of marks) {
+      const mark = this.#d.kv.getJson<{ run?: unknown; runtime?: unknown }>(key);
+      this.#d.kv.delete(key);
+      const task = this.#d.tasks.get(key.slice(RUNTIME_BUILD_KV.length));
+      if (!task || task.status !== 'running' || typeof mark?.run !== 'string') continue;
+      const runtime = typeof mark.runtime === 'string' ? mark.runtime : '';
+      this.#d.log(`[WARN] Task ${task.id} was in a Build turn on ${runtime || 'a runtime'} when beat stopped, so it waits for the owner instead of going back to the queue`);
+      this.#guardedWait(task, { paths: [], more: 0, git: [], unseen: true, commanded: false, restarted: true }, mark.run, runtime);
+    }
   }
 
   // 守りの変化を見た Build を、持ち主が「続ける・止める」を選ぶまで待たせる（質問の答えで動き出す。止めるを選べば取り消す）。変わったファイルの名前を質問と知らせに出す。
   // 質問を置けないときは失敗にする（済みにはしない。持ち主は Run now でやり直せる）
-  #guardedWait(task: Task, guarded: RunGuarded, runId: string): void {
+  #guardedWait(task: Task, guarded: RunGuarded, runId: string, runtime = ''): void {
     const { tasks, notifications } = this.#d;
     const language = this.#language();
     this.#d.kv.delete(`task-idle:${task.id}`);
     this.#d.kv.delete(splitKey(task.id));
-    const named = [...guarded.paths, ...guarded.git.map(part => `.git (${part})`)].join(', ');
-    const files = named === '' ? taskText(language, 'guarded.files_unseen') : guarded.more > 0 ? taskText(language, 'guarded.more', { files: named, more: guarded.more }) : named;
-    const question = taskText(language, 'guarded.question', { title: task.title, runtime: this.#runtimeOf(runId), files });
+    const files = this.#guardedFiles(guarded);
+    const question = taskText(language, guarded.commanded ? 'guarded.question_command' : 'guarded.question', { title: task.title, runtime: this.#runtimeOf(runId, runtime), files });
     try {
       if (!this.#d.questions) throw new Error('no question store');
-      this.#d.questions.addGuardedStop({ projectId: task.project_id, taskId: task.id, conversationId: tasks.get(task.id)?.conversation_id ?? null, question });
+      this.#d.questions.addGuardedStop({ projectId: task.project_id, taskId: task.id, conversationId: tasks.get(task.id)?.conversation_id ?? null, question, commanded: guarded.commanded });
       tasks.setWaiting(task.id, 'question', question, runId);
     } catch (error) {
       this.#d.log(`[WARN] Could not ask the owner about task ${task.id}, so it is stopped as failed: ${(error as Error).message}`);
       tasks.finish(task.id, 'failed', question, 'beat', runId);
     }
     notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.runtime_guarded', { title: task.title, files }), body: question, link: `#/tasks/${task.id}`, dedupKey: `runtime-guarded:${task.id}:${runId}`, projectId: task.project_id });
+  }
+
+  #guardedFiles(guarded: RunGuarded): string {
+    const language = this.#language();
+    const named = [...guarded.paths, ...guarded.git.map(part => `.git (${part})`)].join(', ');
+    if (named === '') return taskText(language, guarded.restarted ? 'guarded.files_restart' : 'guarded.files_unseen');
+    return guarded.more > 0 ? taskText(language, 'guarded.more', { files: named, more: guarded.more }) : named;
+  }
+
+  // 守りの変化を見たときに、タスクがもう終わっていた（実行役が自分で取り消した・持ち主が止めたなど）: 状態は変えず、タスクの記録と知らせに残す
+  #guardedEnded(task: Task, guarded: RunGuarded, runId: string, status: string): void {
+    const language = this.#language();
+    const files = this.#guardedFiles(guarded);
+    const text = taskText(language, 'guarded.after_end', { status, files });
+    this.#d.tasks.event(task.id, 'runtime_guarded', 'beat', text, runId);
+    this.#d.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.runtime_guarded_ended', { title: task.title, files }), body: text, link: `#/tasks/${task.id}`, dedupKey: `runtime-guarded:${task.id}:${runId}`, projectId: task.project_id });
   }
 
   #followUpAnswers(taskId: string, runId: string): void {
@@ -1277,6 +1308,7 @@ export class Worker {
     const projectId = task.project_id;
     const language = this.#language();
     const idleKey = `task-idle:${task.id}`;
+    this.#d.kv.delete(`${RUNTIME_BUILD_KV}${task.id}`);
     // 仕事をした回は、spawned_by でたどれる先祖すべての進展なしの数も消す（子孫が仕事をしている親は止めない。何もしない子ばかりなら親は 3 回で止まる）
     if (result.ok && result.workDone > 0) {
       const seen = new Set<string>([task.id]);
@@ -1287,14 +1319,17 @@ export class Worker {
     }
     // 実行中に、ユーザーが取り消した・完了にした（またはモデルが道具で終えた）なら、その状態を尊重する
     const status = tasks.get(task.id)?.status;
+    // 外の実行役の Build の回のあとの見張りが守りの変化を見た: 終え方（task_complete など）に関係なく済みにせず、持ち主待ちにする。もう終わっていたタスクは、記録と知らせに残す（AR-11b-2）
+    if (result.guarded) {
+      if (status === 'running') {
+        this.#guardedWait(task, result.guarded, runId);
+        return;
+      }
+      this.#guardedEnded(task, result.guarded, runId, status ?? 'deleted');
+    }
     if (status !== 'running') {
       this.#d.kv.delete(splitKey(task.id));
       if (status === 'done' || status === 'failed' || status === 'cancelled') this.#followUpAnswers(task.id, runId);
-      return;
-    }
-    // 外の実行役の Build の回のあとの見張りが守りの変化を見た: 終え方（task_complete など）に関係なく済みにせず、持ち主待ちにする（AR-11b-2）
-    if (result.guarded) {
-      this.#guardedWait(task, result.guarded, runId);
       return;
     }
     // 割り込みは、やり直しと同じに数える（区切りの数を消しも増やしもしない）

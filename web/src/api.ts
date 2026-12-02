@@ -80,7 +80,7 @@ export interface PendingAction {
 export interface JudgedCounts { allowed: number; parked: Partial<Record<PendingKind, number>>; notParked: number; ruled?: Record<string, number> }
 export interface ApprovalRule { id: number; project_id: string; project_name: string | null; archived: boolean; kind: 'judge' | 'send' | 'delete' | 'policy'; tool: string; shown: string; created_at: number; push?: true; outside?: true; inactive?: true }
 export interface PendingCounts { waiting: number; byProject: Record<string, number>; acceptanceChanges: Record<string, number>; judgedToday: { allowed: number; parked: number } }
-export type QuestionKind = 'ai' | 'stuck' | 'check_failed' | 'submit_refused';
+export type QuestionKind = 'ai' | 'stuck' | 'check_failed' | 'submit_refused' | 'guarded';
 export type QuestionFix = 'queued' | 'running' | 'done' | 'failed';
 export interface Question {
   id: number; project_id: string | null; task_id: string | null; kind: QuestionKind; question: string; why: string | null; options: string[]; chosen: number | null;
