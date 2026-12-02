@@ -216,7 +216,7 @@ export function registerProjectRoutes(router: Router, app: App): void {
     const proposed = app.acceptance.proposed(projectId);
     return proposed ? { version: proposed.doc.version, items: proposed.doc.items } : null;
   };
-  const draftConversation =(projectId: string, value: string | null | undefined): string | undefined => (value && app.plans.owns(projectId, value) ? value : undefined);
+  const draftConversation = (projectId: string, value: string | null | undefined): string | undefined => (value && app.plans.owns(projectId, value) ? value : undefined);
   const acceptanceWire = (projectId: string, conversationId?: string, doc: AcceptanceDoc | undefined = accepted(() => app.acceptance.read(projectId, conversationId))) => {
     const frozen = app.acceptance.latest(projectId);
     return {

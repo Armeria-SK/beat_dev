@@ -783,3 +783,16 @@ test('build-wait 8: Build を始められないと先に分かるとき（計画
   assert.equal(s.rows(shop.id).at(-1)!.status, 'pending');
   assert.equal(s.versionCount(shop.id), 1);
 });
+
+test('build-wait 8: 承認して Build でも、Approve と同じ後始末をする（別の言語の案なら自動の製品の doc_language が移り、project.changed が流れる）', async t => {
+  const s = await setup(t);
+  const auto = await s.frozen('auto');
+  s.app.db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(auto.task.id);
+  await s.propose(auto.id, uuid(2), 'change', { changes: [{ op: 'add', result: '共有リンクは期限で切れる', source: 'ai_added', check: 'look' }], language: 'ja' });
+  const from = s.events.length;
+  const built = await approveBuild(s, auto.id, String(s.rows(auto.id).at(-1)!.id));
+  assert.equal(built.status, 201, JSON.stringify(built.body));
+  assert.equal(s.app.projects.get(auto.id)!.doc_language, 'ja');
+  assert.ok(s.events.slice(from).some(e => e.type === 'project.changed' && e.projectId === auto.id && e.change === 'updated'), 'decided() の知らせ');
+  assert.ok(s.events.slice(from).some(e => e.type === 'acceptance.changed' && e.projectId === auto.id && e.version === 2));
+});
