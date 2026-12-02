@@ -225,7 +225,7 @@ test('control bodies: a depth failure inside a body is refused, not skipped', ()
   assert.ok(!lexed.ok && lexed.fail.code === 'depth', lexed.ok ? 'read' : lexed.fail.code);
 });
 
-function world(t: { after: (fn: () => void) => void }, judgeMode: 'on' | 'off') {
+function world(t: { after: (fn: () => void) => void }, judgeMode: 'on' | 'off', judgeAllows = false) {
   const paths = resolvePaths(tempDir(t));
   mkdirSync(paths.workspace, { recursive: true });
   const config = testConfig();
@@ -246,6 +246,7 @@ function world(t: { after: (fn: () => void) => void }, judgeMode: 'on' | 'off') 
   const deps = {
     registry, approvals: new ApprovalBroker(db), pending, db, emit: () => undefined, lastUserRequest: () => 'clean up the project',
     config: () => parsed, permissionMode: () => 'auto' as const,
+    ...(judgeMode === 'on' && judgeAllows ? { autoClassify: async () => '{"decision":"allow","reason":"ordinary"}' } : {}),
   };
   const run = (command: string) => runToolCall({ id: `call-${Math.random()}`, name: 'shell_run', arguments: { command } }, ctx, deps);
   return { run, pending, ran: () => ran };
@@ -268,10 +269,16 @@ test('control bodies: through the pipeline with the judge off, the three command
   const owner = w.pending.list({ status: 'waiting' }).filter(p => /cannot read/u.test(p.reason));
   assert.ok(owner.length >= 1, w.pending.list({ status: 'waiting' }).map(p => p.reason).join(' | '));
   assert.equal(w.ran(), 0);
+  // 許可の刷新 手順 4: 判定役が切のとき、読める制御の形（try・for・switch）は安全と言い切れる鍵の一覧に無いので持ち主の Pending に積む（今までは判定なしで動いた）。断らない・動かさない。許す判定役が入のときは動く
   const ok = await w.run('try { Get-ChildItem } catch {}');
-  assert.equal(w.ran(), 1, `${ok.decidedBy}: ${ok.output.content}`);
+  assert.deepEqual([ok.decision === 'deny', ok.decidedBy, w.ran()], [false, 'pending', 0], `${ok.decidedBy}: ${ok.output.content}`);
   const loop = await w.run('for ($i = 0; $i -lt 2; $i++) { Get-ChildItem }; switch (1) { 1 { Write-Output one } }');
-  assert.equal(w.ran(), 2, `${loop.decidedBy}: ${loop.output.content}`);
+  assert.deepEqual([loop.decision === 'deny', loop.decidedBy, w.ran()], [false, 'pending', 0], `${loop.decidedBy}: ${loop.output.content}`);
+  const on = world(t, 'on', true);
+  const okOn = await on.run('try { Get-ChildItem } catch {}');
+  assert.equal(on.ran(), 1, `${okOn.decidedBy}: ${okOn.output.content}`);
+  const loopOn = await on.run('for ($i = 0; $i -lt 2; $i++) { Get-ChildItem }; switch (1) { 1 { Write-Output one } }');
+  assert.equal(on.ran(), 2, `${loopOn.decidedBy}: ${loopOn.output.content}`);
 });
 
 test('control bodies: through the pipeline with the judge on (no judge model), the three commands in try are refused / refused / Pending', async t => {

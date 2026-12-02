@@ -25,6 +25,8 @@ export interface OutboundEnv extends PushEnv {
   isTracked(path: string): boolean;
   isClean(path: string): boolean;
   isCreated(path: string): boolean;
+  // beat がこのタスク・会話で書き、今もその中身のままのファイル（changes/record.ts の changedByBeat）。git restore <ファイル> を捨てるに数えない
+  isChanged?(path: string): boolean;
 }
 
 interface Hit { kind: OutboundKind; key: OutboundMessageKey; params: Record<string, string>; targets: string[] }
@@ -327,6 +329,34 @@ function interpreterHit(st: StatementFacts): Hit | undefined {
   return undefined;
 }
 
+const RESTORE_PLAIN_FLAGS = new Set(['--worktree', '-W', '--quiet', '-q']);
+
+function beatOwnRestore(argWords: StatementFacts['words'], st: StatementFacts, env: OutboundEnv): boolean {
+  if (!env.isChanged || st.cwd === null) return false;
+  const named: string[] = [];
+  let ended = false;
+  for (const w of argWords) {
+    if (w.dynamic || w.glob) return false;
+    if (!ended && w.text === '--') { ended = true; continue; }
+    if (!ended && w.text.startsWith('-')) { if (RESTORE_PLAIN_FLAGS.has(w.text)) continue; return false; }
+    named.push(w.text);
+  }
+  if (!named.length) return false;
+  return named.every(text => text !== '.' && !text.startsWith(':') && !/[*?[]/u.test(text) && env.isChanged!(resolve(st.cwd!, text)));
+}
+
+// どの文も、beat が書いたファイルを名指しで戻すだけの git restore か（旗なしの git・パイプ・リダイレクト・変数なし）。判定役が切のとき、確かめの種類 code の list.git_moves を通してよい条件に使う
+export function onlyBeatOwnRestores(statements: readonly StatementFacts[], env: OutboundEnv): boolean {
+  const all = flatten(statements);
+  if (!all.length) return false;
+  return all.every(st => {
+    if (st.program !== 'git' || st.gitGlobal.length > 0 || st.inner !== undefined || st.unknownInner !== undefined || st.shapes.length > 0 || st.env.length > 0) return false;
+    if (st.code.length > 0 || st.codeDynamic || st.redirected === true || st.piped === true) return false;
+    const sub = st.words[1];
+    return sub !== undefined && !sub.dynamic && sub.text === 'restore' && beatOwnRestore(st.words.slice(2), st, env);
+  });
+}
+
 function deleteHit(targets: StatementFacts['targets'], env: OutboundEnv): Hit | undefined {
   const known = targets.flatMap(t => (t.path ? [t.path] : []));
   if (!env.productRoot) return hit('delete', 'delete.no_product', {}, known);
@@ -437,7 +467,11 @@ function gitHit(st: StatementFacts, before: readonly StatementFacts[], env: Outb
       return undefined;
     }
     case 'switch': return has('--force', '--discard-changes') || shortHas('f') ? discard('switch') : undefined;
-    case 'restore': return has('--staged') || args.includes('-S') ? (has('--worktree') || args.includes('-W') ? discard('restore') : undefined) : discard('restore');
+    case 'restore': {
+      if ((has('--staged') || args.includes('-S')) && !(has('--worktree') || args.includes('-W'))) return undefined;
+      // beat が書いたファイルを名指しで戻すだけなら、捨てるものは beat の控えにある（. ・ワイルドカード・--source・-C などは今どおり聞く）
+      return g.length === 0 && beatOwnRestore(argWords, st, env) ? undefined : discard('restore');
+    }
     case 'branch': {
       const del = has('--delete') || shortHas('d');
       const force = has('--force') || shortHas('f');

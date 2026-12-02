@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { parseConfig } from '../src/config/store.ts';
 import { APP_ROOT, resolvePaths } from '../src/paths.ts';
 import { checkWorkFolder, folderGone, gitFolder, MAX_LINK_HOPS, rootKeyOf, type FolderFs, type WorkFolderContext } from '../src/projects/work-folder.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { pathDenyRules, tempDir, testConfig } from './helpers.ts';
 
 const WINDOWS = process.platform === 'win32';
 
@@ -133,7 +133,7 @@ test('checkWorkFolder: 秘密の名前のフォルダの中と、設定の拒否
   assert.equal(f.reason(f.dir('home', 'projects', '.ssh', 'keys')), 'folder_secret');
   assert.equal(f.reason(f.dir('home', 'projects', 'secrets')), 'folder_secret');
   const blocked = f.dir('home', 'projects', 'client', 'blocked');
-  const config = { ...f.config, tools: { ...f.config.tools, deny: [blocked] } };
+  const config = { ...f.config, tools: { ...f.config.tools, permissions: { ...f.config.tools.permissions, deny: pathDenyRules([blocked]) } } };
   assert.equal(f.reason(blocked, { config }), 'folder_denied');
   assert.equal(f.reason(f.dir('home', 'projects', 'client', 'blocked', 'deep'), { config }), 'folder_denied');
   assert.equal(f.reason(join(f.home, 'projects', 'client'), { config }), 'folder_denied', '拒否のフォルダを中に含む');

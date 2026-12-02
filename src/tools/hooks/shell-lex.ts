@@ -58,6 +58,8 @@ export interface Statement {
   callComputed?: boolean;
   // PowerShell の代入の右辺・@{ } の値として読んだ文（コードを動かす確かめの説明で、文字の分け方では見えないコマンドも調べる）
   assigned?: boolean;
+  // 読むだけの foreach（決まった文字の並びを回る）の本体を、値ごとに書き下した写しの文。ループの変数は、その値の語になっている
+  fromLoop?: true;
   source: string;
 }
 
@@ -672,6 +674,59 @@ const PS_OTHER_CONTROL = new Set([
   'return', 'throw', 'break', 'continue', 'exit', 'data', 'workflow', 'parallel', 'sequence', 'inlinescript', 'foreach-object-parallel',
 ]);
 // 本体を文として読む制御の言葉と、本体の文に付ける印。読めなければ読み飛ばしに戻し、control_opaque の印を付ける
+// 読むだけの foreach の本体に書いてよいコマンド（パイプ・リダイレクト・代入・スクリプトブロックの無い、1 つのコマンド）
+const PS_LOOP_READ = new Set(['select-string', 'sls', 'get-content', 'gc', 'cat', 'type', 'get-childitem', 'gci', 'ls', 'dir', 'get-item', 'gi', 'test-path']);
+const LOOP_ITEMS_MAX = 20;
+const LOOP_ITEM_CHARS = /^[A-Za-z0-9_.@%+=: /-]{1,200}$/u;
+const BACKSLASH = String.fromCharCode(92);
+
+// foreach ($f in 'a', 'b') の ( ) の中が、引用符つきの決まった文字だけをカンマでつないだ並びなら、その値（そうでなければ undefined）
+function loopItems(list: readonly Tok[]): string[] | undefined {
+  const items: string[] = [];
+  let wantItem = true;
+  for (const t of list) {
+    if (wantItem) {
+      if (t.t !== 'str' || t.dyn === true || (t.subs?.length ?? 0) > 0) return undefined;
+      const text = t.v.split(BACKSLASH).join('/');
+      if (!LOOP_ITEM_CHARS.test(text) || text.startsWith('-') || text.trim() !== text || text.includes('//')) return undefined;
+      items.push(t.v);
+      wantItem = false;
+    } else if (t.t === 'p' && t.v === ',') wantItem = true;
+    else return undefined;
+  }
+  return !wantItem && items.length >= 1 && items.length <= LOOP_ITEMS_MAX ? items : undefined;
+}
+
+// 読むだけの本体（1 つ以上の文が、どれも PS_LOOP_READ のコマンド 1 つだけ）を、値ごとに書き下す。
+// ループの変数は、語そのものが変数のときだけ値の語に換える。ほかの形で変数が出てくる・読むだけと言い切れない本体は undefined（今までどおり）
+function unrollRead(variable: string, items: readonly string[], body: readonly Statement[]): Statement[] | undefined {
+  if (!body.length) return undefined;
+  const target = '$' + variable.toLowerCase();
+  for (const st of body) {
+    const head = st.words[0];
+    if (st.kind !== 'command' || st.pipedIn || st.pipedOut || st.background || st.nested !== true || st.upstream !== undefined || st.redirects.length > 0 || st.assigns.length > 0 || st.shapes.length > 0) return undefined;
+    if (st.header !== undefined || st.heads !== undefined || st.callComputed === true || st.assigned === true || st.inBlock === true || (st.subshells?.length ?? 0) > 0) return undefined;
+    if (!head || head.kind !== 'plain' || head.dynamic || head.quoted || head.glob || !PS_LOOP_READ.has(head.text.toLowerCase())) return undefined;
+    for (const w of st.words) {
+      if (w.kind !== 'plain' || w.glob || w.home || w.split === true || w.loose === true || w.block !== undefined || w.unescaped !== undefined) return undefined;
+      if (w.dynamic && (w.quoted || w.attached === true || w.text.toLowerCase() !== target)) return undefined;
+    }
+    if (!st.words.some(w => w.dynamic)) return undefined;
+  }
+  const out: Statement[] = [];
+  for (const item of items) {
+    for (const st of body) {
+      const copy = structuredClone(st);
+      copy.words = copy.words.map(w => (w.dynamic ? plain(item, { quoted: true }) : w));
+      copy.source = copy.words.map(w => w.text).join(' ');
+      delete copy.reentry;
+      copy.fromLoop = true;
+      out.push(copy);
+    }
+  }
+  return out;
+}
+
 const PS_READ_CONTROL = new Map<string, { inBlock?: true; repeats?: true }>([
   ['try', {}], ['trap', { inBlock: true, repeats: true }], ['while', { repeats: true }], ['do', { repeats: true }], ['for', { repeats: true }], ['switch', { repeats: true }],
   ['function', { inBlock: true, repeats: true }], ['filter', { inBlock: true, repeats: true }], ['begin', { inBlock: true }], ['process', { inBlock: true, repeats: true }],
@@ -1496,8 +1551,10 @@ function lexPowerShell(src: string, shell: ShellKind, sink: Statement[]): LexFai
         const inTok = peek();
         if (!(inTok?.t === 'word' && inTok.v.toLowerCase() === 'in')) return fail('unexpected', 'foreach');
         k++;
+        const listFrom = k;
         let r = statements(')', depth + 1);
         if (r) return r;
+        const items = loopItems(toks.slice(listFrom, k - 1));
         skipNl();
         if (!isP(peek(), '{')) return fail('unexpected', 'foreach');
         k++;
@@ -1505,6 +1562,9 @@ function lexPowerShell(src: string, shell: ShellKind, sink: Statement[]): LexFai
         r = statements('}', depth + 1);
         if (r) return r;
         for (const inner of sink.slice(bodyStart)) inner.reentry = Math.min(inner.reentry ?? Infinity, bodyStart);
+        // 決まった文字の並びを回る、読むだけの本体は、値ごとに書き下す（読む場所が全部決まったパスとして調べられる）
+        const unrolled = items ? unrollRead(v.v, items, sink.slice(bodyStart)) : undefined;
+        if (unrolled) { sink.length = bodyStart; sink.push(...unrolled); }
         st.kind = 'control'; st.header = 'foreach'; st.words.push(plain(`$${v.v}`, { dynamic: true }));
         return finish(st);
       }

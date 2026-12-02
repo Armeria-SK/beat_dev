@@ -122,17 +122,19 @@ export const BROWSER_SITE_PATTERN = '^=?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\
 export function ToolsConfig() {
   return Type.Object({
     roots: Type.Array(RootConfig, { default: [{ path: 'workspace', mode: 'write' }] }),
-    deny: Type.Array(Type.String({ minLength: 1 }), { default: ['~/.ssh', '~/.aws', '~/.gnupg'] }),
-    outsideRoots: Type.Union([Type.Literal('ask'), Type.Literal('deny')], { default: 'ask' }),
+    // 許可の決まり（Claude Code と同じ「道具(指定)」の書き方。src/tools/permission-rules.ts）。deny → ask → allow の順に効く。
+    // 今までの tools.deny・tools.outsideRoots・tools.shell.allow/ask/deny・tools.browser.sites は、読むときにここへ移す（config/legacy.ts。config/permissions.ts が同じ効き目の値を作る）
+    permissions: Type.Object({
+      allow: Type.Array(Type.String({ minLength: 1, maxLength: 1000 }), { maxItems: 500, default: [] }),
+      ask: Type.Array(Type.String({ minLength: 1, maxLength: 1000 }), { maxItems: 500, default: [] }),
+      deny: Type.Array(Type.String({ minLength: 1, maxLength: 1000 }), { maxItems: 500, default: ['~/.ssh', '~/.aws', '~/.gnupg'].flatMap(p => [`file_read(${p})`, `file_write(${p})`]) }),
+    }, { additionalProperties: false, default: {} }),
     shell: Type.Object({
       enabled: Type.Boolean({ default: true }),
       shell: Type.Union([Type.Literal('auto'), Type.Literal('pwsh'), Type.Literal('powershell'), Type.Literal('bash'), Type.Literal('sh')], { default: 'auto' }),
       timeoutSec: Type.Integer({ minimum: 1, maximum: 3600, default: 120 }),
       maxTimeoutSec: Type.Integer({ minimum: 1, maximum: 3600, default: 600 }),
       outputCapBytes: Type.Integer({ minimum: 1024, maximum: 4 * 1024 * 1024, default: 65536 }),
-      allow: Type.Array(Type.String({ minLength: 1 }), { default: [] }),
-      ask: Type.Array(Type.String({ minLength: 1 }), { default: [] }),
-      deny: Type.Array(Type.String({ minLength: 1 }), { default: [] }),
       envAllow: Type.Array(Type.String(), { default: [] }),
     }, { additionalProperties: false, default: {} }),
     hooks: Type.Object({
@@ -168,8 +170,7 @@ export function ToolsConfig() {
       channel: Type.Union([Type.Literal('auto'), Type.Literal('chrome'), Type.Literal('path')], { default: 'auto' }),
       executablePath: Type.String({ default: '', maxLength: 1024 }),
       headless: Type.Boolean({ default: true }),
-      // 操作（クリック・入力）を許すサイト。example.com はサブドメインも、=example.com はそのホストだけ。空なら全部「読むだけ」
-      sites: Type.Array(Type.String({ pattern: BROWSER_SITE_PATTERN, maxLength: 254 }), { maxItems: 100, default: [] }),
+      // 操作（クリック・入力）を許すサイトは、tools.permissions.allow の browser_act(domain:…)（config/permissions.ts の browserSitesOf）
       limits: Type.Object({
         maxTabs: Type.Integer({ minimum: 1, maximum: 8, default: 3 }),
         navigationTimeoutSec: Type.Integer({ minimum: 5, maximum: 120, default: 30 }),

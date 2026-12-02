@@ -142,3 +142,23 @@ export function recordToolWrite(ctx: ToolContext, abs: string, next: string | Ui
     return NOTHING;
   }
 }
+
+// git restore <ファイル> を「捨てる」に数えなくてよいか（許可の刷新 第 1 弾 手順 5）。次のすべてのときだけ真:
+//   - このタスク（タスクでなければこの会話）で、beat がこのファイルを書いた記録（file_changes の create / modify）がある
+//   - 今の中身が、beat が最後に書いた中身（after_hash）と同じ（beat のあとにほかの誰も変えていない）
+//   - beat が書き換えた行は、どれも書く前の中身を控えに置いている（kept。git restore で消えるものは、beat の控えから戻せる）
+export function changedByBeat(db: DatabaseSync, run: { projectId: string; root: string; taskId?: string | null | undefined; conversationId: string }, abs: string): boolean {
+  try {
+    const rel = productRel(run.root, abs);
+    if (rel === null) return false;
+    const rows = (run.taskId
+      ? db.prepare('SELECT action, after_hash, kept FROM file_changes WHERE project_id = ? AND path = ? AND task_id = ? ORDER BY id').all(run.projectId, rel, run.taskId)
+      : db.prepare('SELECT action, after_hash, kept FROM file_changes WHERE project_id = ? AND path = ? AND task_id IS NULL AND conversation_id = ? ORDER BY id').all(run.projectId, rel, run.conversationId)) as Array<{ action: string; after_hash: string | null; kept: number }>;
+    if (!rows.length || rows.some(r => r.action !== 'create' && r.action !== 'modify')) return false;
+    if (rows.some(r => r.action === 'modify' && r.kept !== 1)) return false;
+    const last = rows[rows.length - 1]!.after_hash;
+    const st = lstatOf(abs);
+    if (!last || !st || st.isSymbolicLink() || !st.isFile() || st.size > KEEP_MAX_BYTES) return false;
+    return sha256(readFileSync(abs)) === last;
+  } catch { return false; }
+}

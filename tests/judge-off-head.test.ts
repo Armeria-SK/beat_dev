@@ -58,6 +58,8 @@ test('J-4 段の頭: 判定なしのモードでも、ファイルの道具と�
     ['file_edit', { path: s.paths.config, old: '"version"', new: '"v"' }],
     ['file_write', { path: s.paths.database, content: 'x' }],
     ['file_write', { path: `${s.paths.config}.bak`, content: '{}' }],
+    ['file_write', { path: `${s.paths.config}.pre-permissions.bak`, content: '{}' }],
+    ['shell_run', { command: `echo {} > "${s.config}.pre-permissions.bak"` }],
     ['shell_run', { command: `echo {} > "${s.config}"` }],
     ['shell_run', { command: 'echo {} > ../config.json' }],
     ['shell_run', { command: `cp notes.txt "${s.config}"` }],
@@ -72,6 +74,7 @@ test('J-4 段の頭: 判定なしのモードでも、ファイルの道具と�
   assert.equal(s.pending.list({ status: 'waiting' }).length, 0);
   assert.equal(readFileSync(s.paths.config, 'utf8'), before);
   assert.equal(existsSync(`${s.paths.config}.bak`), false);
+  assert.equal(existsSync(`${s.paths.config}.pre-permissions.bak`), false);
 });
 
 test('J-4 段の頭: 判定なしのモードで、コードの中から beat の設定・DB を書く形（node -e・PowerShell・書いたスクリプト）は、判定役の代わりに持ち主の Pending に積む', async t => {
@@ -157,13 +160,18 @@ test('J-4 段の頭: コードやスクリプトにそのまま書いた beat �
   const rows = s.pending.list({ status: 'waiting' });
   assert.equal(rows.length, tries.length);
   assert.ok(rows.every(r => r.kind === 'owner'), JSON.stringify(rows.map(r => r.kind)));
+  assert.ok(rows.every(r => /touches beat itself/u.test(r.reason)), JSON.stringify(rows.map(r => r.reason)));
   assert.deepEqual(s.ran, []);
   assert.equal(s.judge.calls, 0);
   const on = setup(t, 'on', { data: join(data, 'on'), stubShell: true });
   const judged = await on.call('shell_run', { command: tries[0]! });
   assert.equal(on.judge.calls, 1, `On では判定役が見る: ${judged.decidedBy}`);
   const plain = await s.call('shell_run', { command: `node -e "require('fs').writeFileSync('notes.txt','x')"` });
-  assert.notEqual(plain.decidedBy, 'pending', '置き場を指さないコードは今までどおり');
+  // 許可の刷新 手順 4: 判定役が切のとき、置き場を指さないコードも「固定の形でない」ので持ち主へ行く（今までは判定なしで動いた）。置き場を指す形と違うのは理由: 「beat 自身に触れる」ではなく「コマンドだけでは言い切れない」
+  assert.equal(plain.decidedBy, 'pending');
+  const plainRow = s.pending.list({ status: 'waiting' }).find(r => !/touches beat itself/u.test(r.reason));
+  assert.ok(plainRow && /cannot tell from the command alone/u.test(plainRow.reason), '置き場を指さないコードは、beat 自身に触れる扱いにはしない');
+  assert.deepEqual(s.ran, []);
 });
 
 test('J-4 段の頭: 守らずに残すのは data のフォルダそのものだけ。data が置き場の中のどこにあっても、置き場のほかは断る。data の名前の大文字小文字が違っても同じ', () => {

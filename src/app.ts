@@ -105,7 +105,6 @@ import { notifyText } from './shared/messages/notify.ts';
 import { BLOCKING_QUESTION_KEY } from './shared/notification-list.ts';
 import { isCore, ToolRegistry } from './tools/registry.ts';
 import { askReadAsBlock, ignoredPolicyNames } from './tools/tool-policy.ts';
-import { dataHoldsInstall } from './tools/policy.ts';
 import type { ToolDef } from './tools/types.ts';
 import type { JudgeLimitSet } from './tools/pipeline.ts';
 import { redactSecrets } from './shared/redaction.ts';
@@ -233,7 +232,7 @@ export class App {
     this.log = options.log ?? (line => process.stdout.write(`${line}\n`));
     this.#gitNoticeOff = setGitNotice(this.log);
     this.#impersonation = new SearchImpersonation({ log: this.log });
-    this.configStore = new ConfigStore(this.paths.config, { judgeOffAllowed: !dataHoldsInstall(this.paths) });
+    this.configStore = new ConfigStore(this.paths.config);
     const config = this.configStore.load();
     this.#reportDropped();
     ensureWorkspace(this.paths);
@@ -443,6 +442,8 @@ export class App {
   #applied = '';
   #droppedReported = '';
   #rewrittenReported = '';
+  #lostLogged = '';
+  #lostNotified = '';
 
   // tools.policies に書かれていても、方針を持てない道具（task_complete など）の分は効かない。気づけるよう 1 行ログに出す
   #warnIgnoredPolicies(config: AppConfig): void {
@@ -510,20 +511,23 @@ export class App {
     }
     this.#applied ||= json;
     this.#reportDropped();
-    if (this.notifications && this.configStore.takeJudgeOffBlocked()) {
+    if (this.notifications && this.configStore.takeJudgeDefaultOff()) {
       const language = languageOf(config);
-      this.log("[WARN] The settings file says to run without the judge (routing.judgeMode: off), but beat's data folder is beat's own folder or holds it, so the judge stays on. Start beat with a data folder elsewhere (--data-dir) to use it");
-      this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.judge_off_blocked.title'), body: taskText(language, 'notify.judge_off_blocked.body'), link: '#/settings', dedupKey: `judge-off-blocked:${this.bus.bootId}` });
+      this.log('[INFO] The judge is off (the default since the permissions update): actions the code cannot decide are checked with you, and no judge model is called. To use the judge, turn it on in Settings › Models (routing.judgeMode: on)');
+      if (!this.kv.get(JUDGE_DEFAULT_OFF_NOTIFIED)) {
+        this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.judge_default_off.title'), body: taskText(language, 'notify.judge_default_off.body'), link: '#/settings', dedupKey: `judge-default-off:${this.bus.bootId}` });
+        this.kv.set(JUDGE_DEFAULT_OFF_NOTIFIED, String(Date.now()));
+      }
     }
     if (this.notifications && this.configStore.takeStartedOff()) {
       const language = languageOf(config);
-      this.log('[WARN] Started without the judge (routing.judgeMode: off in the settings file). Actions that would go to the judge run without a check. Turn the judge on in Settings › Models if you did not choose this');
+      this.log('[INFO] Started with the judge off (routing.judgeMode: off in the settings file). Actions the code cannot decide are checked with you, and no judge model is called');
       this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.judge_off_start.title'), body: taskText(language, 'notify.judge_off_start.body'), link: '#/settings', dedupKey: `judge-off-start:${this.bus.bootId}` });
     }
-    if (this.notifications && this.configStore.takeJudgeOffRefused()) {
+    if (this.notifications && this.configStore.takeJudgeOnRefused()) {
       const language = languageOf(config);
-      this.log('[WARN] The settings file was changed to run without the judge (routing.judgeMode: off), but the change did not come from beat. Kept the judge on. Turn it off in Settings, or restart beat to use the file as written');
-      this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.judge_off_file.title'), body: taskText(language, 'notify.judge_off_file.body'), link: '#/settings', dedupKey: `judge-off-file:${this.bus.bootId}` });
+      this.log('[WARN] The settings file was changed to run with the judge (routing.judgeMode: on), but the change did not come from beat. Kept the judge off. Turn it on in Settings, or restart beat to use the file as written');
+      this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.judge_on_file.title'), body: taskText(language, 'notify.judge_on_file.body'), link: '#/settings', dedupKey: `judge-on-file:${this.bus.bootId}` });
     }
     return config;
   }
@@ -535,6 +539,31 @@ export class App {
     const rewritten = this.configStore.rewritten.join(', ');
     if (rewritten && rewritten !== this.#rewrittenReported) this.log(`[INFO] Read old settings in their new form: ${rewritten}`);
     this.#rewrittenReported = rewritten;
+    // 古い設定の deny・ask で新しい形に移せなかった行は、守りが消えているので、ログだけでなく持ち主への知らせにも出す（起動ごとに 1 回。同じ内容は重ねない）
+    const lost = this.configStore.lost.join('; ');
+    if (lost && lost !== this.#lostLogged) this.log(`[WARN] These old deny / ask settings could not be carried over to tools.permissions, so they no longer apply: ${lost}`);
+    this.#lostLogged = lost;
+    if (lost && this.notifications && lost !== this.#lostNotified) {
+      const language = languageOf(this.configStore.current());
+      this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.permissions_lost.title'), body: taskText(language, 'notify.permissions_lost.body', { lines: this.configStore.lost.slice(0, 8).join(' / ') }), link: '#/settings', dedupKey: `permissions-lost:${this.bus.bootId}` });
+      this.#lostNotified = lost;
+    }
+    // ワイルドカード付きの古い tools.deny は、手前のフォルダごと断る形に狭めて移した（今までより多く断る）。最初の 1 回だけ持ち主に知らせる
+    const narrowed = this.configStore.narrowed;
+    if (narrowed.length && this.notifications && !this.kv.get(DENY_NARROWED_NOTIFIED)) {
+      const language = languageOf(this.configStore.current());
+      this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.permissions_narrowed.title'), body: taskText(language, 'notify.permissions_narrowed.body', { lines: narrowed.slice(0, 8).join(' / ') }), link: '#/settings', dedupKey: `permissions-narrowed:${this.bus.bootId}` });
+      this.kv.set(DENY_NARROWED_NOTIFIED, String(Date.now()));
+    }
+    // 古い tools.shell.allow は、Claude Code と同じ意味の Allow の決まり（送る・消すも聞かずに通る）として働くようになった。意味が変わったことを、最初の 1 回だけ持ち主に知らせる
+    const carried = this.configStore.rewritten.flatMap(line => /^tools\.shell\.allow "(.*)" → tools\.permissions\.allow /u.exec(line)?.[1] ?? []);
+    if (carried.length && this.notifications && !this.kv.get(ALLOW_MEANING_NOTIFIED)) {
+      const language = languageOf(this.configStore.current());
+      const lines = carried.slice(0, 8).join(', ');
+      this.log(`[INFO] Old tools.shell.allow entries now work as Allow rules in Settings › Permissions: a command that matches one runs without asking, including commands that send data out or delete files. Entries: ${lines}`);
+      this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.permissions_allow_meaning.title'), body: taskText(language, 'notify.permissions_allow_meaning.body', { lines }), link: '#/settings', dedupKey: `permissions-allow-meaning:${this.bus.bootId}` });
+      this.kv.set(ALLOW_MEANING_NOTIFIED, String(Date.now()));
+    }
   }
 
   baseTokens(model?: Pick<ModelConfig, 'id'>): number {
@@ -733,6 +762,9 @@ export class App {
 }
 
 const LEGACY_WAITS_COPIED = 'questions:legacy-waits-copied';
+const JUDGE_DEFAULT_OFF_NOTIFIED = 'permissions:judge-default-off-notified';
+const ALLOW_MEANING_NOTIFIED = 'permissions:allow-meaning-notified';
+const DENY_NARROWED_NOTIFIED = 'permissions:deny-narrowed-notified';
 const TASK_ENDED: ReadonlySet<string> = new Set(['done', 'failed', 'cancelled']);
 
 const questionKey = (row: Pick<QuestionRow, 'id' | 'blocking'>): string => `${row.blocking === 1 ? BLOCKING_QUESTION_KEY : 'question:'}${row.id}`;

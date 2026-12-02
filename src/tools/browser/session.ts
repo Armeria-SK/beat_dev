@@ -5,6 +5,7 @@
 // 起動・アイドルで閉じる・タブの持ち主・呼び出しを 1 つずつ・起動の失敗の扱いもここ。
 // 道具は run() の中でしかページに触れない。タブは会話に属し、別の会話のタブは見えない・使えない・閉じられない
 import { randomBytes } from 'node:crypto';
+import { browserSitesOf } from '../../config/permissions.ts';
 import type { AppConfig } from '../../config/schema.ts';
 import { languageOf } from '../../shared/language.ts';
 import { toolText } from '../../shared/messages/tools.ts';
@@ -84,6 +85,8 @@ export interface BrowserCall {
 export interface BrowserApi {
   readonly signal: AbortSignal;
   readonly config: BrowserConfig;
+  // 聞かずにクリック・入力してよいサイト（tools.permissions.allow の browser_act(domain:…)。config/permissions.ts の browserSitesOf）。呼び出しの始めの設定のもの
+  readonly sites: readonly string[];
   readonly grant: BrowserGrant;
   // 種類のブラウザ・文脈をそのとき用意して、新しいタブを開く（owner は持ち主が見ている会話だけ）
   openTab(kind: BrowserTabKind): Promise<BrowserTab>;
@@ -548,7 +551,7 @@ export class BrowserSession {
         locale: systemLocale(),
         actionTimeoutMs: browser.limits.actionTimeoutSec * 1000,
         // 操作の一覧への、確かめを出せない遷移の守り。一覧は遷移のたびに読む。ログイン用の窓は、持ち主が自分で操作するので守りを付けない
-        sites: login ? () => [] : () => this.#d.config().tools.browser.sites,
+        sites: login ? () => [] : () => browserSitesOf(this.#d.config()),
         // 送信の守り（D-8）。持ち主のブラウザは持ち主が見ている会話だけが使う。ログイン用の窓には付けない
         ...(login ? {} : { sendGuard: 'attended' as const }),
       };
@@ -608,7 +611,7 @@ export class BrowserSession {
         viewport: VIEWPORT,
         locale: systemLocale(),
         actionTimeoutMs: config.limits.actionTimeoutSec * 1000,
-        sites: () => this.#d.config().tools.browser.sites,
+        sites: () => browserSitesOf(this.#d.config()),
         loopback: grant.loopback ? url => allowedLoopbackUrl(url, this.loopbackDenied()) : undefined,
         sendGuard: grant.attended ? 'attended' : 'unattended',
       });
@@ -787,6 +790,7 @@ export class BrowserSession {
     return {
       signal: call.signal,
       config,
+      sites: browserSitesOf(this.#d.config()),
       grant,
       openTab: async kind => {
         const limit = this.#tabLimit(grant.conversationId, config.limits.maxTabs);

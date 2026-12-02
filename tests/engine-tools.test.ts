@@ -34,7 +34,7 @@ async function setup(t: { after: (fn: () => void) => void }, model: Partial<Mode
   const config = testConfig();
   config.providers = [{ id: 'fake', kind: 'openai_compatible', baseUrl: 'http://127.0.0.1:1/v1', maxParallel: 1, timeoutMs: 10_000 }];
   config.models = [{ id: 'm', provider: 'fake', model: 'x', contextLength: 65536, maxOutputTokens: 1024, vision: false, ...model }];
-  config.routing = { chat: ['m'], background: [], retriesPerModel: 0 };
+  config.routing = { chat: ['m'], background: [], retriesPerModel: 0, judgeMode: 'on' };
   writeFileSync(paths.config, JSON.stringify(config));
   let adapter!: JudgeAdapter;
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, adapterOverride: p => (adapter = new JudgeAdapter(p)) });

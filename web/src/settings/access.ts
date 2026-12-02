@@ -1,12 +1,14 @@
 import { allowEntryRunsCode } from '../../../src/tools/hooks/listed-commands.ts';
+import { parsePermissionRule, SHELL_TOOLS, type RuleList } from '../../../src/tools/permission-rules.ts';
 import { DEFAULT_SEARCH_ENGINES } from '../../../src/shared/search-engines.ts';
 import { defaultPolicy, isLooser, isPolicyable, isToolPolicy, type ToolPolicy } from '../../../src/tools/tool-policy.ts';
 import { deepEqual } from './merge.ts';
 import type { Config } from './model.ts';
-import { foldersFromConfig, wideningChanges, type Widening } from '../skills-meta.ts';
+import { DEFAULT_DENY_RULES, denyFolderOf, foldersFromConfig, wideningChanges, type Widening } from '../skills-meta.ts';
 
 // 設定の保存で、beat が触れられる範囲・動かせるもの・外から届く範囲が広がる変更を、そのまま並べるための部分。
 // フォルダ（触れないパスを外す・フォルダを足す・読み書きにする）は、スキル・ツールの画面と同じ `wideningChanges` をそのまま使う。
+// 許可の決まり（tools.permissions）は、聞かずに通す決まりを足す・聞く／断る決まりを外す、を書かれたままの文字で並べる。
 // 狭くなる変更や、広がりに関わらない変更は含めない。
 
 export type HookStage = 'preToolUse' | 'postToolUse';
@@ -15,17 +17,17 @@ export interface HookSummary { matcher: string; command: string[] }
 export type Access =
   | Widening
   | { kind: 'shell-enabled' }
-  // runsCode: 項目のとおりのコマンドは一覧に無いので、足すと beat も書き換えられるコード（スクリプト・scripts・テストなど）を確かめずに動かすことになる
-  | { kind: 'shell-allow-added'; command: string; runsCode: boolean }
-  | { kind: 'shell-ask-removed'; command: string }
-  | { kind: 'shell-deny-removed'; command: string }
+  // 許可の決まり（tools.permissions）。runsCode: シェルの決まりを足すと、beat も書き換えられるコード（スクリプト・scripts・テストなど）を確かめずに動かすことになる
+  | { kind: 'rule-allow-added'; rule: string; runsCode: boolean }
+  | { kind: 'rule-ask-removed'; rule: string }
+  // builtin: 初めから入っている断り（~/.ssh・~/.aws・~/.gnupg）
+  | { kind: 'rule-deny-removed'; rule: string; builtin: boolean }
   | { kind: 'shell-env-added'; name: string }
   | { kind: 'outside-loosened' }
   | { kind: 'web-fetch-on' }
   | { kind: 'web-search-on' }
   // 検索の問いを送る先（tools.web.engines）を足す。外す・並べ替えるだけなら数えない
   | { kind: 'web-search-engine-added'; engine: string }
-  | { kind: 'judge-off' }
   | { kind: 'skills-auto-register' }
   | { kind: 'hook-added'; stage: HookStage; hook: HookSummary }
   | { kind: 'hook-edited'; stage: HookStage; hook: HookSummary }
@@ -60,11 +62,9 @@ export type Access =
   | { kind: 'mcp-tool-loosened'; id: string; tool: string }
   // 歯止めの数（notify.limits / mcp.limits）を、緩む向きに変える
   | { kind: 'limit-raised'; key: string; from: number; to: number }
-  // ブラウザ（AU-6）: 使えるようにする / 操作（押す・入れる）してよいサイトを足す / 「そのホストだけ」を「サブドメインも」に広げる
+  // ブラウザ（AU-6）: 使えるようにする / 起動する実行ファイルを指定する。操作してよいサイトは、許可の決まり（browser_act(domain:…)）で数える
   | { kind: 'browser-enabled' }
-  | { kind: 'browser-site-added'; site: string }
-  | { kind: 'browser-site-widened'; site: string }
-| { kind: 'browser-executable' };
+  | { kind: 'browser-executable' };
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : []);
 const added = (before: readonly string[], after: readonly string[]): string[] => after.filter(x => !before.includes(x));
@@ -275,19 +275,12 @@ function searchesPerHour(config: Config): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-// ブラウザ: 無効 → 有効、操作してよいサイトの追加。「=ホスト」（そのホストだけ）が外れて「ホスト」（サブドメインも）が入るのは、広げる変更として別に出す。
-// サイトを消す・「ホスト」を「=ホスト」に狭める・無効にする・見えるブラウザにするのは、広がりではない
+// ブラウザ: 無効 → 有効、起動する実行ファイルの指定。無効にする・見えるブラウザにするのは、広がりではない
 function browserChanges(before: Config, after: Config): Access[] {
   const bb = obj(obj(before.tools).browser);
   const ab = obj(obj(after.tools).browser);
   const out: Access[] = [];
   if ((bb.enabled ?? false) === false && (ab.enabled ?? false) === true) out.push({ kind: 'browser-enabled' });
-  const was = strings(bb.sites);
-  for (const site of added(was, strings(ab.sites))) {
-    // 前から入っている「ホスト」が、新しい「=ホスト」をすでに含んでいる（狭めただけ）なら、広がりではない
-    if (site.startsWith('=') && was.includes(site.slice(1))) continue;
-    out.push(!site.startsWith('=') && was.includes(`=${site}`) ? { kind: 'browser-site-widened', site } : { kind: 'browser-site-added', site });
-  }
   // 起動するブラウザの実行ファイル: channel を path にする、executablePath を足す・変える。beat が起動する実行ファイルを持ち主以外の指定で替えられるので、確かめに出す。
   // channel を auto / chrome に戻す・executablePath を空にするのは、広がりではない（1 回の変更で 1 行）
   const was2 = typeof bb.executablePath === 'string' ? bb.executablePath : '';
@@ -303,25 +296,67 @@ export function mcpSecretAccess(slot: { id: string; kind: 'env' | 'header'; name
   return Array.isArray(servers) && servers.some(s => obj(s).id === slot.id) ? [{ kind: 'mcp-server-secret', id: slot.id, name: slot.name }] : [];
 }
 
+const ruleList = (config: Config, list: RuleList): string[] => strings(obj(obj(obj(config).tools).permissions)[list]);
+
+// 画面の「Advanced」の生の編集で、古い鍵（tools.shell.allow・tools.browser.sites）が書かれていても、サーバーは読むときに決まりへ移す。
+// 移ったあとと同じ決まりとして数える（古い鍵で確かめを避けられないように）。書けない行は、サーバーも移さない
+function legacyAllowRules(config: Config): string[] {
+  const tools = obj(obj(config).tools);
+  const shell = strings(obj(tools.shell).allow).flatMap(entry => {
+    const plain: string[] = [];
+    for (const word of entry.trim().split(/\s+/u)) { if (word === '*') break; if (word) plain.push(word); }
+    return plain.length > 0 ? [`shell_run(${plain.join(' ')} *)`] : [];
+  });
+  return [...shell, ...strings(obj(tools.browser).sites).map(site => `browser_act(domain:${site.trim()})`)];
+}
+
+const allowRulesOf = (config: Config): string[] => [...ruleList(config, 'allow'), ...legacyAllowRules(config)];
+
+// シェルの決まりが覆う範囲に、beat も書き換えられるコードが入るか。シェルの道具の全部（括弧なし・*）は入る
+function allowRunsCode(text: string): boolean {
+  try {
+    const rule = parsePermissionRule(text);
+    if (![...rule.tools].some(tool => SHELL_TOOLS.has(tool))) return false;
+    return rule.kind === 'any' || (rule.words !== undefined && allowEntryRunsCode(rule.words.join(' ')));
+  } catch { return false; }
+}
+
+// 許可の決まり（tools.permissions）の変更のうち、広がるもの。allow に足す / ask から外す / deny から外す。
+// deny のフォルダの断り（file_read・file_write のパス）は、フォルダの画面と同じ `deny-removed` で数える（そのパスの断りが全部なくなったとき）。片方だけ外したときは、決まりのまま数える
+function ruleChanges(before: Config, after: Config, folders: readonly Widening[]): Access[] {
+  const out: Access[] = [];
+  const wasAllow = allowRulesOf(before);
+  for (const rule of new Set(added(wasAllow, allowRulesOf(after)))) {
+    // 前から入っている「ホスト」が、新しい「=ホスト」をすでに含んでいる（狭めただけ）なら、広がりではない
+    const exact = /^(.+\(domain:)=(.+\))$/u.exec(rule);
+    if (exact && wasAllow.includes(`${exact[1]}${exact[2]}`)) continue;
+    out.push({ kind: 'rule-allow-added', rule, runsCode: allowRunsCode(rule) });
+  }
+  for (const rule of removed(ruleList(before, 'ask'), ruleList(after, 'ask'))) out.push({ kind: 'rule-ask-removed', rule });
+  const gone = new Set(folders.flatMap(w => (w.kind === 'deny-removed' ? [w.path] : [])));
+  for (const rule of removed(ruleList(before, 'deny'), ruleList(after, 'deny'))) {
+    const folder = denyFolderOf(rule);
+    if (rule.trim() === 'outside_roots') out.push({ kind: 'outside-loosened' });
+    else if (folder === undefined || !gone.has(folder)) out.push({ kind: 'rule-deny-removed', rule, builtin: DEFAULT_DENY_RULES.includes(rule) });
+  }
+  return out;
+}
+
 export function accessWidening(before: Config, after: Config): Access[] {
-  const out: Access[] = [...wideningChanges(foldersFromConfig(before), foldersFromConfig(after))];
+  const folders = wideningChanges(foldersFromConfig(before), foldersFromConfig(after));
+  const out: Access[] = [...folders, ...ruleChanges(before, after, folders)];
   const bt = obj(before.tools);
   const at = obj(after.tools);
   const bs = obj(bt.shell);
   const as = obj(at.shell);
 
   if ((bs.enabled ?? true) === false && (as.enabled ?? true) === true) out.push({ kind: 'shell-enabled' });
-  for (const command of added(strings(bs.allow), strings(as.allow))) out.push({ kind: 'shell-allow-added', command, runsCode: allowEntryRunsCode(command) });
-  for (const command of removed(strings(bs.ask), strings(as.ask))) out.push({ kind: 'shell-ask-removed', command });
-  for (const command of removed(strings(bs.deny), strings(as.deny))) out.push({ kind: 'shell-deny-removed', command });
   for (const name of added(strings(bs.envAllow), strings(as.envAllow))) out.push({ kind: 'shell-env-added', name });
-  if ((bt.outsideRoots ?? 'ask') === 'deny' && (at.outsideRoots ?? 'ask') === 'ask') out.push({ kind: 'outside-loosened' });
   if ((obj(bt.web).fetch ?? true) === false && (obj(at.web).fetch ?? true) === true) out.push({ kind: 'web-fetch-on' });
   if ((obj(bt.web).search ?? 'auto') === 'off' && (obj(at.web).search ?? 'auto') !== 'off') out.push({ kind: 'web-search-on' });
   const engines = (web: unknown): string[] => (Array.isArray(obj(web).engines) ? strings(obj(web).engines) : [...DEFAULT_SEARCH_ENGINES]);
   for (const engine of added(engines(bt.web), engines(at.web))) out.push({ kind: 'web-search-engine-added', engine });
   if (obj(before.skills).askBeforeRegister !== false && obj(after.skills).askBeforeRegister === false) out.push({ kind: 'skills-auto-register' });
-  if (obj(before.routing).judgeMode !== 'off' && obj(after.routing).judgeMode === 'off') out.push({ kind: 'judge-off' });
   out.push(...hookChanges(before, after, 'preToolUse'), ...hookChanges(before, after, 'postToolUse'));
   out.push(...providerChanges(before, after));
   out.push(...toolPolicyChanges(before, after));

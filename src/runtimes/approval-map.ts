@@ -3,6 +3,7 @@
 // ここは何も動かさず・何も書かない。beat の道具の道（pipeline・files・shell）には触れず、同じ部品（placePath・writeApprovalKind・runProtectFiles・checkShellCommand・selfTarget）を直接使う。
 import { lstatSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
+import { outsideRootsOf, shellPrefixesOf } from '../config/permissions.ts';
 import type { AppConfig, BuiltinHookConfig, RuntimeKind } from '../config/schema.ts';
 import type { AppPaths } from '../paths.ts';
 import { languageOf } from '../shared/language.ts';
@@ -205,7 +206,7 @@ function claudeFileRead(checker: Checker, tool: string, input: Record<string, un
     const placement = placePath(abs, checker.policy);
     if (placement.kind === 'deny') return refuse('secret', placement.reason);
     if (placement.kind === 'outside') {
-      if (checker.ctx.config.tools.outsideRoots === 'deny') return refuse('outside_read', abs);
+      if (outsideRootsOf(checker.ctx.config) === 'deny') return refuse('outside_read', abs);
       checks.push(guardText(checker.language, 'guard.touches_outside', { path: abs }));
     }
   }
@@ -220,7 +221,7 @@ function shellGuard(checker: Checker, command: string, shell: 'bash' | 'powershe
   let verdict: ShellVerdict;
   try {
     verdict = checkShellCommand(command, cwd, {
-      policy: checker.policy, outsideRoots: ctx.config.tools.outsideRoots, deny: ctx.config.tools.shell.deny, language: checker.language,
+      policy: checker.policy, outsideRoots: outsideRootsOf(ctx.config), deny: shellPrefixesOf(ctx.config, 'deny'), language: checker.language,
       selfHosts: selfHostsOf(ctx.config), shell, windows: process.platform === 'win32', dataDir: ctx.paths.data,
     });
   } catch {

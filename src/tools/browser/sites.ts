@@ -21,13 +21,19 @@ export function siteAllows(sites: readonly string[], url: string | URL): boolean
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
   const host = normalizeSiteHost(parsed.hostname);
   if (!host) return false;
-  for (const entry of sites) {
+  let allowed = false;
+  for (const site of sites) {
+    const excluded = site.startsWith('!');
+    const entry = excluded ? site.slice(1) : site;
     const exact = entry.startsWith('=');
     const name = normalizeSiteHost(exact ? entry.slice(1) : entry);
     if (!name || name !== (exact ? entry.slice(1) : entry)) continue;
-    if (host === name || (!exact && host.endsWith(`.${name}`))) return true;
+    if (host === name || (!exact && host.endsWith(`.${name}`))) {
+      if (excluded) return false;
+      allowed = true;
+    }
   }
-  return false;
+  return allowed;
 }
 
 const OWNER_URL = /https?:\/\/[^\s<>"'`()[\]{}]+/giu;

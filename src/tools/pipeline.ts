@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { Value } from '@sinclair/typebox/value';
@@ -18,7 +19,7 @@ import { matchRule, ruleCandidate, type RuleCandidate, type RuleHit } from './ap
 import { FILE_ROUNDS_MAX, fileRoundInputs, judgeOnce, planFileRounds, type AutoVerdict, type ClassifierInput, type ClassifierPrompt, type JudgeCall, type JudgeLimits, type JudgeReply, type JudgeSpend } from './auto-approve.ts';
 import { forgetAllow, involvedSnapshot, judgeCacheKey, judgeIdentity, nextCallNumber, rememberAllow, rememberedAllow } from './judge-cache.ts';
 import { judgeFailingStreak, recordJudgeCall, type JudgeOutcome } from './judge-stats.ts';
-import { GIT_IDENTITY_KEY, ownerKeysOf, POLICY_KEYS, refusedKeysOf } from './hooks/decision-order.ts';
+import { ownerKeysOf, POLICY_KEYS, refusedKeysOf } from './hooks/decision-order.ts';
 import { carriesHeld, newChecks, recheckOf, type PendingKind, type PendingStore } from '../pending/store.ts';
 import { parseRemotes, recordedUrls } from '../projects/remotes.ts';
 import { pendingText, type PendingMessageKey } from '../shared/messages/pending.ts';
@@ -28,6 +29,10 @@ import { outboundOfCall, submitsOf, type Outbound } from './hooks/outbound.ts';
 import { windowsNames } from './hooks/scope.ts';
 import { worst, type Decision } from './hooks/shell-guard.ts';
 import { isCore, projectAllows, type ToolRegistry } from './registry.ts';
+import { decidesWithoutJudge } from './no-judge.ts';
+import { BROWSER_ACT_TOOLS, compileRules, decideByRules, READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS, type CallFacts, type MatchEnv, type RuleSet } from './permission-rules.ts';
+import { lexShell, type ShellKind } from './hooks/shell-lex.ts';
+import { resolveShell } from './shell/runner.ts';
 import { isBrowserTool } from './browser/names.ts';
 import { effectivePolicy, type HasPolicies, type ToolPolicy } from './tool-policy.ts';
 import type { AskKind, PreCheck, ToolContext, ToolDef, ToolOutput } from './types.ts';
@@ -52,7 +57,55 @@ export const OWNER_RULE = 'owner-rule';
 export const SELF_TOUCH_KEY = 'code.self_touch';
 export const OPAQUE_CONTROL_KEY = 'shape.control_opaque';
 
-export const judgeOff = (config: Pick<AppConfig, 'routing'>): boolean => config.routing.judgeMode === 'off';
+// 判定役の既定は切（料金がかからない。許可の刷新 第 1 弾）。judgeMode: 'on' と書いてあるときだけオン
+export const judgeOff = (config: Pick<AppConfig, 'routing'>): boolean => config.routing.judgeMode !== 'on';
+
+// 許可の決まり（tools.permissions）で決めた呼び出しの decided_by
+export const RULE_ALLOW = 'rule-allow';
+export const RULE_DENY = 'rule-deny';
+export const RULE_ASK = 'rule-ask';
+
+const compiledRules = new WeakMap<object, { signature: string; set: RuleSet }>();
+// 設定を読むときに書けない行は断っている（store.ts）。それでも読めなければ投げる（呼び出しは動かない側に倒れる）。
+// 読み込んだ設定は呼び出しのあいだ変わらないが、同じ設定の一覧を書き換えて使い回すことがあるので、中身が同じときだけ前の読みを使う
+function permissionRulesOf(config: AppConfig): RuleSet {
+  const texts = config.tools.permissions ?? { allow: [], ask: [], deny: [] };
+  const signature = JSON.stringify([texts.allow, texts.ask, texts.deny]);
+  const known = compiledRules.get(texts);
+  if (known?.signature === signature) return known.set;
+  const set = compileRules(texts);
+  compiledRules.set(texts, { signature, set });
+  return set;
+}
+
+const urlHosts = (url: unknown): string[] => { try { return [new URL(String(url)).hostname]; } catch { return ['\0']; } };
+
+// 決まりと比べる材料。決められないパスは、どのパターンにも当たらない印（\0）にする（deny はほかの見張りが受け、allow は覆えない）
+function permissionFacts(tool: ToolDef, args: unknown, first: PreCheck | undefined, ctx: ToolContext): CallFacts {
+  const a = (typeof args === 'object' && args !== null ? args : {}) as Record<string, unknown>;
+  if (SHELL_TOOLS.has(tool.name)) {
+    if (typeof a.command !== 'string') return { tool: tool.name, statements: null };
+    const shell = resolveShell(ctx.config.tools.shell.shell).name as ShellKind;
+    const lexed = lexShell(a.command, shell);
+    return { tool: tool.name, shell, statements: lexed.ok ? lexed.statements : null };
+  }
+  if (READ_TOOLS.has(tool.name) || WRITE_TOOLS.has(tool.name)) {
+    const found = first?.paths ?? [];
+    const hosts = tool.name === 'web_download' ? { hosts: urlHosts(a.url) } : {};
+    if (found.length) return { tool: tool.name, paths: found.map(p => p.path ?? '\0'), ...hosts };
+    return { tool: tool.name, paths: typeof a.path === 'string' ? [resolve(ctx.workspace, a.path)] : ['\0'], ...hosts };
+  }
+  if (tool.name === 'web_fetch' || tool.name === 'browser_open') return { tool: tool.name, hosts: urlHosts(a.url) };
+  if (BROWSER_ACT_TOOLS.has(tool.name)) {
+    try {
+      const url = ctx.services?.browser?.tabUrl(ctx.conversationId, typeof a.tab === 'string' ? a.tab : undefined);
+      return { tool: tool.name, hosts: url ? [new URL(url).hostname] : [] };
+    } catch { return { tool: tool.name, hosts: [] }; }
+  }
+  return { tool: tool.name };
+}
+
+const ruleEnv = (ctx: ToolContext): MatchEnv => ({ windows: process.platform === 'win32', home: ctx.home ?? homedir(), base: ctx.project?.root ?? ctx.workspace });
 
 function runsWithoutJudge(ctx: ToolContext, deps: PipelineDeps): boolean {
   try { return judgeOff(ctx.config) && judgeOff(deps.config?.() ?? ctx.config); } catch { return false; }
@@ -429,10 +482,29 @@ export async function runToolCall(call: ToolCall, ctx: ToolContext, deps: Pipeli
     const sendOrDelete = outbound?.kind === 'send' || outbound?.kind === 'delete' ? outbound : undefined;
     const keys = first?.reasonKeys ?? [];
     if (decision === 'ask' && refusedKeysOf(keys).length) return refuse('deny', decidedBy, toolText(language, 'pipeline.denied', { reasons: reasons.join('\n- ') }));
+    // 許可の決まり（tools.permissions）: 断る段（段 1）のあとに deny → ask。allow は必ず聞くもの（OWNER の段）のあと（下の ruleAllows）
+    const rules = permissionRulesOf(ctx.config);
+    const applicable = BROWSER_ACT_TOOLS.has(tool.name) ? { ...rules, allow: rules.allow.filter(rule => rule.kind !== 'domain') } : rules;
+    const byRule = decideByRules(applicable, permissionFacts(tool, args, first, ctx), ruleEnv(ctx));
+    // シェルが触る場所がパスの ask の決まりに当たったら（事前の判定が askRules に出す）、deny・ask の決まりに当たっていない限り、その決まりの ask にする（allow より先）
+    const permission: typeof byRule = byRule?.list !== 'deny' && byRule?.list !== 'ask' && first?.askRules?.length ? { list: 'ask', rule: first.askRules.join(', ') } : byRule;
+    if (permission?.list === 'deny') return refuse('deny', RULE_DENY, toolText(language, 'pipeline.denied', { reasons: [guardText(language, 'pipeline.rule_deny', { rule: permission.rule }), ...reasons].join('\n- ') }));
+    if (permission?.list === 'ask') {
+      if (ctx.kind === 'review') return refuse('deny', RULE_ASK, toolText(language, 'pipeline.denied', { reasons: guardText(language, 'pipeline.rule_review', { rule: permission.rule }) }));
+      const why = guardText(language, 'pipeline.rule_ask', { rule: permission.rule });
+      reasons.unshift(why);
+      return park('policy', why, outbound);
+    }
     const stepFour = first?.productRun !== undefined && tool.name === 'shell_run' && Boolean(ctx.project?.root) && [...askKinds].every(kind => (first?.askKinds ?? []).includes(kind));
-    const owned = decision === 'ask' ? ownerKeysOf(keys).filter(key => !(stepFour && key === GIT_IDENTITY_KEY)) : [];
+    const owned = decision === 'ask' ? ownerKeysOf(keys) : [];
     const ownerPolicy = decision === 'ask' && keys.some(key => POLICY_KEYS.has(key));
-    const parkAs: { kind: PendingKind; reason: string } | undefined = sendOrDelete ? { kind: sendOrDelete.kind as PendingKind, reason: sendOrDelete.reason }
+    // allow の決まり: 必ず聞くもの（OWNER・持ち主のフック・道具ごとの Ask）が無いときだけ通す。外へ送る・消すものも、判定役に回るものも通す（持ち主が書いた決まり。Claude Code と同じ）
+    // beat 自身の API・データを叩くコード（code.self_touch）も、allow の決まりでは通さない（beat が自分の承認待ちを許せてしまうため）。判定役か持ち主に回る
+    const selfTouch = decision === 'ask' && keys.includes(SELF_TOUCH_KEY);
+    const ownerFirst = hookAsks.length > 0 || policyAsk || ownerPolicy || selfTouch || (first?.ownerReason !== undefined && decision === 'ask') || owned.length > 0;
+    const ruleAllows = permission?.list === 'allow' && !ownerFirst;
+    if (ruleAllows) { decision = 'allow'; decidedBy = RULE_ALLOW; }
+    const parkAs: { kind: PendingKind; reason: string } | undefined = ruleAllows ? undefined : sendOrDelete ? { kind: sendOrDelete.kind as PendingKind, reason: sendOrDelete.reason }
       : hookAsks.length ? { kind: 'hook', reason: hookAsks.join('; ') }
       : policyAsk ? { kind: 'policy', reason: guardText(language, 'pipeline.policy_ask', { name: tool.name }) }
       : ownerPolicy ? { kind: 'policy', reason: reasons.join('; ') }
@@ -477,6 +549,11 @@ export async function runToolCall(call: ToolCall, ctx: ToolContext, deps: Pipeli
         if (noJudge && !judgeRequestOf(ctx, deps).trim()) return park('owner', pendingText('en', 'owner_no_judge_request'));
         if (noJudge && tool.mcp && tool.effect === 'write') return park('owner', pendingText('en', 'owner_no_judge_mcp', { server: tool.mcp.server, tool: tool.mcp.tool }));
         const ruled = ruleFor(candidateFor('judge', first, outbound));
+        // 判定役が切（料金なし）: コードで安全と言い切れるものだけ通し、言い切れなければ持ち主へ。「次から聞かない」の決まりに当たるものは決まりで通す
+        const roots = [ctx.project?.root, ctx.workspace].filter((root): root is string => typeof root === 'string' && root.length > 0);
+        if (noJudge && !ruled && !decidesWithoutJudge({ tool: tool.name, first, askKinds, roots })) {
+          return park('owner', pendingText('en', 'owner_no_judge_unsure', { reasons: reasons.join('; ') }), outbound, true);
+        }
         const classify = deps.autoClassify;
         const summary = callSummary() ?? { title: tool.name, body: JSON.stringify(args, null, 2) };
         const autoEvent = (state: 'checking' | 'allowed' | 'asked', reason?: string) => noJudge || ruled ? undefined :

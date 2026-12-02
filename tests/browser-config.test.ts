@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ConfigError, defaultConfig, parseConfig } from '../src/config/store.ts';
+import { browserSitesOf } from '../src/config/permissions.ts';
 import { BROWSER_SITE_PATTERN } from '../src/config/schema.ts';
 import { testConfig } from './helpers.ts';
 
@@ -12,7 +13,8 @@ test('tools.browser: 既定は無効・auto・headless・空の一覧・limits �
   assert.equal(b.channel, 'auto');
   assert.equal(b.executablePath, '');
   assert.equal(b.headless, true);
-  assert.deepEqual(b.sites, []);
+  assert.equal('sites' in b, false, '操作を許すサイトは tools.permissions.allow へ移った');
+  assert.deepEqual(browserSitesOf(defaultConfig()), []);
   assert.deepEqual(b.limits, { maxTabs: 3, navigationTimeoutSec: 30, actionTimeoutSec: 10, idleCloseMinutes: 10, pageChars: 20000, maxMbPerMinute: 50 });
   assert.equal('localOk' in b, false, 'localOk は作らない');
   assert.deepEqual(parseConfig({ version: 1, server: {}, routing: {} }).tools.browser, b, '書かない設定でも既定が入る');
@@ -39,24 +41,28 @@ test('tools.browser.limits: 範囲の端は通り、越えたら ConfigError（�
   assert.throws(() => parseConfig(withBrowser({ channel: 'firefox' })), ConfigError);
 });
 
-test('tools.browser.sites: 書き方の検査（example.com と =example.com は通る）', () => {
+const withAllow = (...allow: string[]) => ({ ...JSON.parse(JSON.stringify(testConfig())), tools: { permissions: { allow, ask: [], deny: [] } } });
+
+// 許可の刷新 第 1 弾: 操作を許すサイトは tools.permissions.allow の browser_act(domain:…)（古い tools.browser.sites は読むときにここへ移す）
+test('tools.permissions.allow の browser_act(domain:…): 書き方の検査（example.com と =example.com は通り、browserSitesOf が今までの sites と同じ形で返す）', () => {
   for (const ok of ['example.com', '=example.com', 'a.b.example.co.jp', 'xn--n8jok5ay5dzabd5bym9f0cm5685rrjetr6pdxa.jp', '=www.example.com']) {
-    assert.deepEqual(parseConfig(withBrowser({ sites: [ok] })).tools.browser.sites, [ok], ok);
+    assert.deepEqual(browserSitesOf(parseConfig(withAllow(`browser_act(domain:${ok})`))), [ok], ok);
     assert.match(ok, new RegExp(BROWSER_SITE_PATTERN, 'u'));
   }
-  for (const bad of ['*.example.com', 'example.com/path', 'localhost', '1.2.3.4', 'EXAMPLE.com', 'example.com:8080', 'http://example.com', ' example.com', '', '==example.com', '-a.example.com', 'example..com', 'example.com.']) {
-    assert.throws(() => parseConfig(withBrowser({ sites: [bad] })), (e: unknown) => e instanceof ConfigError && e.issues.some(i => i.path.startsWith('tools.browser.sites')), JSON.stringify(bad));
+  for (const bad of ['*.example.com', 'example.com/path', 'localhost', '1.2.3.4', 'example.com:8080', 'http://example.com', '', '==example.com', '-a.example.com', 'example..com', 'example.com.']) {
+    assert.throws(() => parseConfig(withAllow(`browser_act(domain:${bad})`)), (e: unknown) => e instanceof ConfigError && e.issues.some(i => i.path.startsWith('tools.permissions')), JSON.stringify(bad));
   }
-  assert.throws(() => parseConfig(withBrowser({ sites: ['a'.repeat(250) + '.com'] })), ConfigError, '254 文字まで');
-  const many = Array.from({ length: 101 }, (_, i) => `s${i}.example.com`);
-  assert.throws(() => parseConfig(withBrowser({ sites: many })), ConfigError, '100 件まで');
-  assert.equal(parseConfig(withBrowser({ sites: many.slice(0, 100) })).tools.browser.sites.length, 100);
+  assert.throws(() => parseConfig(withAllow(`browser_act(domain:${'a'.repeat(250)}.com)`)), ConfigError, '254 文字まで（ホスト名の長さ）');
+  assert.throws(() => parseConfig(withAllow(...Array.from({ length: 501 }, (_, i) => `browser_act(domain:s${i}.example.com)`))), ConfigError, '一覧は 500 件まで');
+  assert.equal(parseConfig(withAllow(...Array.from({ length: 100 }, (_, i) => `browser_act(domain:s${i}.example.com)`))).tools.permissions.allow.length, 100);
 });
 
-test('tools.browser.sites: 同じものの重なりは誤り（example.com と =example.com は別のもの）', () => {
-  assert.throws(() => parseConfig(withBrowser({ sites: ['example.com', 'example.com'] })), (e: unknown) => e instanceof ConfigError && e.issues.some(i => i.path.startsWith('tools.browser.sites')));
-  assert.throws(() => parseConfig(withBrowser({ sites: ['=example.com', 'a.test.com', '=example.com'] })), ConfigError);
-  assert.deepEqual(parseConfig(withBrowser({ sites: ['example.com', '=example.com'] })).tools.browser.sites, ['example.com', '=example.com']);
+test('古い tools.browser.sites: 読むとき browser_act(domain:…) の allow へ移る。同じものの重なりは 1 つになり、書けない行は移さず読み込みは止まらない', () => {
+  const moved = parseConfig(withBrowser({ sites: ['example.com', 'example.com', '=example.com', 'a.test.com'] }));
+  assert.deepEqual(browserSitesOf(moved), ['example.com', '=example.com', 'a.test.com']);
+  assert.equal('sites' in moved.tools.browser, false);
+  const skipped = parseConfig(withBrowser({ sites: ['*.example.com', 'ok.example.com'] }));
+  assert.deepEqual(browserSitesOf(skipped), ['ok.example.com']);
 });
 
 test('tools.browser: channel が path なのに executablePath が空なら誤り。executablePath は絶対パス', () => {

@@ -8,6 +8,7 @@ import type { PendingRow } from '../src/pending/store.ts';
 import type { RefusalCode } from '../src/runtimes/approval-map.ts';
 import { DEFAULT_PROTECT_FILES } from '../src/tools/hooks/protect-files.ts';
 import { settled, uuid, waitFor } from './app-setup.ts';
+import { addRules } from './helpers.ts';
 import { rig, SECRET } from './helpers/runtime-rig.ts';
 import type { Script } from './helpers/scripted-runtime.ts';
 
@@ -223,7 +224,7 @@ test('守りに当たる求め（秘密・beat のデータ・製品の外・リ
 });
 
 test('「外は許さない」設定の外を読む求め・Monitor の守りも、橋を通して聞かずに断る（理由は読む側の文で、道具の行は 1 つ）', async t => {
-  const r = await rig(t, { configure: config => { config.tools.outsideRoots = 'deny'; } });
+  const r = await rig(t, { configure: config => { addRules(config, { deny: ['outside_roots'] }); } });
   const { id: projectId, root } = await r.product();
   await r.check();
   const port = r.s.app.config().server.port;

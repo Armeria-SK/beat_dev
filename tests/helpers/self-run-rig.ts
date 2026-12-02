@@ -39,8 +39,9 @@ export function selfRunRig(t: { after: (fn: () => void) => void }, mutate: (c: A
   const config = parseConfig(raw);
   const db = openDatabase(':memory:', MIGRATIONS);
   t.after(() => db.close());
-  const policy = buildPolicy(config, paths);
-  const ws = defaultWorkspace(policy, paths);
+  const ws = defaultWorkspace(buildPolicy(config, paths), paths);
+  // A run inside a project gets the policy built with the project's root, so the product's AGENTS.md / CLAUDE.md are instruction files (as in engine/chat.ts)
+  const policy = buildPolicy(config, paths, { root: ws });
   for (const [name, body] of Object.entries(files)) {
     mkdirSync(dirname(join(ws, name)), { recursive: true });
     writeFileSync(join(ws, name), body);

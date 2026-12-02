@@ -21,6 +21,7 @@ export interface GitOutboundOptions {
   gitExe: string;
   language?: Language;
   isCreated: (path: string) => boolean;
+  isChanged?: (path: string) => boolean;
   git?: GitRun;
 }
 
@@ -100,6 +101,7 @@ export function gitOutboundEnv(options: GitOutboundOptions): OutboundEnv {
     remotes: options.remotes,
     ...(options.workspaceRoots ? { workspaceRoots: options.workspaceRoots } : {}),
     isCreated: options.isCreated,
+    ...(options.isChanged ? { isChanged: options.isChanged } : {}),
     pushUrls(dir, remote) {
       if (!REMOTE_NAME.test(remote)) return undefined;
       const out = git(dir, ['remote', 'get-url', '--push', '--all', remote]);

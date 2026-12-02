@@ -15,7 +15,7 @@ import { OWNER_FIX } from '../src/tasks/store.ts';
 import { isInside } from '../src/tools/hooks/scope.ts';
 import { buildPolicy } from '../src/tools/policy.ts';
 import { fakeModel, startApp, waitFor, planChat } from './app-setup.ts';
-import { reply, tempDir, testConfig, type Script } from './helpers.ts';
+import { addRules, pathDenyRules, reply, tempDir, testConfig, type Script } from './helpers.ts';
 
 const gitAvailable = spawnSync('git', ['--version']).status === 0;
 const TASK = 'aaaaaaaa-0000-4000-8000-00000000c0de';
@@ -541,12 +541,12 @@ test('6-0 ワーカー: 控えを取っているあいだに取り消された�
   assert.equal(s.snaps(p.task).length, 1);
 });
 
-for (const form of ['absolute', 'data-relative'] as const) test(`6-0 ワーカー: 持ち主が tools.deny で禁じた製品の中のフォルダは、控えに入れない（${form}）`, { skip: !gitAvailable }, async t => {
+for (const form of ['absolute', 'product-relative'] as const) test(`6-0 ワーカー: 持ち主が tools.permissions の deny で禁じた製品の中のフォルダは、控えに入れない（${form}）`, { skip: !gitAvailable }, async t => {
   const s = await buildRig(t);
   const p = await s.product('shop', true);
   const config = s.app.config();
   const target = join(p.dir, 'private');
-  config.tools.deny = [...config.tools.deny, form === 'absolute' ? target : relative(s.paths.data, target)];
+  addRules(config, { deny: pathDenyRules([form === 'absolute' ? target : relative(p.dir, target)]) });
   await s.app.applyConfig(config, { probe: false });
   mkdirSync(join(p.dir, 'private'));
   writeFileSync(join(p.dir, 'private', 'notes.txt'), 'owner notes\n');

@@ -8,6 +8,7 @@ import { guardText } from '../../shared/messages/guard.ts';
 import { outboundText } from '../../shared/messages/outbound.ts';
 import { toolText } from '../../shared/messages/tools.ts';
 import { redactJsonValue, redactSecrets } from '../../shared/redaction.ts';
+import { browserSitesOf, restrictedHost } from '../../config/permissions.ts';
 import type { Language } from '../../config/schema.ts';
 import { actPreview, actRoute, browserActCheck, devServerPage, fieldKind, inspectAct, inspectPress, isSecretField, namedItem, ownDevServer, ownerTextsOf, passwordRefusal, peekTab, rereadTab, secretText, stoppedServerText, TYPE_TEXT_MAX, typedInputRefusal, type ActInput, type ActPick, type Inspected, type NamedTarget } from '../browser/checks.ts';
 import { BrowserFailure, PRESS_KEYS, REFUSAL_KEYS, until, type ActionEvents, type ElementTarget, type PageHandle, type PressKey } from '../browser/driver.ts';
@@ -186,7 +187,7 @@ async function renderTab(browser: BrowserSession, api: BrowserApi, tab: BrowserT
 // 枠のあとの足跡（タブ・中継が止めた数・そのページの押す・入れるの通り方）
 function footerLines(api: BrowserApi, tab: BrowserTab, url: string, language: Language, devServer: (url: string) => boolean): string[] {
   const delta = api.proxyDelta();
-  const mode = toolText(language, isLoopbackUrl(url) ? (devServer(url) ? 'browser.mode_dev_server' : 'browser.mode_loopback_other') : siteAllows(api.config.sites, url) ? 'browser.mode_listed' : 'browser.mode_unlisted');
+  const mode = toolText(language, isLoopbackUrl(url) ? (devServer(url) ? 'browser.mode_dev_server' : 'browser.mode_loopback_other') : siteAllows(api.sites, url) ? 'browser.mode_listed' : 'browser.mode_unlisted');
   const lines = [toolText(language, 'browser.footer', { tab: tab.id, blocked: delta.blocked, mode })];
   if (delta.busy > 0) lines.push(toolText(language, 'browser.busy_note', { busy: delta.busy }));
   return lines;
@@ -449,7 +450,7 @@ export const browserOpen: ToolDef<{ url: string; tab?: string; width?: number }>
     // 操作の一覧のサイトは、ログイン済みのことがある。開くだけの GET でもクエリ付きなら操作になりうるので、
     // 押す承認を迂回させない: 送るに数える（outbound の send。パイプラインが判定役に回さず Pending の send に積む）。一覧外のサイトは読むだけなので今までどおり。
     // よそから来た文を読んだあとでも、聞き方は変えない（持ち主の決め 2026-11-21）
-    if (!siteAllows(ctx.config.tools.browser.sites, url) || url.search === '') return base;
+    if (!siteAllows(browserSitesOf(ctx.config), url) || url.search === '') return base;
     const reason = guardText(language, 'browser.open.listed');
     const outbound = { kind: 'send' as const, reason: outboundText(language, 'send.browser_open'), targets: [] };
     if (base.decision !== 'ask') return { decision: 'ask', reasons: [reason], details: [input.url.slice(0, 500)], askKinds: ['web'], outbound };
@@ -841,6 +842,10 @@ export async function actSteps(input: ActStepsInput, ctx: ToolContext, limits: {
     return browser.run({ grant, signal: ctx.signal }, async api => {
       const tab = api.tab(input.tab);
       const { steps } = input;
+      const restricted = restrictedHost(ctx.config, 'browser_act');
+      const blocked = (url: string): boolean => restricted(URL.parse(url)?.hostname ?? '');
+      const restrictedPage = () => ({ content: guardText(language, 'browser.act.step_needs_ok_here'), isError: true, noRemoteContent: true });
+      if (blocked(tab.page.url())) return restrictedPage();
       const then = input.then ?? 'diff';
       const deadline = Date.now() + limits.totalMs;
       const devServer = (url: string): boolean => devServerPage(url, ctx);
@@ -874,6 +879,7 @@ export async function actSteps(input: ActStepsInput, ctx: ToolContext, limits: {
         const fail = (reason: string): void => { lines.push(toolText(language, 'browser.act_step_failed', { n, reason })); stop.at = i; };
         try {
           if (api.signal.aborted) throw new BrowserFailure('aborted', 'browser.aborted');
+          if (blocked(tab.page.url())) { refuse(guardText(language, 'browser.act.step_needs_ok_here')); break; }
           const left = deadline - Date.now();
           if (left <= 0) { fail(timeLimit); break; }
           if ('wait' in step) {
@@ -889,6 +895,7 @@ export async function actSteps(input: ActStepsInput, ctx: ToolContext, limits: {
               let appeared = false;
               for (;;) {
                 assertTabUrl(browser, api, tab, tab.page.url());
+                if (blocked(tab.page.url())) return restrictedPage();
                 // 伏せたあとの形で比べる（伏せた秘密の中身を、待つ文の当たり外れで探らせない。browser_find と同じ）。
                 // 読む上限で切れた読みは、戻して切ってから伏せる（上限をまたぐ秘密の頭が、伏せられずに残らないように）
                 const read = await until(tab.page.text(api.config.limits.pageChars), api.signal);
@@ -916,12 +923,13 @@ export async function actSteps(input: ActStepsInput, ctx: ToolContext, limits: {
             // そのタブの表がいまの URL のものであること、2 つ目からの step は画面が呼び出しの始めと同じであること（番号の step と同じ）
             const where = await inspectPress(api, { tab: tab.id }, language, browser.loopbackDenied(), (url, place) => !(place === 'loopback' && devServer(url)));
             if (!where.ok) { refuse(where.reason); break; }
+            if (blocked(where.pageUrl)) { refuse(guardText(language, 'browser.act.step_needs_ok_here')); break; }
             if (where.read && i > 0 && !sameScreen(where.shape, where.pageUrl)) { refuse(guardText(language, 'browser.act.press_screen_changed')); break; }
             const dev = where.place === 'loopback' && devServer(where.pageUrl);
             const stopped = where.place === 'loopback' && !dev ? stoppedServerText(where.pageUrl, ctx, language) : undefined;
             if (stopped !== undefined) { refuse(stopped); break; }
             const here = { place: where.place, pageUrl: where.pageUrl, submits: false };
-            const route = actRoute(here, api.config.sites, ownerTextsOf(ctx), dev);
+            const route = actRoute(here, api.sites, ownerTextsOf(ctx), dev);
             const permit = submitPermit(here, ctx, undefined);
             if (route === 'submit' || route === 'judge' || permit === 'refuse') { refuse(guardText(language, 'browser.act.step_needs_ok_here')); break; }
             const timeoutMs = Math.max(1, Math.min(api.config.limits.actionTimeoutSec * 1000, deadline - Date.now()));
@@ -944,6 +952,7 @@ export async function actSteps(input: ActStepsInput, ctx: ToolContext, limits: {
           const pick: ActPick = { shape: true, ...(named !== undefined ? { named: { target: named, allowed: (url, place) => place === 'loopback' && devServer(url) } } : {}) };
           const found = await inspectAct(api, kind, actInput, language, browser.loopbackDenied(), pick);
           if (!found.ok) { if (named !== undefined) remote = true; refuse(found.reason); break; }
+          if (blocked(found.pageUrl)) { refuse(guardText(language, 'browser.act.step_needs_ok_here')); break; }
           if (named === undefined && i > 0 && !sameScreen(found.shape, found.pageUrl)) { refuse(guardText(language, 'browser.act.screen_changed', { ref: label })); break; }
           const dev = found.place === 'loopback' && devServer(found.pageUrl);
           // 暗証番号の step は、その時点のページが、自分で起動して動いている開発サーバーのときだけ（browser_type と同じ確かめ）
@@ -955,7 +964,7 @@ export async function actSteps(input: ActStepsInput, ctx: ToolContext, limits: {
           if (stopped !== undefined) { refuse(stopped); break; }
           if (secretText(kind, actInput)) { refuse(guardText(language, 'browser.act.step_secret')); break; }
           // 聞かずに通る通り方（開発サーバー・一覧のサイト・持ち主の URL）だけを実行する。送信の許しは、承認の情報を渡さずに決める（開発サーバーは loopback、ほかは無し）
-          const route = actRoute(found, api.config.sites, ownerTextsOf(ctx), dev);
+          const route = actRoute(found, api.sites, ownerTextsOf(ctx), dev);
           const permit = submitPermit(found, ctx, undefined);
           if (route === 'submit' || route === 'judge' || permit === 'refuse') {
             refuse(kind === 'select' ? guardText(language, 'browser.act.step_needs_ok_here') : guardText(language, 'browser.act.step_needs_ok', { tool: kind === 'click' ? 'browser_click' : 'browser_type' }));
@@ -1005,6 +1014,7 @@ export async function actSteps(input: ActStepsInput, ctx: ToolContext, limits: {
         }
       }
       const stoppedAt = stop.at;
+      if (blocked(tab.page.url())) return { ...restrictedPage(), content: [...lines, restrictedPage().content].join('\n') };
       if (stoppedAt !== undefined && stoppedAt + 1 < steps.length) {
         lines.push(toolText(language, 'browser.act_not_run', { steps: steps.slice(stoppedAt + 1).map((_step, k) => stoppedAt + 2 + k).join(', ') }));
       }

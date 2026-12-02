@@ -14,9 +14,9 @@ import { Button, Pill, type PillTone } from '../parts.tsx';
 import { RowConfirm } from '../RowConfirm.tsx';
 import { OPENAI_URL } from '../onboarding-steps.ts';
 import { planKeyFor } from './commit.ts';
-import { CommitField, Group, ListField, NumberField, Row, SecretField, Seg, Select, Switch, useSet, type Option } from './controls.tsx';
+import { CommitField, Group, NumberField, PermissionsLink, Row, SecretField, Seg, Select, Switch, useSet, type Option } from './controls.tsx';
 import { RuntimeModelPill, RuntimesGroup } from './runtimes.tsx';
-import { JUDGE_OFF, judgeBackups, judgeChoice, judgeIsOff, keyLine, lastChecked, modelReach, moveItem, providerReach, rolesOf, scoutBackups, scoutChoice, scoutEffort, setConversation, setFallback, setJudge, setScout, setScoutEffort, type ModelReach } from './view.ts';
+import { judgeBackups, judgeChoice, judgeIsOff, keyLine, lastChecked, modelReach, moveItem, providerReach, rolesOf, scoutBackups, scoutChoice, scoutEffort, setConversation, setFallback, setJudge, setJudgeOn, setScout, setScoutEffort, type ModelReach } from './view.ts';
 
 type Json = Record<string, any>;
 type T = ReturnType<typeof useT>;
@@ -399,7 +399,8 @@ export function ModelsPanel() {
         </Row>
         <Row k="roles:judge" title={t('ui.set.models.judge')} desc={judgeIsOff(ctx.config) ? t('ui.set.models.judgeOffDesc') : t('ui.set.models.judgeDesc')}
           below={backups.length > 0 && <span className="bt-meta">{t('ui.set.models.judgeBackups', backups.map(modelName).join(', '))}</span>}>
-          <Select value={judgeChoice(ctx.config)} options={[{ value: '', label: t('ui.set.models.judgeSame') }, ...providerOptions, { value: JUDGE_OFF, label: t('ui.set.models.judgeOff') }]} label={t('ui.set.models.judge')} onChange={id => void ctx.commit('roles:judge', c => setJudge(c, id))} />
+          <Switch checked={!judgeIsOff(ctx.config)} label={t('ui.set.models.judge')} disabled={ctx.busy !== null} onChange={on => void ctx.commit('roles:judge', c => setJudgeOn(c, on))} />
+          <Select value={judgeChoice(ctx.config)} options={[{ value: '', label: t('ui.set.models.judgeSame') }, ...providerOptions]} label={t('ui.set.models.judgeModel')} onChange={id => void ctx.commit('roles:judge', c => setJudge(c, id))} />
         </Row>
         <Row k="roles:fallback" title={t('ui.set.models.fallback')} desc={t('ui.set.models.fallbackDesc')}
           below={<OrderList k="fallback" ids={roles.fallback} label={t('ui.set.models.fallback')} models={models.filter(m => m.id !== roles.conversation && !isRuntimeEntry(m))} onChange={ids => void ctx.commit('roles:fallback', c => setFallback(c, ids))} />} />
@@ -505,7 +506,6 @@ export function SkillsPanel() {
           <Button small onClick={goSkills}>{t('ui.set.skills.open')}</Button>
         </Row>
       </Group>
-      <RulesGroup />
       <Group title={t('ui.set.shell.title')}>
         <Row k="shell:enabled" title={t('ui.set.shell.enabled')} desc={t('ui.set.shell.enabledDesc')}>
           <Switch checked={shell.enabled !== false} label={t('ui.set.shell.enabled')} disabled={busy} onChange={enabled => setShell('shell:enabled', { enabled })} />
@@ -516,12 +516,7 @@ export function SkillsPanel() {
         <Row k="shell:timeout" title={t('ui.set.shell.timeout')} desc={t('ui.set.unit.seconds')}>
           <NumberField k="shell:timeout" value={shell.timeoutSec as number} min={1} max={3600} label={t('ui.set.shell.timeout')} onCommit={v => setShell('shell:timeout', { timeoutSec: v })} />
         </Row>
-        <Row k="shell:allow" title={t('ui.set.shell.allow')} desc={t('ui.set.shell.allowDesc')}
-          below={<ListField items={(shell.allow ?? []) as string[]} label={t('ui.set.shell.allow')} placeholder="git status" disabled={busy} onChange={allow => setShell('shell:allow', { allow })} />} />
-        <Row k="shell:ask" title={t('ui.set.shell.ask')} desc={t('ui.set.shell.askDesc')}
-          below={<ListField items={(shell.ask ?? []) as string[]} label={t('ui.set.shell.ask')} placeholder="npm publish" disabled={busy} onChange={list => setShell('shell:ask', { ask: list })} />} />
-        <Row k="shell:deny" title={t('ui.set.shell.deny')} desc={t('ui.set.shell.denyDesc')}
-          below={<ListField items={(shell.deny ?? []) as string[]} label={t('ui.set.shell.deny')} placeholder="rm -rf" disabled={busy} onChange={deny => setShell('shell:deny', { deny })} />} />
+        <PermissionsLink k="shell:rules" title={t('ui.set.shell.rules')} desc={t('ui.set.shell.rulesDesc')} />
       </Group>
     </>
   );

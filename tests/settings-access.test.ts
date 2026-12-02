@@ -11,9 +11,13 @@ function base(): Config {
     server: { host: '127.0.0.1', port: 4780, origins: [], tailscaleLogins: [] },
     tools: {
       roots: [{ path: 'workspace', mode: 'write' }, { path: '~/ref', mode: 'read' }],
-      deny: ['~/.ssh', '~/.aws', '~/.gnupg', 'mine'],
-      outsideRoots: 'ask',
-      shell: { enabled: true, allow: ['git status'], ask: ['npm *'], deny: ['rm *'], envAllow: ['PATH'], timeoutSec: 120 },
+      // 許可の決まり（tools.permissions）。触れないパスは file_read・file_write の 2 行で書く
+      permissions: {
+        allow: ['shell_run(git status *)'],
+        ask: ['shell_run(npm *)'],
+        deny: [...['~/.ssh', '~/.aws', '~/.gnupg', 'mine'].flatMap(path => [`file_read(${path})`, `file_write(${path})`]), 'shell_run(rm *)'],
+      },
+      shell: { enabled: true, envAllow: ['PATH'], timeoutSec: 120 },
       hooks: { preToolUse: [{ matcher: 'shell_run', command: ['node', 'guard.js'], timeoutMs: 30000, onError: 'deny' }], postToolUse: [] },
       web: { fetch: true, search: 'auto' },
     },
@@ -27,14 +31,12 @@ const kinds = (before: Config, after: Config) => accessWidening(before, after).m
 test('広がりの検出: 何も変えなければ無し。狭くなる変更や関係のない変更も無し', () => {
   assert.deepEqual(accessWidening(base(), structuredClone(base())), []);
   const narrower = structuredClone(base());
-  narrower.tools.deny.push('~/secret');
+  narrower.tools.permissions.deny.push('file_read(~/secret)', 'file_write(~/secret)', 'shell_run(sudo *)', 'outside_roots');
   narrower.tools.roots = [{ path: 'workspace', mode: 'read' }];
   narrower.tools.shell.enabled = false;
-  narrower.tools.shell.allow = [];
-  narrower.tools.shell.ask.push('curl *');
-  narrower.tools.shell.deny.push('sudo *');
+  narrower.tools.permissions.allow = [];
+  narrower.tools.permissions.ask.push('shell_run(curl *)');
   narrower.tools.shell.envAllow = [];
-  narrower.tools.outsideRoots = 'deny';
   narrower.tools.web.fetch = false;
   narrower.server.origins = [];
   narrower.memory.userMaxChars = 9999;
@@ -44,7 +46,7 @@ test('広がりの検出: 何も変えなければ無し。狭くなる変更や
 
 test('広がりの検出（フォルダ）: 触れないパスを外す（初めから入っているものは印つき）・フォルダを足す・読むだけを読み書きにする', () => {
   const after = structuredClone(base());
-  after.tools.deny = ['~/.aws', '~/.gnupg'];
+  after.tools.permissions.deny = after.tools.permissions.deny.filter((rule: string) => !/\((?:~\/\.ssh|mine)\)$/u.test(rule));
   after.tools.roots.push({ path: '~', mode: 'read' });
   after.tools.roots[1].mode = 'write';
   assert.deepEqual(accessWidening(base(), after), [
@@ -72,25 +74,25 @@ test('広がりの検出（シェル）: 有効にする・承認なしに足す
   on.tools.shell.enabled = true;
   assert.deepEqual(kinds(off, on), ['shell-enabled']);
   const after = structuredClone(base());
-  after.tools.shell.allow.push('curl *');
-  after.tools.shell.ask = [];
-  after.tools.shell.deny = [];
+  after.tools.permissions.allow.push('shell_run(curl *)');
+  after.tools.permissions.ask = [];
+  after.tools.permissions.deny = after.tools.permissions.deny.filter((rule: string) => rule !== 'shell_run(rm *)');
   after.tools.shell.envAllow.push('OPENAI_API_KEY');
   assert.deepEqual(accessWidening(base(), after), [
-    { kind: 'shell-allow-added', command: 'curl *', runsCode: true },
-    { kind: 'shell-ask-removed', command: 'npm *' },
-    { kind: 'shell-deny-removed', command: 'rm *' },
+    { kind: 'rule-allow-added', rule: 'shell_run(curl *)', runsCode: true },
+    { kind: 'rule-ask-removed', rule: 'shell_run(npm *)' },
+    { kind: 'rule-deny-removed', rule: 'shell_run(rm *)', builtin: false },
     { kind: 'shell-env-added', name: 'OPENAI_API_KEY' },
   ]);
 });
 
-test('広がりの検出（承認まわり・Web）: outsideRoots を止めるから承認に・取得と検索を入れる', () => {
+test('広がりの検出（承認まわり・Web）: deny の outside_roots を外して承認に・取得と検索を入れる', () => {
   const strict = base();
-  strict.tools.outsideRoots = 'deny';
+  strict.tools.permissions.deny.push('outside_roots');
   strict.tools.web.fetch = false;
   strict.tools.web.search = 'off';
   const loose = structuredClone(strict);
-  loose.tools.outsideRoots = 'ask';
+  loose.tools.permissions.deny = loose.tools.permissions.deny.filter((rule: string) => rule !== 'outside_roots');
   loose.tools.web.fetch = true;
   loose.tools.web.search = 'auto';
   assert.deepEqual(kinds(strict, loose), ['outside-loosened', 'web-fetch-on', 'web-search-on']);
@@ -214,7 +216,7 @@ test('広がりの検出: 項目が無い設定でも落ちず、既定値で比
 test('保存の流れ: 最新の設定と、自分の編集を当てた結果を比べるので、ほかの場所が先に広げた分は確認に出ない', () => {
   const saved = base();
   const latest = structuredClone(saved);
-  latest.tools.deny = ['~/.aws', '~/.gnupg', 'mine'];
+  latest.tools.permissions.deny = latest.tools.permissions.deny.filter((rule: string) => !rule.endsWith('(~/.ssh)'));
   latest.tools.shell.envAllow.push('SECRET');
   const draft = structuredClone(saved);
   draft.memory.userMaxChars = 2000;
@@ -222,9 +224,9 @@ test('保存の流れ: 最新の設定と、自分の編集を当てた結果を
   assert.deepEqual(merged.conflicts, []);
   assert.deepEqual(accessWidening(latest, merged.config), [], '自分が広げたものだけが対象');
   const draft2 = structuredClone(saved);
-  draft2.tools.shell.allow.push('wget *');
+  draft2.tools.permissions.allow.push('shell_run(wget *)');
   const merged2 = applyEdits(latest, diffConfig(saved, draft2));
-  assert.deepEqual(accessWidening(latest, merged2.config), [{ kind: 'shell-allow-added', command: 'wget *', runsCode: true }]);
+  assert.deepEqual(accessWidening(latest, merged2.config), [{ kind: 'rule-allow-added', rule: 'shell_run(wget *)', runsCode: true }]);
 });
 
 test('確認の印: 同じ広がりなら同じ、違えば違う', () => {
@@ -361,14 +363,22 @@ test('広がりの検出（道具ごとの方針）: 止める → 承認を求�
 test('広がりの確かめの文: 道具ごとの方針を緩める行は、道具の名前と前後の方針（辞書の名前）を出す。en の辞書にある', () => {
   assert.equal(typeof en['access.toolPolicy'], 'function');
   assert.match(en['access.toolPolicy']('shell_run', en['ui.tools.block'], en['ui.tools.ask']), /shell_run.*"Block".*"Ask"/u);
-  assert.ok(en['access.outside'].includes(`"${en['ui.tools.block']}" to "${en['ui.tools.ask']}"`), '外へ届くシェルの行も、Skills の行と同じ方針の名前');
+  assert.match(en['access.outside'], /outside the allowed folders/u);
+  assert.match(en['access.outside'], /outside_roots/u, '外す決まりの名前を出す');
   assert.doesNotMatch(en['mode.autoDesc'], /Ask for approval/u, 'Normal の説明も、Skills の行に無い古い方針の名前を使わない');
 });
 
 // ---- AU-6c: ブラウザ ----
 const withBrowser = (patch: Record<string, unknown>): Config => {
   const c = structuredClone(base());
-  (c.tools as Record<string, unknown>).browser = { enabled: false, headless: true, sites: [], limits: { maxTabs: 3, maxMbPerMinute: 50, navigationTimeoutSec: 30 }, ...patch };
+  (c.tools as Record<string, unknown>).browser = { enabled: false, headless: true, limits: { maxTabs: 3, maxMbPerMinute: 50, navigationTimeoutSec: 30 }, ...patch };
+  return c;
+};
+
+// 操作してよいサイトは、許可の決まり browser_act(domain:…) の allow（古い tools.browser.sites は読むときにここへ移る）
+const withSites = (...sites: string[]): Config => {
+  const c = withBrowser({});
+  c.tools.permissions.allow = [...c.tools.permissions.allow, ...sites.map(site => `browser_act(domain:${site})`)];
   return c;
 };
 
@@ -377,22 +387,29 @@ test('広がりの検出（ブラウザ）: 有効にする・操作してよい
   assert.deepEqual(kinds(base(), withBrowser({ enabled: true })), ['browser-enabled']);
   assert.deepEqual(kinds(withBrowser({}), withBrowser({ enabled: true })), ['browser-enabled']);
   // サイトを足す（1 つにつき 1 行）
-  const added = accessWidening(withBrowser({}), withBrowser({ sites: ['example.com', '=mail.example.org'] }));
-  assert.deepEqual(added, [{ kind: 'browser-site-added', site: 'example.com' }, { kind: 'browser-site-added', site: '=mail.example.org' }]);
-  // 「そのホストだけ」を「サブドメインも」に広げる（同じ書き方を足しただけの行にはしない）
-  const widened = accessWidening(withBrowser({ sites: ['=example.com'] }), withBrowser({ sites: ['example.com'] }));
-  assert.deepEqual(widened, [{ kind: 'browser-site-widened', site: 'example.com' }]);
+  const added = accessWidening(withSites(), withSites('example.com', '=mail.example.org'));
+  assert.deepEqual(added, [
+    { kind: 'rule-allow-added', rule: 'browser_act(domain:example.com)', runsCode: false },
+    { kind: 'rule-allow-added', rule: 'browser_act(domain:=mail.example.org)', runsCode: false },
+  ]);
+  // 「そのホストだけ」を「サブドメインも」に広げる（外して足すので、足した決まりが 1 行出る）
+  const widened = accessWidening(withSites('=example.com'), withSites('example.com'));
+  assert.deepEqual(widened, [{ kind: 'rule-allow-added', rule: 'browser_act(domain:example.com)', runsCode: false }]);
   // 上限を上げる（tools.browser の limits）
   const raised = accessWidening(withBrowser({}), withBrowser({ limits: { maxTabs: 8, maxMbPerMinute: 50, navigationTimeoutSec: 30 } }));
   assert.deepEqual(raised, [{ kind: 'limit-raised', key: 'tools.browser.maxTabs', from: 3, to: 8 }]);
 });
 
 test('広がりの検出（ブラウザ）: 狭める変更（サイトを消す・無効にする・見えるブラウザにする・上限を下げる・サイトを =ホストだけ に狭める）は出ない。手元のモデルの設定（browser-local）も作らない', () => {
-  const before = withBrowser({ enabled: true, headless: true, sites: ['example.com', 'b.example.net'], limits: { maxTabs: 5, maxMbPerMinute: 50, navigationTimeoutSec: 30 } });
-  const after = withBrowser({ enabled: false, headless: false, sites: ['=example.com'], limits: { maxTabs: 2, maxMbPerMinute: 10, navigationTimeoutSec: 30 } });
+  const before = withBrowser({ enabled: true, headless: true, limits: { maxTabs: 5, maxMbPerMinute: 50, navigationTimeoutSec: 30 } });
+  before.tools.permissions.allow.push('browser_act(domain:example.com)', 'browser_act(domain:b.example.net)');
+  const after = withBrowser({ enabled: false, headless: false, limits: { maxTabs: 2, maxMbPerMinute: 10, navigationTimeoutSec: 30 } });
+  after.tools.permissions.allow.push('browser_act(domain:=example.com)');
   // example.com → =example.com は狭まる。=example.com が増えるが、広がりではない
   assert.deepEqual(accessWidening(before, after), []);
-  assert.deepEqual(accessWidening(before, withBrowser({ enabled: true, sites: ['example.com'] })), []);
+  const enabled = withBrowser({ enabled: true });
+  enabled.tools.permissions.allow.push('browser_act(domain:example.com)');
+  assert.deepEqual(accessWidening(before, enabled), []);
   // 変えていなければ何も出ない
   assert.deepEqual(accessWidening(before, structuredClone(before)), []);
   // 手元のモデルでも使う、という設定は作らない（どんな名前でも browser-local は出ない）
@@ -427,12 +444,12 @@ test('辞書（ブラウザの実行ファイル）: access.browserExecutable �
   assert.ok(String(en['access.browserExecutable']).length > 10);
 });
 
-test('辞書（ブラウザ）: 広がりの文は en にあり、サイトの名前を出す', () => {
-  for (const key of ['access.browserEnabled', 'access.browserSiteAdded', 'access.browserSiteWidened'] as const) {
-    assert.ok((en as Record<string, unknown>)[key], key);
-  }
-  assert.match((en as any)['access.browserSiteAdded']('=mail.example.org'), /mail\.example\.org/u);
-  assert.match((en as any)['access.browserSiteWidened']('example.com'), /example\.com/u);
+test('辞書（ブラウザ・許可の決まり）: 広がりの文は en にあり、決まりの文字をそのまま出す', () => {
+  assert.ok((en as Record<string, unknown>)['access.browserEnabled']);
+  assert.match(en['access.ruleAllow']('browser_act(domain:=mail.example.org)'), /browser_act\(domain:=mail\.example\.org\)/u);
+  assert.match(en['access.ruleAsk']('shell_run(npm *)'), /shell_run\(npm \*\)/u);
+  assert.match(en['access.ruleDeny']('file_read(~/.ssh)'), /file_read\(~\/\.ssh\)/u);
+  for (const key of ['access.shellAllow', 'access.shellAllowCode', 'access.shellAsk', 'access.shellDeny', 'access.browserSiteAdded', 'access.browserSiteWidened']) assert.ok(!(key in en), `${key}: 古い鍵の文は無い`);
 });
 test('広がりの検出（検索先）: tools.web.engines に前に無かった先を足すと 1 つずつ。外す・並べ替えるだけなら無し。書いていない側は既定の先として比べる', () => {
   const before = base();

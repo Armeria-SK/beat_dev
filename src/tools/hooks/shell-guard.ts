@@ -4,9 +4,9 @@ import { DEFAULT_LANGUAGE, type Language } from '../../config/schema.ts';
 import { guardText, type GuardMessageKey } from '../../shared/messages/guard.ts';
 import type { AskKind } from '../types.ts';
 import { askKindOf } from './ask-kinds.ts';
-import { entryMatches, parseAllowEntry } from './allow-entry.ts';
+import { entryMatches, flagsNormalized, parseAllowEntry, restrictiveCommand } from './allow-entry.ts';
 import { classifyStatements, matchStatement, noRepo, type CdUse, type CopyUse, type MatchCtx, type PathRef, type Reason, type RepoInfo } from './allowlist.ts';
-import { codeFindings, unshownCodeOf } from './code-guard.ts';
+import { codeFindings, gitConfigCode, unshownCodeOf } from './code-guard.ts';
 import { gitGlobalOf, inlineCode, innerSource, joinWords, programOdd, type DeleteTarget, type StatementFacts } from './shell-facts.ts';
 import { isCdHead } from './allowlist-core.ts';
 import { gitSubcommand } from './allowlist-git.ts';
@@ -16,6 +16,7 @@ import { containsGitDir, exists, expandGlob, isDirectory, listTree, protectedIns
 import { containsToolConfig, curlConfigFile, isToolConfigPath, npmProjectConfigFile, npmRcHarmless, wgetConfigFile, type Env } from './tool-config.ts';
 import { expandPath, inDependencies, isInside, isSecretPath, placePath, realish, windowsNames, writeApprovalKind, type Expanded, type Placement, type ProtectedKind, type ScopePolicy, type SecretScope } from './scope.ts';
 import { isPowerShell, type LexFail, type ShellKind, type Statement, type Word } from './shell-lex.ts';
+import { looseWords } from '../permission-rules.ts';
 
 export type Decision = 'allow' | 'ask' | 'deny';
 const RANK: Record<Decision, number> = { allow: 0, ask: 1, deny: 2 };
@@ -27,6 +28,8 @@ export interface ShellGuardOptions {
   allow?: readonly string[];
   ask?: readonly string[];
   deny?: readonly string[];
+  // パスの ask の決まり（絶対パスと、書かれたままの文字）。触る場所が当たったら askRules に出す
+  askPaths?: ReadonlyArray<{ path: string; rule: string }>;
   // OS（既定は動いている OS）。shell の既定: Windows は powershell、それ以外は bash
   windows?: boolean;
   shell?: ShellKind;
@@ -81,6 +84,7 @@ export interface ShellVerdict {
   statements: StatementFacts[];
   writes: string[];
   reasonKeys: string[];
+  askRules: string[];
 }
 
 export type { DeleteTarget, FactWord, StatementFacts } from './shell-facts.ts';
@@ -282,10 +286,50 @@ function isCriticalTarget(abs: string, policy: ScopePolicy): boolean {
 }
 
 // 持ち主が書いた tools.shell.deny / ask は、語の並びの頭が一致するかで見る（大文字小文字は問わない）
-function matchesPrefix(words: readonly string[], prefixes: readonly string[] | undefined): string | undefined {
-  if (!prefixes?.length) return undefined;
-  const normalized = words.join(' ').toLowerCase();
-  return prefixes.find(p => normalized === p.toLowerCase() || normalized.startsWith(`${p.toLowerCase()} `));
+// loose（包んだコードの中の文）: 決まりの語のあいだに旗と旗の値が挟まっていても当てる（外側の文は、パイプラインの決まりの比べが同じ比べ方で見る。中の文にはこの見張りしか効かない）
+function matchesPrefix(words: readonly Word[], prefixes: readonly string[] | undefined, shell: ShellKind, loose = false): string | undefined {
+  const head = words[0];
+  if (!prefixes?.length || !head) return undefined;
+  const original = words.map(w => w.text).join(' ').toLowerCase();
+  const actual = restrictiveCommand(words, shell, true);
+  const args = actual.args.map(w => w.text.toLowerCase());
+  return prefixes.find(prefix => {
+    const lower = prefix.toLowerCase();
+    if (original === lower || original.startsWith(`${lower} `)) return true;
+    const parts = prefix.trim().split(/\s+/u);
+    if (!parts[0]) return false;
+    if (loose && looseWords({ words: parts, rest: true }, words, shell, true)) return true;
+    const wanted = restrictiveCommand(parts.map(text => ({ text })), shell, true);
+    if (actual.program !== wanted.program) return false;
+    // 旗を正規化して前へ寄せたコマンド（PowerShell のコマンドレット・rm）は、旗は位置を問わず、旗でない語は順に比べる。それ以外（git など）は今までどおり位置で比べる
+    if (!flagsNormalized(actual.program, shell)) return wanted.args.every((arg, i) => arg.text.toLowerCase() === args[i]);
+    const plain = args.filter(a => !a.startsWith('-'));
+    let at = 0;
+    return wanted.args.every(arg => {
+      const text = arg.text.toLowerCase();
+      return text.startsWith('-') ? args.includes(text) : plain[at++] === text;
+    });
+  });
+}
+
+// git が結果をファイルに書き出す先: --output=<先>・--output <先>（log・show・diff・archive など）、--output-directory、format-patch / archive の -o <先>。
+// 一覧の表は「知らない旗」としか見ないので、allow の決まりがあると書き込みとして調べられなかった。-C <フォルダ> があれば、そこから数える
+const GIT_SHORT_OUTPUT: ReadonlySet<string> = new Set(['format-patch', 'archive']);
+function gitOutputTargets(words: readonly Word[]): Word[] {
+  const sub = gitSubcommand(words);
+  const globals = gitGlobalOf(words);
+  const dashC = globals.flatMap((flag, i) => (flag === '-C' && globals[i + 1] !== undefined ? [globals[i + 1]!] : [])).join('/');
+  const out: Word[] = [];
+  for (const [i, w] of words.entries()) {
+    if (i <= globals.length) continue;
+    const joined = /^--output(?:-directory)?=(.*)$/su.exec(w.text)?.[1] ?? (sub !== undefined && GIT_SHORT_OUTPUT.has(sub) ? /^-o(.+)$/su.exec(w.text)?.[1] : undefined);
+    const next = w.text === '--output' || w.text === '--output-directory' || (w.text === '-o' && sub !== undefined && GIT_SHORT_OUTPUT.has(sub)) ? words[i + 1] : undefined;
+    const text = joined ?? next?.text;
+    if (!text) continue;
+    const rooted = /^(?:[~/]|[A-Za-z]:)/u.test(text) || text.startsWith(String.fromCharCode(92));
+    out.push({ ...(next ?? w), text: dashC && !rooted ? `${dashC}/${text}` : text, glob: false, home: text === '~' || text.startsWith('~/') });
+  }
+  return out;
 }
 
 // expandPath が展開できない変数の形（$1 $0 $@ $* $! $? $$ $^ $: ${1} と非 ASCII の名前）。空になりうるので、含むパスは決まらない
@@ -350,6 +394,12 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
   const reasonKeys: string[] = [];
   const statements: StatementFacts[] = [];
   const writes: string[] = [];
+  const askRules: string[] = [];
+  const noteAsk = (abs: string): void => {
+    if (!opts.askPaths?.length) return;
+    const real = realish(abs);
+    for (const a of opts.askPaths) if ((isInside(a.path, real) || isInside(a.path, abs)) && !askRules.includes(a.rule)) askRules.push(a.rule);
+  };
   let current: StatementFacts | undefined;
   const paths: CheckedPath[] = [];
   const scripts: string[] = [];
@@ -388,7 +438,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
     if (onceOnly) explainWithCodeGuard();
     return {
       decision, reasons, paths, onceOnly: askKinds.includes('code'), scripts, ...(unshown !== undefined ? { unshown } : {}), askKinds, limits: limits || scripts.length > 0, ownHooksDir: ownHooksDir(), fetched: fetched || pulled, downloaded: fetched,
-      statements, writes, reasonKeys,
+      statements, writes, reasonKeys, askRules,
     };
   };
 
@@ -536,6 +586,8 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
     return done();
   }
   if (!classified.statements.length) add('deny', say('guard.no_command'));
+  // 読むだけの foreach（決まった文字の並びを回る）は、値ごとに書き下した文として、ふつうのパスの読みで調べている。ループの形そのものは一覧に無いので、ふつうの確かめを 1 つ付ける
+  if (classified.statements.some(st => st.fromLoop === true)) add('ask', say('list.loop_read'));
 
   const reasonText = (r: Reason): string => (r.key.startsWith('ask.') ? text('guard.needs_approval', { reason: text(r.key) }) : text(r.key, r.params));
   const fromReason = (r: Reason): Said => ({ key: r.id ?? r.key, text: reasonText(r) });
@@ -556,6 +608,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
       if (current && !current.writes.includes(abs)) current.writes.push(abs);
     }
     if (placement.kind === 'deny') { add('deny', { key: 'scope.deny', text: placement.reason }); return; }
+    noteAsk(abs);
     if (deletes && isCriticalTarget(abs, opts.policy)) { add('deny', say('guard.irreversible', { path: abs })); return; }
     // ツールの設定ファイルは、許可フォルダの外（ホームが許可フォルダの外なのが既定）でも、ふつうの確かめではなく今回だけ。外の確かめで戻る前に調べる
     if (write && isToolConfigPath(abs, env)) addCode(say('list.tool_config', { path: abs }));
@@ -805,7 +858,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
     if (hardReason) add('deny', hardReason);
     if (ELEVATE_NAMES.has(name)) add('deny', say('guard.elevate'));
     if (name === 'dd' && words.some(a => /^of=\/dev\//u.test(a) || (/^of=/u.test(a) && posix.normalize(a.slice(3)).startsWith('/dev/')))) add('deny', say('guard.device_write'));
-    const denied = matchesPrefix(words, opts.deny);
+    const denied = matchesPrefix(st.words, opts.deny, shell, depth > 0);
     if (denied) add('deny', say('guard.config_denied', { prefix: denied }));
     if (result.fetch) fetched = true;
     else if (fetched && name && SHELL_SINKS.has(name)) add('deny', say('guard.download_exec'));
@@ -820,6 +873,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
       else if (reason.level === 'once') addCode(fromReason(reason));
       else add('ask', fromReason(reason), askKindOf(reason.key));
     }
+    if (name === 'git' && !hard && !denied) for (const found of gitConfigCode(words.slice(1), language)) addCode({ key: found.key, text: found.reason });
     if (source !== undefined && !hard && !denied) {
       const innerReasons = () => wrapped!.reasons.forEach((reason, i) => { if (!reasons.includes(reason)) { reasons.push(reason); reasonKeys.push(wrapped!.reasonKeys[i]!); } });
       if (!wrapped) {
@@ -841,12 +895,13 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
         if (wrapped.decision === 'deny' || result.level !== 'allow') innerReasons();
         if (track.known) { paths.push(...wrapped.paths); writes.push(...wrapped.writes); }
       }
-      if (wrapped) { fetched ||= wrapped.downloaded; pulled ||= wrapped.fetched; }
+      if (wrapped) { fetched ||= wrapped.downloaded; pulled ||= wrapped.fetched; for (const rule of wrapped.askRules) if (!askRules.includes(rule)) askRules.push(rule); }
     }
-    const asked = matchesPrefix(words, opts.ask);
+    const asked = matchesPrefix(st.words, opts.ask, shell, depth > 0);
     if (asked && !allowedByConfig) add('ask', say('guard.needs_approval', { reason: asked }), 'owner');
 
     for (const ref of result.paths) checkPath(ref, result.deletes);
+    if (name === 'git' && !hard && !denied) for (const word of gitOutputTargets(st.words)) checkPath({ word, mode: 'write', recursive: false }, false);
     for (const use of result.copies) checkCopy(use);
     for (const remote of result.remoteNames) checkRemoteName(remote.url, remote.dir);
     if (result.level === 'once' || result.level === 'deny') {
@@ -856,6 +911,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
           if ('unresolved' in resolved) continue;
           const placement = placePath(resolved.path, opts.policy);
           if (placement.kind === 'deny') add('deny', { key: 'scope.deny', text: placement.reason });
+          else noteAsk(resolved.path);
         }
       }
     }

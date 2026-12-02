@@ -1,6 +1,7 @@
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse, resolve } from 'node:path';
+import { denyPathsResolved } from '../config/permissions.ts';
 import type { AppConfig } from '../config/schema.ts';
 import type { AppPaths } from '../paths.ts';
 import type { ProjectMessageKey } from '../shared/messages/projects.ts';
@@ -143,7 +144,7 @@ export function checkWorkFolder(input: string, ctx: WorkFolderContext): WorkFold
   const profiles = dirname(home);
   if (!exempted && dirname(profiles) !== profiles && isInside(profiles, real) && !isInside(home, real)) return refuse('folder_home');
   if (isSecretPath(real) || isSecretPath(abs)) return refuse('folder_secret');
-  if (ctx.config.tools.deny.map(p => resolveConfigPath(p, ctx.paths.data)).some(dir => overlaps(dir, real))) return refuse('folder_denied');
+  if (denyPathsResolved(ctx.config, ctx.paths.workspace).some(dir => overlaps(dir, real))) return refuse('folder_denied');
   const rootKey = rootKeyOf(real);
   if (ctx.active.some(p => p.root_key === rootKey)) return refuse('root_in_use');
 

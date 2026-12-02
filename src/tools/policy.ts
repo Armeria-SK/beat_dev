@@ -1,4 +1,5 @@
 import { dirname, join } from 'node:path';
+import { denyPathsResolved } from '../config/permissions.ts';
 import type { AppConfig } from '../config/schema.ts';
 import { languageOf } from '../shared/language.ts';
 import type { AppPaths } from '../paths.ts';
@@ -21,10 +22,10 @@ export function buildPolicy(config: AppConfig, paths: AppPaths, project?: { root
   };
   const instructions = instructionsNow();
   const protectedPaths = [
-    paths.database, `${paths.database}-wal`, `${paths.database}-shm`, paths.config, `${paths.config}.bak`, paths.backups,
+    paths.database, `${paths.database}-wal`, `${paths.database}-shm`, paths.config, `${paths.config}.bak`, `${paths.config}.pre-permissions.bak`, paths.backups,
     paths.env, join(paths.data, 'tool_outputs'), join(paths.data, 'git-run'), join(paths.data, 'snapshots'), paths.browserProfile, paths.projects,
   ].map(p => resolveConfigPath(p, paths.data));
-  const deny = [...config.tools.deny.map(p => resolveConfigPath(p, paths.data)), ...protectedPaths];
+  const deny = [...denyPathsResolved(config, project?.root ?? paths.workspace), ...protectedPaths];
   // 人格とプロフィールは、beat が書き換えるときに承認を求める（提案として見せる）。スキルのフォルダも同じ:
   // 新しい名前のスキルは、ここに置いただけでは使われない（正規の道は skill_draft → 画面の承認で登録）。登録済みの名前は、書き直したものがそのまま使われる
   const skillsDir = resolveConfigPath(join(paths.workspace, 'skills'), paths.data);

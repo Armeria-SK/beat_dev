@@ -16,7 +16,7 @@ import { runToolCall } from '../src/tools/pipeline.ts';
 import { buildPolicy, defaultWorkspace } from '../src/tools/policy.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 import type { ToolContext, ToolDef } from '../src/tools/types.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, addRules, shellRules } from './helpers.ts';
 
 // B6 ui-small（backlog 328）: AP-1 より前に「持ち主の Ask の一覧」の行から作った「次から聞かない」の決まりは、一覧がいつも持ち主に聞くので当たらない。
 // それが Settings の一覧で、効く決まりと同じに並んでいた。まず「どの形が当たらないか」を本物の呼び出しで確かめ、その形にだけ印（inactive）が付くことを確かめる。
@@ -30,7 +30,7 @@ function rig(t: { after: (fn: () => void) => void }, mutate: (c: AppConfig) => v
   mkdirSync(paths.workspace, { recursive: true });
   const raw = testConfig();
   raw.tools.roots = [{ path: 'workspace', mode: 'write' }];
-  raw.tools.shell.ask = [ASKED];
+  addRules(raw, { ask: shellRules([ASKED]) });
   mutate(raw);
   const config = parseConfig(raw);
   const db = openDatabase(':memory:', MIGRATIONS);

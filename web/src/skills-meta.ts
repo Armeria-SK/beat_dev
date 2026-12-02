@@ -1,6 +1,7 @@
 import type { IconName } from './icon-name.ts';
 import type { SkillDraft } from './api.ts';
 import type { PlainKey } from './i18n/index.ts';
+import { parsePermissionRule } from '../../src/tools/permission-rules.ts';
 import type { ToolPolicy } from '../../src/tools/tool-policy.ts';
 
 export type ToolEffect = 'read' | 'write' | 'exec' | 'network' | 'meta';
@@ -105,12 +106,24 @@ export type RootMode = 'read' | 'write';
 export interface Root { path: string; mode: RootMode }
 export interface FolderDraft { roots: Root[]; deny: string[] }
 
+// 許可の決まり（tools.permissions.deny）の 1 行がフォルダの断りなら、そのパス。ワイルドカードの無い file_read・file_write のパスだけ（サーバーの denyFoldersOf と同じ見方）
+export function denyFolderOf(rule: string): string | undefined {
+  try {
+    const parsed = parsePermissionRule(rule);
+    return parsed.kind === 'path' && parsed.pattern !== undefined && !/[*?]/u.test(parsed.pattern) ? parsed.pattern : undefined;
+  } catch { return undefined; }
+}
+
 export function foldersFromConfig(config: Record<string, any>): FolderDraft {
-  const tools = (config.tools ?? {}) as { roots?: unknown; deny?: unknown };
+  const tools = (config.tools ?? {}) as { roots?: unknown; permissions?: { deny?: unknown } };
   const roots = Array.isArray(tools.roots)
     ? tools.roots.flatMap((r): Root[] => (r && typeof r.path === 'string' && (r.mode === 'read' || r.mode === 'write') ? [{ path: r.path, mode: r.mode }] : []))
     : [];
-  const deny = Array.isArray(tools.deny) ? tools.deny.filter((p): p is string => typeof p === 'string') : [];
+  const deny: string[] = [];
+  for (const rule of Array.isArray(tools.permissions?.deny) ? tools.permissions.deny : []) {
+    const path = typeof rule === 'string' ? denyFolderOf(rule) : undefined;
+    if (path !== undefined && !deny.includes(path)) deny.push(path);
+  }
   return { roots, deny };
 }
 
@@ -125,8 +138,9 @@ export const removeRoot = (folders: FolderDraft, path: string): FolderDraft => (
 export const setRootMode = (folders: FolderDraft, path: string, mode: RootMode): FolderDraft =>
   ({ ...folders, roots: folders.roots.map(r => (r.path === path ? { ...r, mode } : r)) });
 
-// サーバーの既定の「触れないパス」（src/config/schema.ts の tools.deny の既定値。tests/skills.test.ts が突き合わせる）。
+// サーバーの既定の「触れないパス」（src/config/schema.ts の tools.permissions.deny の既定値。tests/skills.test.ts が突き合わせる）と、それを書いた決まり。
 export const DEFAULT_DENY: readonly string[] = ['~/.ssh', '~/.aws', '~/.gnupg'];
+export const DEFAULT_DENY_RULES: readonly string[] = DEFAULT_DENY.flatMap(path => [`file_read(${path})`, `file_write(${path})`]);
 
 export type BroadKind = 'filesystem' | 'home';
 

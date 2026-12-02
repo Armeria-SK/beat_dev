@@ -17,7 +17,7 @@ import { runToolCall } from '../src/tools/pipeline.ts';
 import { buildPolicy, defaultWorkspace } from '../src/tools/policy.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 import type { ToolContext } from '../src/tools/types.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, addRules, pathDenyRules } from './helpers.ts';
 
 // tests/tools.test.ts の setup を写したもの。registry に fileSearch を足す
 function setup(t: { after: (fn: () => void) => void }, mutate: (c: AppConfig) => void = () => undefined) {
@@ -190,7 +190,7 @@ test('ファイル検索: 上限を超えたら全体で止まる（内側のル
 });
 
 test('ファイル検索: 名前の検索でも秘密・禁止リストは出さない', async t => {
-  const s = setup(t, c => { c.tools.deny = ['workspace/locked']; });
+  const s = setup(t, c => { addRules(c, { deny: pathDenyRules(['locked']) }); });
   makeFixtures(s);
   const ws = s.paths.workspace;
   mkdirSync(join(ws, 'locked'), { recursive: true });
@@ -250,7 +250,7 @@ test('ファイル検索: name はフォルダの名前にも当たり、フォ�
 });
 
 test('ファイル検索: text があるときは、中身を持たないフォルダを名前の結果に出さない。秘密・禁止のフォルダの名前も出さない', async t => {
-  const s = setup(t, c => { c.tools.deny = ['workspace/locked']; });
+  const s = setup(t, c => { addRules(c, { deny: pathDenyRules(['locked']) }); });
   makeFixtures(s);
   mkdirSync(join(s.paths.workspace, 'locked'), { recursive: true });
   const withText = await s.call('file_search', { name: '*', text: 'りんご' });

@@ -48,16 +48,21 @@ export function rolesOf(config: Config): Roles {
 
 export const judgeBackups = (config: Config): string[] => (Array.isArray(config.routing?.judge) ? (config.routing.judge as string[]).slice(1) : []);
 
-export const JUDGE_OFF = ':off';
+// 判定役は routing.judgeMode が 'on' のときだけ動く。書かれていない（既定）・'off' は切（サーバーの judgeOff と同じ読み方）。
+export const judgeIsOff = (config: Config): boolean => config.routing?.judgeMode !== 'on';
 
-export const judgeIsOff = (config: Config): boolean => config.routing?.judgeMode === 'off';
+export const judgeChoice = (config: Config): string => rolesOf(config).judge;
 
-export const judgeChoice = (config: Config): string => (judgeIsOff(config) ? JUDGE_OFF : rolesOf(config).judge);
+// オン・切だけを変える。判定役のモデルの選びは触らない。切は鍵を消して既定に戻す
+export function setJudgeOn(config: Config, on: boolean): Config {
+  const routing = { ...config.routing };
+  if (on) routing.judgeMode = 'on'; else delete routing.judgeMode;
+  return { ...config, routing };
+}
 
+// 判定役のモデルだけを選ぶ。オン・切（judgeMode）は触らない
 export function setJudge(config: Config, id: string): Config {
   const routing = { ...config.routing };
-  if (id === JUDGE_OFF) return { ...config, routing: { ...routing, judgeMode: 'off' } };
-  delete routing.judgeMode;
   const tail = Array.isArray(routing.judge) ? (routing.judge as string[]).slice(1).filter(x => x !== id) : [];
   if (id) routing.judge = [id, ...tail]; else delete routing.judge;
   return { ...config, routing };

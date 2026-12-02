@@ -210,7 +210,7 @@ test('elevate: bash sudo / doas / su / pkexec anywhere a command runs is refused
   }
 });
 
-function world(t: { after: (fn: () => void) => void }, judgeMode: 'on' | 'off') {
+function world(t: { after: (fn: () => void) => void }, judgeMode: 'on' | 'off', judgeAllows = false) {
   const paths = resolvePaths(tempDir(t));
   mkdirSync(paths.workspace, { recursive: true });
   const config = testConfig();
@@ -231,6 +231,7 @@ function world(t: { after: (fn: () => void) => void }, judgeMode: 'on' | 'off') 
   const deps = {
     registry, approvals: new ApprovalBroker(db), pending, db, emit: () => undefined, lastUserRequest: () => 'clean up the project',
     config: () => parsed, permissionMode: () => 'auto' as const,
+    ...(judgeMode === 'on' && judgeAllows ? { autoClassify: async () => '{"decision":"allow","reason":"ordinary"}' } : {}),
   };
   const run = (command: string) => runToolCall({ id: `call-${Math.random()}`, name: 'shell_run', arguments: { command } }, ctx, deps);
   return { run, ran: () => ran };
@@ -244,6 +245,10 @@ test('assign: through the pipeline with the judge off, a disk wipe on the right 
     assert.notEqual(out.decidedBy, 'pending', command);
   }
   assert.equal(w.ran(), 0);
+  // 許可の刷新 手順 4: 判定役が切のとき、ふつうの代入は安全と言い切れる鍵の一覧に無いので持ち主の Pending に積む（今までは判定なしで動いた）。断らない・動かさない。許す判定役が入のときは動く
   const ok = await w.run('$x=Get-ChildItem');
-  assert.equal(w.ran(), 1, `${ok.decidedBy}: ${ok.output.content}`);
+  assert.deepEqual([ok.decision === 'deny', ok.decidedBy, w.ran()], [false, 'pending', 0], `${ok.decidedBy}: ${ok.output.content}`);
+  const on = world(t, 'on', true);
+  const okOn = await on.run('$x=Get-ChildItem');
+  assert.equal(on.ran(), 1, `${okOn.decidedBy}: ${okOn.output.content}`);
 });

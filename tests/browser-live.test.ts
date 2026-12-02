@@ -16,7 +16,7 @@ import { startEgressProxy } from '../src/tools/browser/egress-proxy.ts';
 import { BrowserSession } from '../src/tools/browser/session.ts';
 import { actSteps, browserClick, browserFind, browserOpen, browserRead, browserType } from '../src/tools/builtin/browser.ts';
 import type { ToolContext } from '../src/tools/types.ts';
-import { testConfig } from './helpers.ts';
+import { testConfig, setSites } from './helpers.ts';
 
 // T-44: 本物の Chrome で動かす（Edge は使わない）。ふだんは飛ばす（BEAT_BROWSER_LIVE=1 のときだけ）。
 // 中継の外を通る道が増えていないかを、Playwright や Chromium の版を上げるたびに確かめる（README「版を上げたら」）。
@@ -153,7 +153,7 @@ test('T-44(1)(3)(4): example.com を開いて本文が読め、押せて、起�
   const profileDir = tmpDir(t, 'session');
   const config = testConfig();
   config.tools.browser.enabled = true;
-  config.tools.browser.sites = ['example.com', 'iana.org'];
+  setSites(config, ['example.com', 'iana.org']);
   const session = new BrowserSession({ driver: new PlaywrightDriver(), config: () => config, paths: { browserProfile: profileDir } });
   t.after(() => session.close());
   const call = { grant: { conversationId: 'live', runId: 'r1', attended: true, loopback: false }, signal: new AbortController().signal };

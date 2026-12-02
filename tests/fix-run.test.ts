@@ -85,7 +85,7 @@ async function fixApp(t: { after: (fn: () => void) => void }, options: { check?:
   const config = testConfig();
   config.providers = [{ id: 'near', kind: 'openai_compatible', baseUrl: 'http://127.0.0.1:1/v1', maxParallel: 2, timeoutMs: 10_000 }];
   config.models = [{ id: 'm', provider: 'near', model: 'x', contextLength: 65536, maxOutputTokens: 1024, vision: false }];
-  config.routing = { chat: ['m'], background: ['m'], retriesPerModel: 0, scout: ['m'], ...(options.judgeOff ? { judgeMode: 'off' as const } : {}) };
+  config.routing = { chat: ['m'], background: ['m'], retriesPerModel: 0, scout: ['m'], judgeMode: options.judgeOff ? 'off' as const : 'on' as const };
   writeFileSync(paths.config, JSON.stringify(config));
   let adapter: JudgeAdapter | undefined;
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, adapterOverride: p => (adapter ??= new JudgeAdapter(p)) });

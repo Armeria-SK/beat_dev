@@ -3,6 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import type { AppConfig } from '../src/config/schema.ts';
 import { parseConfig } from '../src/config/store.ts';
+import { browserSitesOf } from '../src/config/permissions.ts';
+import { siteAllows } from '../src/tools/browser/sites.ts';
 import { openDatabase } from '../src/db/database.ts';
 import { MIGRATIONS } from '../src/db/migrations.ts';
 import { resolvePaths } from '../src/paths.ts';
@@ -18,7 +20,7 @@ import { buildPolicy, defaultWorkspace } from '../src/tools/policy.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 import { effectivePolicy, toolPolicy } from '../src/tools/tool-policy.ts';
 import type { PreCheck, ToolContext } from '../src/tools/types.ts';
-import { tempDir, testConfig } from './helpers.ts';
+import { tempDir, testConfig, setSites } from './helpers.ts';
 import { FakeBrowserDriver, type FakePage, type FakeRow, type FakeSite } from './helpers/fake-browser.ts';
 
 // browser-rethink P5: browser_act（click / type / wait を 1 往復で順に）。偽の driver で、パイプライン込みの流れを確かめる（本物のブラウザは起動しない）。
@@ -85,7 +87,7 @@ function rig(t: TestContext, options: RigOptions = {}) {
   mkdirSync(paths.workspace, { recursive: true });
   const config = testConfig();
   config.tools.browser.enabled = true;
-  config.tools.browser.sites = ['example.com'];
+  setSites(config, ['example.com']);
   options.mutate?.(config);
   const parsed = parseConfig(config);
   const driver = new FakeBrowserDriver()
@@ -138,6 +140,22 @@ function rig(t: TestContext, options: RigOptions = {}) {
 }
 
 const QUIET = { judge: 0, pending: [] as string[], questions: 0 };
+
+test('The selected tab and the trusted sites list honor a more specific domain restriction', async t => {
+  const page = 'https://pay.example.com/form';
+  for (const list of ['deny', 'ask'] as const) {
+    const r = rig(t, { ownerText: [page], mutate: c => c.tools.permissions[list].push('browser_act(domain:pay.example.com)') });
+    r.driver.site(page, site(page));
+    await r.open(page);
+    const result = await r.act([{ wait: { ms: 1 } }], { then: 'none' });
+    assert.equal(result.decision, list);
+    assert.deepEqual(r.acts(), []);
+    assert.equal(siteAllows(browserSitesOf(r.parsed), page), false);
+    assert.equal(siteAllows(browserSitesOf(r.parsed), LISTED), true);
+    const direct = await actSteps({ steps: [{ wait: { ms: 1 } }], then: 'none' }, r.ctx);
+    assert.equal(direct.isError, true);
+  }
+});
 const preCheck = (input: unknown, ctx: ToolContext) => (browserAct.preCheck as (i: unknown, c: ToolContext) => Promise<PreCheck>)(input, ctx);
 const dev = { product: true, printed: [5173] };
 const NAMED = /role and name works only on the dev server/u;
@@ -1190,4 +1208,19 @@ test('P6 直し L4: select は、押す直前の確かめ（verify）で、<sele
   const ok = pickRig(t, PICK_DEV, dev);
   await ok.open(PICK_DEV);
   assert.equal((await ok.act([{ select: 'e1', option: 'Small' }])).output.isError, undefined, '変わらなければ選べる');
+});
+
+test('browser_click and browser_type honor browser_act domain deny and ask, and a whole-tool browser_act deny', async t => {
+  const page = 'https://pay.example.com/form';
+  for (const [list, rule] of [['deny', 'browser_act(domain:pay.example.com)'], ['ask', 'browser_act(domain:pay.example.com)'], ['deny', 'browser_act']] as const) {
+    const r = rig(t, { ownerText: [page], mutate: c => c.tools.permissions[list].push(rule) });
+    r.driver.site(page, site(page));
+    await r.open(page);
+    const click = await r.call('browser_click', { ref: 'e2' });
+    const type = await r.call('browser_type', { ref: 'e1', text: 'bob' });
+    assert.equal(click.decision, list, `${list} ${rule} click: ${click.output.content}`);
+    assert.equal(type.decision, list, `${list} ${rule} type: ${type.output.content}`);
+    assert.deepEqual(r.acts(), [], `${list} ${rule}`);
+    assert.equal(r.counts().judge, 0);
+  }
 });

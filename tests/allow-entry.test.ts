@@ -52,16 +52,16 @@ test('当て方: 文の語の頭が項目とちょうど同じとき。コマン
 
 test('設定を読むとき: 書けない項目は ConfigError で、場所つきで断る', () => {
   const config = defaultConfig();
-  config.tools.shell.allow = ['npm test', 'npm test; rm -rf .', 'node $x'];
+  config.tools.permissions.allow = ['shell_run(npm test)', 'shell_run(npm test; rm -rf .)', 'shell_run(node $x)'];
   assert.throws(() => parseConfig(JSON.parse(JSON.stringify(config))), (error: unknown) => {
     assert.ok(error instanceof ConfigError);
     assert.equal(error.problems.length, 2);
-    assert.equal(error.problems.filter(p => p.startsWith('tools.shell.allow:')).length, 2);
-    assert.match(error.problems.join('\n'), /Entry 2 "npm test; rm -rf \."/u);
-    assert.match(error.problems.join('\n'), /Entry 3 "node \$x"/u);
+    assert.equal(error.problems.filter(p => p.startsWith('tools.permissions:')).length, 2);
+    assert.match(error.problems.join('\n'), /"shell_run\(npm test; rm -rf \.\)"/u);
+    assert.match(error.problems.join('\n'), /"shell_run\(node \$x\)"/u);
     return true;
   });
-  config.tools.shell.allow = ['npm test', 'git status', 'make build'];
+  config.tools.permissions.allow = ['shell_run(npm test)', 'shell_run(git status *)', 'Bash(make build)'];
   assert.doesNotThrow(() => parseConfig(JSON.parse(JSON.stringify(config))));
 });
 
@@ -74,12 +74,15 @@ test('画面の確かめ: 一覧に無いコードを確かめずに動かす項
   assert.equal(allowEntryRunsCode('make build'), true);
   assert.equal(allowEntryRunsCode('awk'), true);
   assert.equal(allowEntryRunsCode('docker ps'), true);
-  const before = { tools: { shell: { allow: ['git status'] } } };
-  const after = { tools: { shell: { allow: ['git status', 'make build', 'git push', 'npm test', 'rg foo'] } } };
+  const before = { tools: { permissions: { allow: ['shell_run(git status *)'] } } };
+  const after = { tools: { permissions: { allow: ['shell_run(git status *)', 'shell_run(make build *)', 'Bash(git push)', 'PowerShell(npm test *)', 'shell_run(rg foo *)', 'web_fetch(domain:example.com)', 'shell_run', 'Bash(*)'] } } };
   assert.deepEqual(accessWidening(before, after), [
-    { kind: 'shell-allow-added', command: 'make build', runsCode: true },
-    { kind: 'shell-allow-added', command: 'git push', runsCode: false },
-    { kind: 'shell-allow-added', command: 'npm test', runsCode: true },
-    { kind: 'shell-allow-added', command: 'rg foo', runsCode: false },
-  ]);
+    { kind: 'rule-allow-added', rule: 'shell_run(make build *)', runsCode: true },
+    { kind: 'rule-allow-added', rule: 'Bash(git push)', runsCode: false },
+    { kind: 'rule-allow-added', rule: 'PowerShell(npm test *)', runsCode: true },
+    { kind: 'rule-allow-added', rule: 'shell_run(rg foo *)', runsCode: false },
+    { kind: 'rule-allow-added', rule: 'web_fetch(domain:example.com)', runsCode: false },
+    { kind: 'rule-allow-added', rule: 'shell_run', runsCode: true },
+    { kind: 'rule-allow-added', rule: 'Bash(*)', runsCode: true },
+  ], '道具の全部（括弧なし・*）を通す決まりも、コードを確かめずに動かす');
 });

@@ -48,7 +48,7 @@ async function setup(t: { after: (fn: () => void) => void }, edit: (c: AppConfig
   const config = testConfig();
   config.providers = [{ id: 'fake', kind: 'openai_compatible', baseUrl: 'http://127.0.0.1:1/v1', maxParallel: 1, timeoutMs: 10_000 }];
   config.models = [{ id: 'm', provider: 'fake', model: 'x', contextLength: 65536, maxOutputTokens: 1024, vision: false }];
-  config.routing = { chat: ['m'], background: ['m'], retriesPerModel: 0 };
+  config.routing = { chat: ['m'], background: ['m'], retriesPerModel: 0, judgeMode: 'on' };
   // 振り返りは tests/review.test.ts で確かめる（ここではタスクの実行回数を数えたいので止める）
   config.memory.review = false;
   edit(config);
@@ -1067,7 +1067,7 @@ test('「もう一度」で終わった一回きりのタスクを戻す動き�
 });
 
 test('モデルが 0 個のあいだは、タスクも振り返りも選ばず、会話も通知も作らずに休む。モデルを足せば動く', async t => {
-  const s = await setup(t, c => { c.memory.review = true; c.models = []; c.routing = { chat: [], background: [], retriesPerModel: 0 }; });
+  const s = await setup(t, c => { c.memory.review = true; c.models = []; c.routing = { chat: [], background: [], retriesPerModel: 0, judgeMode: 'on' }; });
   const task = s.userTask('仕事');
   s.app.reviews.enqueue('manual', 'manual:1');
   const taskConversations = () => (s.app.db.prepare("SELECT COUNT(*) AS n FROM conversations WHERE kind = 'task'").get() as { n: number }).n;
@@ -1082,7 +1082,7 @@ test('モデルが 0 個のあいだは、タスクも振り返りも選ばず�
 
   const next = s.app.config();
   next.models = [{ id: 'm', provider: 'fake', model: 'x', contextLength: 65536, maxOutputTokens: 1024, vision: false }];
-  next.routing = { chat: ['m'], background: ['m'], retriesPerModel: 0 };
+  next.routing = { chat: ['m'], background: ['m'], retriesPerModel: 0, judgeMode: 'on' };
   await s.app.applyConfig(next);
   s.adapter().scripts.push(toolCall('task_complete', { summary: '済み', notify: false }));
   assert.equal(await s.app.worker.tick(), 'ran', 'モデルを足したら、待っていたタスクが動く');
