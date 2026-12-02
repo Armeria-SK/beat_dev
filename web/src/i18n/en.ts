@@ -1624,7 +1624,6 @@ export const en = {
   'ui.tasksPane.fullPage': 'Full page',
   'ui.tasksPane.taskPage': 'Task page',
   'ui.tasksPane.back': 'All tasks',
-  'ui.tasksPane.stop': 'Stop',
   'ui.tasksPane.runNow': 'Run now',
   'ui.tasksPane.empty': 'No tasks yet',
   'ui.tasksPane.emptyText': 'Tasks this session creates, and the tasks they start, show up here.',

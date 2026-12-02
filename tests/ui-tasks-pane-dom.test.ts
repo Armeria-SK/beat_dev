@@ -31,6 +31,7 @@ const CHAT = 'aaaaaaaa-0000-4000-8000-0000000000a1';
 const TASK_CONV = 'aaaaaaaa-0000-4000-8000-0000000000b1';
 const DONE_CONV = 'aaaaaaaa-0000-4000-8000-0000000000b2';
 const LOOSE = 'aaaaaaaa-0000-4000-8000-0000000000a2';
+const EMPTY = 'aaaaaaaa-0000-4000-8000-0000000000a3';
 
 const task = (id: string, status: ConversationTask['status'], extra: Partial<ConversationTask> = {}): ConversationTask => ({
   id, title: `Task ${id}`, status, waiting_kind: null, check_state: null, progress: null, next_action: null, result_line: null,
@@ -52,6 +53,11 @@ const reply = (id: number, text: string) => ({ id, role: 'assistant', runId: 'r0
 
 let calls: Array<{ url: string; method: string }> = [];
 let builds: ChatBuild[] = [];
+const gated = new Set<string>();
+const parked = [
+  { id: 2, role: 'assistant', runId: 'r0', createdAt: 1, text: '', toolCalls: [{ id: 'c1', name: 'shell_run', input: '{"command":"git push"}' }] },
+  { id: 3, role: 'tool', runId: 'r0', createdAt: 1, text: 'Parked', toolName: 'shell_run', toolCallId: 'c1', gate: { by: 'pending', id: 7 } },
+];
 function serve(): void {
   globalThis.fetch = (async (path: string | URL | Request, init?: RequestInit) => {
     const url = String(path);
@@ -61,14 +67,15 @@ function serve(): void {
     if (url === '/api/onboarding') out = { done: true, steps: { user: true, identity: true, persona: true, model: true } };
     else if (url === '/api/settings') out = { config: defaultConfig(), apiKeys: {}, configError: null, restartRequired: false, configPath: '/tmp/config.json' };
     else if (url === '/api/models') out = { models: [], chatOrder: [] };
-    else if (url === '/api/conversations') out = { conversations: [convo(CHAT), convo(LOOSE, 'chat', null)], more: {} };
+    else if (url === '/api/conversations') out = { conversations: [convo(CHAT), convo(LOOSE, 'chat', null), convo(EMPTY, 'chat', null)], more: {} };
     else if (url === '/api/projects') out = { projects: [project] };
     else if (url === `/api/conversations/${CHAT}/tasks`) out = { tasks: TASKS };
     else if (url === `/api/conversations/${LOOSE}/tasks`) out = { tasks: [TASKS[1]] };
+    else if (url === `/api/conversations/${EMPTY}/tasks`) out = { tasks: [] };
     else if (messages) {
       const id = decodeURIComponent(messages[1]!);
       const text = id === TASK_CONV ? 'Working on the build' : id === DONE_CONV ? 'All finished' : 'Main chat';
-      out = { conversation: id === LOOSE ? convo(id, 'chat', null) : convo(id, id === CHAT ? 'chat' : 'task'), messages: [reply(1, text)], pending: [], builds: id === CHAT ? builds : [], activeRun: null };
+      out = { conversation: id === LOOSE || id === EMPTY ? convo(id, 'chat', null) : convo(id, id === CHAT ? 'chat' : 'task'), messages: [reply(1, text), ...(gated.has(id) ? parked : [])], pending: [], builds: id === CHAT ? builds : [], activeRun: null };
     } else if (/^\/api\/conversations\/[^/]+\/checklist$/u.test(url)) out = { items: [], tainted: false, updatedAt: null };
     else if (/^\/api\/tasks\/[^/]+\/(cancel|run-now)$/u.test(url)) out = { task: {} };
     return out === undefined
@@ -87,6 +94,7 @@ afterEach(async () => {
   globalThis.fetch = realFetch;
   calls = [];
   builds = [];
+  gated.clear();
   try { localStorage.clear(); } catch { /* 無くてよい */ }
   window.history.replaceState(null, '', '/');
 });
@@ -153,7 +161,7 @@ test('Stop は今の取り消しの口、Run now は今の口を呼ぶ。承認�
   await click(byText(container, 'button', 'Run now'));
   await settle();
   assert.ok(calls.some(c => c.url === '/api/tasks/t-ready/run-now' && c.method === 'POST'));
-  await click(byText(container, 'button', 'Stop'));
+  await click(byText(container, 'button', 'Cancel task'));
   await settle();
   assert.ok(calls.some(c => c.url === '/api/tasks/t-ready/cancel' && c.method === 'POST'));
   await click(byText(container, 'button', 'All tasks'));
@@ -209,18 +217,78 @@ test('App: 製品の会話に Tasks のタブ（Plan の次、数の印なし）
   assert.ok(hasText(container, '.bt-app__main .bt-msg', 'Main chat'), '主の会話はそのまま');
 });
 
-test('P-3: 製品の無い会話でも Tasks の欄が開く（タブは Tasks だけ）。覚えた製品の欄の並び（beat.panes）は消さない', async () => {
+const SAVED = JSON.stringify([{ view: 'tasks', width: 420 }, { view: 'kanban', width: 400 }]);
+const toggleOf = (root: ParentNode) => root.querySelector<HTMLElement>('.bt-app__bar .ui-panes__toggle');
+const paneCount = (root: ParentNode) => root.querySelector('.bt-app')?.getAttribute('data-panes');
+
+test('P-3: 製品の無い会話にタスクがあれば Tasks の欄が自分で開く（タブは Tasks だけ）。閉じても製品の会話のために覚えた欄の並びは変えない', async () => {
   serve();
-  localStorage.setItem('beat.panes', JSON.stringify([{ view: 'kanban', width: 400 }]));
+  localStorage.setItem('beat.panes', SAVED);
   window.history.replaceState(null, '', `/#/c/${LOOSE}`);
   const { container } = await render(createElement(App));
   await settle();
-  const toggle = container.querySelector<HTMLElement>('.bt-app__bar .ui-panes__toggle');
+  assert.equal(paneCount(container), '1', 'タスクがある会話では欄が開いている');
+  assert.deepEqual([...container.querySelectorAll('.ui-panes .bt-tab')].map(tab => tab.textContent?.trim()), ['Tasks']);
+  assert.deepEqual([...container.querySelectorAll<HTMLElement>('.ui-panes [data-task]')].map(r => r.dataset['task']), ['t-run']);
+  await click(toggleOf(container));
+  await settle();
+  assert.equal(paneCount(container), '0', '閉じられる');
+  assert.equal(localStorage.getItem('beat.panes'), SAVED, '製品の会話の欄の並び（Tasks を含む）はそのまま');
+});
+
+test('P-3: 製品の無い会話にタスクが無ければ、覚えた並びに Tasks があっても欄は自分で開かない。ボタンで開ける', async () => {
+  serve();
+  localStorage.setItem('beat.panes', SAVED);
+  window.history.replaceState(null, '', `/#/c/${EMPTY}`);
+  const { container } = await render(createElement(App));
+  await settle();
+  assert.equal(paneCount(container), '0', '空の欄は開かない');
+  const toggle = toggleOf(container);
   assert.ok(toggle, '製品の無い会話にも Panes のボタン');
   await click(toggle);
   await settle();
   assert.deepEqual([...container.querySelectorAll('.ui-panes .bt-tab')].map(tab => tab.textContent?.trim()), ['Tasks']);
-  assert.deepEqual([...container.querySelectorAll<HTMLElement>('.ui-panes [data-task]')].map(r => r.dataset['task']), ['t-run']);
-  const stored = (JSON.parse(localStorage.getItem('beat.panes') ?? '[]') as Array<{ view: string }>).map(p => p.view);
-  assert.deepEqual(stored, ['tasks', 'kanban'], '製品の会話のために覚えた欄は残す');
+  assert.equal(localStorage.getItem('beat.panes'), SAVED);
+});
+
+test('P-3: 製品の無い会話の道具の行「Open Pending」は、今までどおり Pending の画面へ行く（製品の欄を開く口は渡さない）', async () => {
+  serve();
+  gated.add(LOOSE);
+  window.history.replaceState(null, '', `/#/c/${LOOSE}`);
+  const { container } = await render(createElement(App));
+  await settle();
+  const link = container.querySelector<HTMLElement>('.bt-app__main a.ui-tool__open');
+  assert.ok(link, '止めた道具の行に Pending へのリンク');
+  await click(link);
+  await settle();
+  assert.equal(location.hash, '#/pending');
+});
+
+test('#/c/<会話>/t/<タスク> で開いたタスクは、欄を閉じて開き直すと一覧に戻る（開く印を使い終えたら消す）', async () => {
+  serve();
+  window.history.replaceState(null, '', `/#/c/${CHAT}/t/t-run`);
+  const { container } = await render(createElement(App));
+  await settle();
+  assert.ok(container.querySelector('.ui-panes [data-open-task="t-run"]'));
+  await click(toggleOf(container));
+  await settle();
+  await click(toggleOf(container));
+  await settle();
+  await click(byText(container, '.ui-panes .bt-tab', 'Tasks'));
+  await settle();
+  assert.equal(container.querySelector('.ui-panes [data-open-task]'), null, '前に開いたタスクを開き直さない');
+  assert.ok(container.querySelector('.ui-panes [data-task="t-run"]'), '一覧が出る');
+});
+
+test('欄の中のタスクの会話の「Open Pending」は、アプリ全体を移さず、横に Pending の欄を開く', async () => {
+  serve();
+  gated.add(TASK_CONV);
+  const opened: string[] = [];
+  const { container } = await render(createElement(TasksPane, paneProps({ focus: { id: 't-run', n: 1 }, onOpenPane: (view: string) => opened.push(view) })));
+  await settle();
+  const link = container.querySelector<HTMLElement>('[data-open-task] a.ui-tool__open');
+  assert.ok(link);
+  await click(link);
+  assert.deepEqual(opened, ['pending']);
+  assert.notEqual(location.hash, '#/pending');
 });

@@ -381,7 +381,17 @@ export function App() {
   const covered = drawer || settingsOpen || onboard !== null;
   const shut = settingsOpen || onboard !== null;
   const paneProduct = convo ? convoProduct?.id ?? null : null;
-  const panes = usePanes(paneProduct, chatId !== null);
+  const chatProject = listed ? conversation.project_id : unlisted?.id === chatId ? unlisted.projectId : undefined;
+  const plainChat = chatId !== null && chatProject === null ? chatId : null;
+  const paneScope = plainChat ?? (paneProduct !== null ? chatId : null);
+  const [plainTasks, setPlainTasks] = useState<{ id: string; has: boolean } | null>(null);
+  useEffect(() => {
+    if (!plainChat) return;
+    let gone = false;
+    api.conversationTasks(plainChat).then(r => { if (!gone) setPlainTasks({ id: plainChat, has: r.tasks.length > 0 }); }, () => undefined);
+    return () => { gone = true; };
+  }, [plainChat, live.taskRevision, live.epoch]);
+  const panes = usePanes(paneProduct, paneScope, plainTasks?.id === chatId && plainTasks.has);
   const paneCount = convo ? panes.shown.length : 0;
   const [want, setWant] = useState<{ productId: string; view: PaneView; branch?: BranchView } | null>(null);
   const openPaneOf = useCallback((productId: string, view: PaneView) => {
@@ -418,7 +428,10 @@ export function App() {
     setWant({ productId: target.productId, view: 'changes', ...(branch ? { branch } : {}) });
     location.replace(routeHash(paneTarget(target.productId, conversations)));
   }, [paneProduct, chatId, panes, conversations]);
-  const paneToggle = panes.views.length > 0 ? { open: paneCount > 0, onToggle: panes.toggle, onOpenPlan: panes.openPlan, onOpenPending: () => panes.openPane('pending'), onOpenTerminal: panes.openTerminal, onOpenChanges: panes.openChanges, onOpenTask: panes.openTask } : undefined;
+  const paneToggle = panes.views.length > 0 ? {
+    open: paneCount > 0, onToggle: panes.toggle, onOpenTask: panes.openTask,
+    ...(paneProduct ? { onOpenPlan: panes.openPlan, onOpenPending: () => panes.openPane('pending'), onOpenTerminal: panes.openTerminal, onOpenChanges: panes.openChanges } : {}),
+  } : undefined;
   // task-pane P-2: #/c/<会話>/t/<タスク> は、その会話の Tasks の欄でタスクを開く（Task の画面・Runs の Open in pane）
   const routeTask = route.view === 'chat' && route.taskId && route.id === chatId ? route.taskId : null;
   const openTask = useRef(panes.openTask);

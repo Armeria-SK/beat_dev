@@ -282,7 +282,7 @@ function seedConversationTasks(app: App, home: string): void {
   const { tasks, conversations } = app;
   const work = (title: string, lines: string[]) => {
     const task = tasks.create({ title, origin: 'user', actor: 'preview', createdInConversation: home });
-    const c = conversations.create({ title });
+    const c = conversations.create({ kind: 'task', title });
     lines.forEach((content, i) => conversations.append(c.id, { role: i % 2 === 0 ? 'user' : 'assistant', content }));
     tasks.claim(task.id, 60_000, c.id);
     return task;

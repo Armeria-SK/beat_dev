@@ -35,6 +35,7 @@ export interface TasksPaneProps {
   live: TaskPaneLive;
   views: readonly PaneView[];
   onOpenPane: (view: PaneView) => void;
+  onFocusUsed?: (() => void) | undefined;
 }
 
 function Progress({ task }: { task: ConversationTask }) {
@@ -105,7 +106,7 @@ function Detail({ task, live, views, now, onBack, onOpenPane }: { task: Conversa
           {step?.kind === 'questions' && <Button small onClick={open('questions')}>{t('ui.notifications.open.questions')}</Button>}
           {step?.kind === 'pending' && <Button small onClick={open('pending')}>{t('ui.notifications.open.pending')}</Button>}
           {step?.kind === 'runNow' && <Button small disabled={busy} onClick={() => void run('runNow')()}>{t('ui.tasksPane.runNow')}</Button>}
-          {canStop(task.status) && <Button small variant="ghost" disabled={busy} onClick={() => void run('cancel')()}>{t('ui.tasksPane.stop')}</Button>}
+          {canStop(task.status) && <Button small variant="ghost" disabled={busy} onClick={() => void run('cancel')()}>{t('ui.task.cancel')}</Button>}
           {conversationId && <a className="bt-tool__link bt-meta" href={routeHash({ view: 'chat', id: conversationId })}>{t('ui.tasksPane.fullPage')}</a>}
           <a className="bt-tool__link bt-meta" href={routeHash({ view: 'task', id: task.id })}>{t('ui.tasksPane.taskPage')}</a>
         </span>
@@ -122,6 +123,7 @@ function Detail({ task, live, views, now, onBack, onOpenPane }: { task: Conversa
             liveChecklist={live.checklists.get(conversationId)}
             revision={(live.revisions.get(conversationId) ?? 0) + live.epoch}
             disconnected={false} onReconnect={noop} onClearNotices={live.onClearNotices} onInterrupt={noop} waits={live.waits}
+            panes={{ open: true, onToggle: noop, onOpenPending: views.includes('pending') ? () => onOpenPane('pending') : undefined }}
           />
         </div>
       ) : <EmptyState title={t('ui.tasksPane.notStarted')} text={t('ui.tasksPane.notStartedText')} />}
@@ -129,7 +131,7 @@ function Detail({ task, live, views, now, onBack, onOpenPane }: { task: Conversa
   );
 }
 
-export function TasksPane({ conversationId, revision, focus, live, views, onOpenPane }: TasksPaneProps) {
+export function TasksPane({ conversationId, revision, focus, live, views, onOpenPane, onFocusUsed }: TasksPaneProps) {
   const t = useT();
   const now = useNow(30_000);
   const [tasks, setTasks] = useState<ConversationTask[] | null>(null);
@@ -150,7 +152,11 @@ export function TasksPane({ conversationId, revision, focus, live, views, onOpen
     }
   }, [conversationId]);
   useEffect(() => { void load(); }, [load, revision]);
-  useEffect(() => { if (focus) setOpenId(focus.id); }, [focus]);
+  useEffect(() => {
+    if (!focus) return;
+    setOpenId(focus.id);
+    onFocusUsed?.();
+  }, [focus, onFocusUsed]);
 
   if (failed && tasks === null) return <Notice tone="warn" icon="alert" title={t('ui.tasksPane.failed')} action={{ label: t('ui.fail.retry'), run: () => void load() }} />;
   if (tasks === null) return null;
