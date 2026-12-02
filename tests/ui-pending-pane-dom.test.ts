@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { createElement, type ComponentType } from 'react';
 import type { PendingAction } from '../web/src/api.ts';
+import { setExplainLanguage } from '../web/src/i18n/index.ts';
 
 interface ListProps { projectId: string | null; waiting: readonly PendingAction[]; counts: null; projects: never[]; conversations: never[]; revision: string; onOpenPlan: (id: string) => void }
 
@@ -12,6 +13,7 @@ const realFetch = globalThis.fetch;
 afterEach(async () => {
   await cleanup();
   globalThis.fetch = realFetch;
+  setExplainLanguage('en');
 });
 
 const row = (over: Partial<PendingAction> = {}): PendingAction => ({
@@ -150,4 +152,17 @@ test('ui/PendingPane（DOM）（AR-8a）: 実行役の求めは、「この返�
   const decided = [...container.querySelectorAll('section.ui-pending__decided li')].map(li => li.textContent ?? '');
   assert.match(decided.find(text => text.includes('passed to the runtime')) ?? '', /approved until the reply ends · passed to the runtime/u);
   assert.match(decided.find(text => text.includes('closed ·')) ?? '', /closed · The reply that asked for this ended before it was answered/u);
+});
+
+test('ui/PendingPane（DOM）: beat が英語で書いた決まった理由（取り下げ・実行役の求めの終わり）は、説明の言語が日本語なら日本語で出す。人が書いた理由はそのまま', async () => {
+  setExplainLanguage('ja');
+  const withdrawn = row({ id: 31, status: 'cancelled', decided_at: Date.now() - 1000, reject_reason: 'Withdrawn by beat: it was no longer needed' });
+  const typed = row({ id: 32, status: 'rejected', decided_at: Date.now() - 2000, reject_reason: 'wrong host' });
+  const closed = row({ id: 33, kind: 'runtime', tool: 'claude-code:Bash', status: 'stale', decided_at: Date.now() - 3000, reject_reason: 'The reply that asked for this ended before it was answered', runtime: { id: 'claude-code', reply: false } });
+  const container = await showList([], [withdrawn, typed, closed]);
+  const whys = [...container.querySelectorAll('section.ui-pending__decided details .ui-pending__why')].map(p => p.textContent ?? '');
+  assert.ok(whys.some(text => text.endsWith('beat が取り下げました: もう要らなくなりました')), whys.join(' | '));
+  assert.ok(whys.some(text => text.endsWith('wrong host')), whys.join(' | '));
+  const texts = [...container.querySelectorAll('section.ui-pending__decided li')].map(li => li.textContent ?? '');
+  assert.ok(texts.some(text => text.includes('closed · これを求めた返事が、答えを待たずに終わりました')), texts.join(' | '));
 });

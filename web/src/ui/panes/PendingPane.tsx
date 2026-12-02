@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { api, type Conversation, type PendingAction, type PendingCounts, type Project } from '../../api.ts';
-import { formatDateTime, formatRelative, useT } from '../../i18n/index.ts';
+import { formatDateTime, formatRelative, getExplainLanguage, useT } from '../../i18n/index.ts';
 import { useNow } from '../hooks.ts';
 import { latestOnly } from '../latest.ts';
 import { ROW_LEAVE_MS } from '../library.ts';
 import { Button, EmptyState, Icon, Notice } from '../parts.tsx';
 import {
-  acceptanceRows, actionView, byteSize, cleanReason, decidedMore, decidedShown, decidedText, earlierQuery, effectFiles, extraShown, fileFacts, fromTitle, kindLabel, kindTile, mergeDecided, outcomeOf, REASON_MAX, reasonLine, waitingShown,
+  acceptanceRows, actionView, byteSize, cleanReason, decidedMore, decidedShown, decidedText, earlierQuery, effectFiles, extraShown, fileFacts, fromTitle, kindLabel, kindTile, mergeDecided, outcomeOf, REASON_MAX, reasonLine, reasonShown, waitingShown,
   type AcceptanceRow, type ActionView, type FileFact, type KindTile, type Outcome,
 } from '../pending.ts';
 import { reportOpError } from '../task-ops.ts';
@@ -27,7 +27,7 @@ function outcomeText(t: T, outcome: Outcome): string {
     case 'stale': return t('ui.pending.stale', time);
     case 'closed': return t('ui.pending.closedByBeat', time);
     case 'answered': return t(outcome.reply ? 'ui.pending.answeredReply' : 'ui.pending.answered', time);
-    case 'runtimeClosed': return t('ui.pending.runtimeClosed', time, outcome.reason ?? '');
+    case 'runtimeClosed': return t('ui.pending.runtimeClosed', time, outcome.reason ? reasonShown(outcome.reason, getExplainLanguage()) : '');
     case 'rejected': return t('ui.pending.rejected', time, outcome.reason);
     case 'cancelled': return t('ui.pending.cancelled', time);
   }
@@ -277,7 +277,7 @@ export function PendingList({ projectId, waiting, counts, projects, conversation
                     {more && (
                       <details className="ui-pending__more">
                         <summary className="bt-meta">{t('ui.pending.more')}</summary>
-                        {more.reason && <p className="bt-meta ui-pending__why">{t('ui.pending.reasonGiven')}: {more.reason}</p>}
+                        {more.reason && <p className="bt-meta ui-pending__why">{t('ui.pending.reasonGiven')}: {reasonShown(more.reason, getExplainLanguage())}</p>}
                         {more.output && (
                           <div className="ui-pending__file">
                             <span className="bt-meta">{t('ui.pending.output')}</span>
