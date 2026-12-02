@@ -331,3 +331,17 @@ test('A-16 保存: 画面の設定の保存（PUT /api/settings）も、古い�
   assert.ok(deny.includes(`file_read(${expected})`), deny.join('\n'));
   assert.ok(!deny.includes('file_read(rel/secret)'));
 });
+
+test('A-16 移し替え tools.deny: ワイルドカード付きの古い行でも読み込みは止まらず、ワイルドカードの手前のフォルダを断る（狭めず、より多く断る側）', t => {
+  const { store } = storeWith(t, legacyRaw(tools => { tools.deny = ['C:/secret/*', '~/.config/**/*.key', 'rel/dir/?x', '*.pem']; }));
+  let config!: AppConfig;
+  assert.doesNotThrow(() => { config = store.load(); });
+  const deny = config.tools.permissions.deny;
+  for (const folder of ['C:/secret', '~/.config']) {
+    assert.ok(deny.includes(`file_read(${folder})`), deny.join('\n'));
+    assert.ok(deny.includes(`file_write(${folder})`), folder);
+  }
+  assert.deepEqual(ruleErrors(config.tools.permissions), []);
+  assert.ok(deny.every(rule => !/[*?]/u.test(rule)), deny.join('\n'));
+  assert.ok(store.rewritten.some(line => line.startsWith('tools.deny "C:/secret/*"') && /narrowed/u.test(line)), store.rewritten.join('\n'));
+});

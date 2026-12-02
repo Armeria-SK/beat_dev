@@ -128,7 +128,7 @@ function domainSpec(spec: string, text: string): { domain: string; exact: boolea
   return { domain: host, exact: m[1] === '=' };
 }
 
-function listedRule(text: string, list: RuleList): PermissionRule {
+export function listedRule(text: string, list: RuleList): PermissionRule {
   const rule = parsePermissionRule(text);
   if (list !== 'deny' && rule.text === OUTSIDE_ROOTS) throw new RuleError(`permission rule "${text}": ${OUTSIDE_ROOTS} only means something under deny`);
   if (list !== 'allow' && rule.kind === 'path' && /[*?]/u.test(rule.pattern!)) {

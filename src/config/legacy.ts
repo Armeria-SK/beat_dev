@@ -1,7 +1,7 @@
 import { isAbsolute } from 'node:path';
 import { parseAllowEntry } from '../tools/hooks/allow-entry.ts';
 import { resolveConfigPath } from '../tools/hooks/scope.ts';
-import { parsePermissionRule } from '../tools/permission-rules.ts';
+import { listedRule } from '../tools/permission-rules.ts';
 
 export interface LegacyKey {
   path: string;
@@ -181,7 +181,7 @@ function rewritePermissions(config: Record<string, unknown>, options: LegacyOpti
   // 書けない・長すぎる・多すぎるものは、読み込みを止めずに移さない（理由を残す）
   const add = (name: 'allow' | 'ask' | 'deny', rule: string, from: string): boolean => {
     const rules = list(name);
-    try { parsePermissionRule(rule); } catch (error) { rewritten.push(`${from} → not carried over (${(error as Error).message})`); return false; }
+    try { listedRule(rule, name); } catch (error) { rewritten.push(`${from} → not carried over (${(error as Error).message})`); return false; }
     if (rule.length > RULE_TEXT_MAX || (!rules.includes(rule) && rules.length >= RULE_LISTS_MAX)) { rewritten.push(`${from} → not carried over (too long or too many rules)`); return false; }
     if (!rules.includes(rule)) rules.push(rule);
     return true;
@@ -211,9 +211,14 @@ function rewritePermissions(config: Record<string, unknown>, options: LegacyOpti
       const from = `tools.deny "${entry}"`;
       const path = legacyDenyPath(entry, options.dataDir);
       if (path === undefined) { rewritten.push(`${from} → not carried over (a relative path with .. cannot be placed without the data folder)`); continue; }
-      const read = add('deny', `file_read(${path})`, from);
-      const write = add('deny', `file_write(${path})`, from);
-      if (read && write) rewritten.push(`${from} → tools.permissions.deny "file_read(${path})", "file_write(${path})"`);
+      // ワイルドカード付きの行は、新しい書き方の deny では全部の道で守れないので書けない。手前のフォルダ（ワイルドカードの無い部分）を断る（今までより多く断る側）
+      const segments = path.split('/');
+      const wild = segments.findIndex(part => /[*?]/u.test(part));
+      const folder = wild < 0 ? path : segments.slice(0, wild).join('/');
+      if (!folder) { rewritten.push(`${from} → not carried over (a wildcard path with no folder before the wildcard)`); continue; }
+      const read = add('deny', `file_read(${folder})`, from);
+      const write = add('deny', `file_write(${folder})`, from);
+      if (read && write) rewritten.push(`${from} → tools.permissions.deny "file_read(${folder})", "file_write(${folder})"${wild < 0 ? '' : ' (the wildcard cannot be enforced everywhere, so it was narrowed to the folder before it, which denies more)'}`);
     }
     delete tools.deny;
   }
