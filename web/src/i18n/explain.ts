@@ -525,6 +525,7 @@ export const EXPLAIN_KEYS = [
   'ui.plan.changedAfterBuild',
   'ui.plan.buildChanged',
   'ui.plan.buildFailed',
+  'ui.plan.approveAsk',
   'ui.build.approval',
   'ui.build.question',
   'ui.build.waiting',

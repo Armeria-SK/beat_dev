@@ -35,6 +35,7 @@ export class ScriptedRuntime implements AgentRuntime {
   status: RuntimeStatus = OK_STATUS;
   script: Script = feed => feed.done();
   startError: Error | undefined;
+  sendError: Error | undefined;
   // 応えない実行役（呼ばれても終わらない）を作る
   hang: { probe?: boolean; approve?: boolean; interrupt?: boolean; close?: boolean } = {};
   // 応えない呼び出しを、試験の終わりに解く（待っている確かめの時計も道連れに残さない）
@@ -76,6 +77,7 @@ export class ScriptedRuntime implements AgentRuntime {
 
   async send(sessionId: string, input: RuntimeInput): Promise<void> {
     this.sent.push(input.text);
+    if (this.sendError) throw this.sendError;
     const open = this.#open.get(sessionId)!;
     const feed: Feed = {
       push: event => { if (event.type === 'approval') this.#waitingOf(sessionId).add(event.requestId); open.queue.push(event); open.wake?.(); },

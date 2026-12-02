@@ -9,7 +9,7 @@ import { useT } from '../../i18n/index.ts';
 import { isComposing } from '../../keys.ts';
 import { Markdown } from '../../Markdown.tsx';
 import {
-  acceptanceMeta, addPage, approveDisabled, askAfterSave, askSend, beforeBuildShown, buildAction, buildFailure, buildPill, buildRequest, changedAfterBuild, checkLabel, conversationLink, coverageCounts, coverageGroups,
+  acceptanceMeta, addPage, approveBuildFailure, approveDisabled, askAfterSave, askSend, beforeBuildBasis, beforeBuildShown, buildAction, buildFailure, buildPill, buildRequest, changedAfterBuild, checkLabel, conversationLink, coverageCounts, coverageGroups,
   decisionFailure, diffLabel, editAccess, editBase, editHint, editOp, editRequest, formProblem, itemDetails, itemForm, loadedAcceptance, noticeAfterReload, outsideContent, pagingCursor, previousVersion, problemField, proposalRows, proposalStale, removeOp, revealSection, revealStep,
   showAcceptance, shownItems, shownNotDoing, sourceLabel, startPaging, stateLabel, stateTone, versionDiff, versionItems, versionSourceLabel, versionsShown, watchedBuild, type BuildFailure, type DecisionFailure, type DiffRow, type EditBase, type ItemForm, type Paging,
 } from '../acceptance.ts';
@@ -442,13 +442,16 @@ function Unreferenced({ productId, conversationId, coverage }: { productId: stri
   );
 }
 
-function BeforeBuild({ productId, conversationId, acc, coverage, sectionRef }: { productId: string; conversationId: string | undefined; acc: Acceptance; coverage: Coverage; sectionRef: Ref<HTMLElement> }) {
+function BeforeBuild({ productId, conversationId, acc, awaiting, coverage, sectionRef }: { productId: string; conversationId: string | undefined; acc: Acceptance; awaiting: number | null; coverage: Coverage; sectionRef: Ref<HTMLElement> }) {
   const t = useT();
   const g = coverageGroups(acc);
   const empty = shownItems(acc).length === 0;
   return (
     <section ref={sectionRef} tabIndex={-1} className="bt-section ui-cov" aria-label={t('ui.cov.title')}>
-      <div className="bt-section__head"><span className="bt-label">{t('ui.cov.title')}</span></div>
+      <div className="bt-section__head">
+        <span className="bt-label">{t('ui.cov.title')}</span>
+        {awaiting !== null && <span className="bt-meta" data-awaiting>{t('ui.cov.awaiting', awaiting)}</span>}
+      </div>
       {empty ? <p className="bt-meta ui-cov__empty">{t('ui.cov.empty')}</p> : (
         <p className="ui-cov__counts">{coverageCounts(coverage).map(([key, n]) => <span key={key}>{t(key, n)}</span>)}</p>
       )}
@@ -511,6 +514,8 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
   const [asking, setAsking] = useState(false);
   const [askBusy, setAskBusy] = useState(false);
   const [askFailed, setAskFailed] = useState<{ detail: string | null } | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [approveNotice, setApproveNotice] = useState<DecisionFailure | null>(null);
 
   const loadAcceptance = useCallback(async () => {
     const ticket = accLoads.current.begin();
@@ -583,7 +588,9 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
   const state = planState(doc, failure !== null);
   const writing = state === 'writing';
   const noProvider = useNoProvider();
-  const action = buildAction({ state, mode, acc, task, isGit, pending: building, noProvider });
+  const action = buildAction({ state, mode, acc, task, isGit, pending: building, noProvider, change });
+  const approveId = action?.kind === 'build' && 'changeId' in action ? action.changeId : null;
+  const basis = acc ? beforeBuildBasis(acc, change) : null;
   const pill = buildPill(task?.status);
   const wait = task?.status === 'ready' ? waits?.[task.id] : undefined;
   const shown = beforeBuildShown({ mode, acc, coverage, action });
@@ -602,22 +609,27 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
     runningRef.current?.focus();
   }, [action?.kind]);
 
-  const build = async () => {
+  const build = async (changeId?: string) => {
     const hashes = acc ? buildRequest(doc, acc) : null;
     if (!hashes || building || !conversationId) return;
     setBuilding(true);
     setBuildNotice(null);
+    setApproveNotice(null);
     let outcome: BuildFailure | null = null;
     try {
-      const r = await api.build(productId, hashes, conversationId);
+      const r = await api.build(productId, hashes, conversationId, changeId);
       focusRunning.current = true;
       setSentBuild(r.task.id);
       setTask(r.task);
     } catch (error) {
-      const failure = buildFailure(error);
-      if (failure.kind !== 'running') outcome = failure;
-      if (failure.kind === 'changed') void load();
+      const failed = changeId ? approveBuildFailure(error) : { what: 'build' as const, failure: buildFailure(error) };
+      if (failed.what === 'change') setApproveNotice(failed.failure);
+      else {
+        if (failed.failure.kind !== 'running') outcome = failed.failure;
+        if (failed.failure.kind === 'changed') void load();
+      }
     }
+    setConfirming(null);
     await loadAcceptance();
     if (outcome) setBuildNotice(outcome);
     setBuilding(false);
@@ -732,7 +744,8 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
           <button type="button" className="bt-seg__opt" aria-pressed={mode === 'edit'} disabled={!canEdit(state) && mode !== 'edit'} onClick={edit}>{t('ui.plan.edit')}</button>
         </span>}
         {mode === 'edit' && <Button variant="primary" small disabled={!canSave(state, dirty, saving)} onClick={() => void save()}>{t('ui.plan.save')}</Button>}
-        {!planless && action?.kind === 'build' && <Button variant="primary" small disabled={action.disabled} onClick={() => void build()}>{t(action.label)}</Button>}
+        {!planless && action?.kind === 'build' && <Button variant="primary" small disabled={action.disabled} aria-expanded={approveId ? confirming === approveId : undefined}
+          onClick={() => { if (approveId) { setApproveNotice(null); setConfirming(approveId); } else void build(); }}>{t(action.label)}</Button>}
         {action?.kind === 'building' && <span ref={runningRef} role="status" tabIndex={-1}><Pill {...(pill.tone ? { tone: pill.tone } : {})}>{t(pill.label)}</Pill></span>}
       </div>
       {acc !== null && !acc.frozen && <ResearchSection productId={productId} conversationId={conversationId} revision={revision} />}
@@ -741,11 +754,27 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
         {noProvider && !planless && action?.kind === 'build' && <p className="bt-meta" data-no-provider="build">{t('ui.np.build')}</p>}
         {buildNotice?.kind === 'changed' && <Notice tone="warn" icon="alert" title={t('ui.plan.buildChanged')} />}
         {buildNotice?.kind === 'frozen' && <Notice tone="warn" icon="alert" title={t('ui.plan.buildFrozen')} text={buildNotice.detail ?? undefined} />}
+        {approveNotice?.kind === 'stale' && <Notice tone="warn" icon="alert" title={t('ui.acc.change.staleNotice')} />}
       </div>
+      {approveNotice?.kind === 'failed' && <Notice tone="fail" title={t('ui.acc.change.failed')} text={approveNotice.detail ?? undefined} />}
+      {approveId && confirming === approveId && acc && change?.id === approveId && action?.kind === 'build' && (
+        <section className="bt-section ui-acc" aria-label={t('ui.acc.change.title')} data-approve-build>
+          <div className="bt-section__head">
+            <span className="bt-label">{t('ui.acc.change.title')}</span>
+            <span className="bt-meta">{t('ui.acc.change.versions', change.base_version, change.base_version + 1)}</span>
+          </div>
+          <p className="bt-meta">{t('ui.plan.approveAsk', change.base_version, change.base_version + 1)}</p>
+          <DiffList rows={proposalRows(acc, change)} />
+          <span className="ui-acc__buttons">
+            <Button variant="primary" small autoFocus disabled={action.disabled || accBusy} onClick={() => void build(approveId)}>{t(action.label)}</Button>
+            <Button variant="ghost" small disabled={building} onClick={() => setConfirming(null)}>{t('ui.acc.edit.cancel')}</Button>
+          </span>
+        </section>
+      )}
       {buildNotice?.kind === 'failed' && <Notice tone="fail" title={t('ui.plan.buildFailed')} text={buildNotice.detail ?? undefined} />}
       {asking && !askFailed && <div role="status"><Notice title={t('ui.acc.ask.title')} action={{ label: t('ui.acc.ask.ask'), run: () => void ask() }} also={{ label: t('ui.acc.ask.notNow'), run: () => setAsking(false) }} /></div>}
       {asking && askFailed && <Notice tone="fail" title={t('ui.acc.ask.failed')} text={askFailed.detail ?? undefined} action={{ label: t('ui.fail.retry'), run: () => void ask() }} />}
-      {shown && acc && coverage && <BeforeBuild productId={productId} conversationId={conversationId} acc={acc} coverage={coverage} sectionRef={coverageRef} />}
+      {shown && basis && coverage && <BeforeBuild productId={productId} conversationId={conversationId} acc={basis.acc} awaiting={basis.awaiting} coverage={coverage} sectionRef={coverageRef} />}
       {changedAfterBuild(doc) && <p className="bt-meta ui-plan__after">{t('ui.plan.changedAfterBuild')}</p>}
       {outsideContent(doc, acc) && review !== 'hidden' && <p className="bt-meta ui-acc__outside"><Button small variant="ghost" disabled={review === 'off'} onClick={() => void markReviewed()}>{t(review === 'again' ? 'ui.plan.readNewVersion' : 'ui.plan.markReviewed')}</Button></p>}
       {review !== 'hidden' && seen.changed && <p className="bt-meta ui-acc__outside" role="status"><Icon name="alert" />{t('ui.plan.changedReadAgain')}</p>}

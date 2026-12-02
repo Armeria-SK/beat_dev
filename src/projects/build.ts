@@ -70,14 +70,36 @@ export function unbuilt(d: Pick<BuildDeps, 'acceptance' | 'tasks'>, projectId: s
     .map(entry => entry.id);
 }
 
-export function startBuild(d: BuildDeps, projectId: string, wanted: { planHash: string; acceptanceHash: string | null; conversationId: string }): { task: Task; version: AcceptanceVersionRow } {
+function buildable(d: BuildDeps, projectId: string, conversationId: string) {
   const project = d.projects.get(projectId);
   if (!project) throw new ProjectError('unknown');
   if (project.archived_at !== null) throw new ProjectError('archived');
-  if (!d.plans.owns(projectId, wanted.conversationId)) throw new PlanError('unknown_conversation');
-  const plan = d.plans.view(projectId, wanted.conversationId);
+  if (!d.plans.owns(projectId, conversationId)) throw new PlanError('unknown_conversation');
+  const plan = d.plans.view(projectId, conversationId);
   if (plan.content === null || plan.hash === null) throw new BuildError('no_plan');
   if (d.tasks.hasOpenBuild(projectId)) throw new BuildError('running');
+  return { project, plan: { ...plan, content: plan.content, hash: plan.hash } };
+}
+
+export function approveAndBuild(d: BuildDeps, projectId: string, wanted: { planHash: string; acceptanceHash: string | null; conversationId: string; changeId: string }, approved: (row: AcceptanceVersionRow) => void): { task: Task; version: AcceptanceVersionRow } {
+  const { plan } = buildable(d, projectId, wanted.conversationId);
+  const shown = d.acceptance.read(projectId, wanted.conversationId);
+  if (plan.hash !== wanted.planHash || (shown ? frozenHash(shown) : null) !== wanted.acceptanceHash) throw new BuildError('changed');
+  const proposed = d.acceptance.proposed(projectId);
+  if (proposed?.change.id === wanted.changeId && shown) {
+    const left = new Set(unbuilt(d, projectId, shown));
+    const next = proposed.doc.version;
+    const builds = proposed.doc.items.some(entry => entry.removedIn === null && entry.state === 'open' && ITEM_ID.test(entry.id) && (entry.changedIn === next || left.has(entry.id)));
+    if (!builds) throw new BuildError('frozen', { version: next });
+  }
+  const row = d.acceptance.approve(projectId, wanted.changeId);
+  approved(row);
+  const after = d.acceptance.read(projectId, wanted.conversationId);
+  return startBuild(d, projectId, { planHash: wanted.planHash, acceptanceHash: after ? frozenHash(after) : null, conversationId: wanted.conversationId });
+}
+
+export function startBuild(d: BuildDeps, projectId: string, wanted: { planHash: string; acceptanceHash: string | null; conversationId: string }): { task: Task; version: AcceptanceVersionRow } {
+  const { project, plan } = buildable(d, projectId, wanted.conversationId);
   const fixed = d.acceptance.latest(projectId);
   const draft = d.acceptance.read(projectId, wanted.conversationId);
   const only = fixed && draft ? unbuilt(d, projectId, draft) : undefined;
