@@ -60,6 +60,13 @@ const REASONS: Array<[WaitReason, string]> = [
   [{ kind: 'children', ids: ['c1', 'c2'], title: 'Resume beat', at: AT }, `waiting for the 2 tasks it made · the next starts at ${formatDateTimeSmart(AT)}: Resume beat`],
   [{ kind: 'product', by: 't9', title: 'Fix the cache', pending: [] }, 'another task of this product is running: Fix the cache'],
   [{ kind: 'product', by: 't9', title: 'Fix the cache', pending: [24, 25] }, 'another task of this product is running: Fix the cache · its Pending #24, #25 is waiting for you'],
+  [{ kind: 'product', by: 'b1', title: 'Build: shop', pending: [], hold: 'build', copy: 'cap' }, 'waiting for Build: shop to finish · all working copies of this product are in use · merge or discard one to run this in its own copy'],
+  [{ kind: 'product', by: 'b1', title: 'Build: shop', pending: [7], hold: 'build', copy: 'not_git' }, "waiting for Build: shop to finish · its Pending #7 is waiting for you · the product folder is not a git repository, so this can't run in its own working copy"],
+  [{ kind: 'product', by: 't9', title: 'Fix the cache', pending: [24], hold: 'changes' }, 'waiting for Fix the cache to finish · it started in the product folder first · its Pending #24 is waiting for you'],
+  [{ kind: 'product', by: 't9', title: 'Fix the cache', pending: [], hold: 'changes', question: true }, 'waiting for Fix the cache to finish · it started in the product folder first · it is waiting for your answer to its question'],
+  [{ kind: 'product', by: 't9', title: 'Fix the cache', pending: [], hold: 'changes', at: AT }, `waiting for Fix the cache to finish · it started in the product folder first · it runs again at ${formatDateTimeSmart(AT)}`],
+  [{ kind: 'product', by: 't9', title: 'Fix the cache', pending: [], hold: 'changes' }, 'waiting for Fix the cache to finish · it started in the product folder first'],
+  [{ kind: 'product', by: 't9', title: 'Fix the cache', pending: [], copy: 'single' }, 'another task of this product is running: Fix the cache · only one task runs at a time (worker.maxParallel is 1)'],
   [{ kind: 'slots' }, 'waiting for running work to finish'],
 ];
 
