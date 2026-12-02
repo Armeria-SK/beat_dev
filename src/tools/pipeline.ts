@@ -484,7 +484,9 @@ export async function runToolCall(call: ToolCall, ctx: ToolContext, deps: Pipeli
     // 許可の決まり（tools.permissions）: 断る段（段 1）のあとに deny → ask。allow は必ず聞くもの（OWNER の段）のあと（下の ruleAllows）
     const rules = permissionRulesOf(ctx.config);
     const applicable = BROWSER_ACT_TOOLS.has(tool.name) ? { ...rules, allow: rules.allow.filter(rule => rule.kind !== 'domain') } : rules;
-    const permission = decideByRules(applicable, permissionFacts(tool, args, first, ctx), ruleEnv(ctx));
+    const byRule = decideByRules(applicable, permissionFacts(tool, args, first, ctx), ruleEnv(ctx));
+    // シェルが触る場所がパスの ask の決まりに当たったら（事前の判定が askRules に出す）、deny・ask の決まりに当たっていない限り、その決まりの ask にする（allow より先）
+    const permission: typeof byRule = byRule?.list !== 'deny' && byRule?.list !== 'ask' && first?.askRules?.length ? { list: 'ask', rule: first.askRules.join(', ') } : byRule;
     if (permission?.list === 'deny') return refuse('deny', RULE_DENY, toolText(language, 'pipeline.denied', { reasons: [guardText(language, 'pipeline.rule_deny', { rule: permission.rule }), ...reasons].join('\n- ') }));
     if (permission?.list === 'ask') {
       if (ctx.kind === 'review') return refuse('deny', RULE_ASK, toolText(language, 'pipeline.denied', { reasons: guardText(language, 'pipeline.rule_review', { rule: permission.rule }) }));

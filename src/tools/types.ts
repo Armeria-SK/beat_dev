@@ -96,6 +96,8 @@ export interface PreCheck {
   reasonKeys?: string[];
   productRun?: 'product-code' | 'product-git';
   ownerReason?: string;
+  // シェルが触る場所に当たった、パスの ask の決まり（書かれたままの文字）。あれば、決まりの ask と同じく持ち主に聞く
+  askRules?: string[];
   // J-5: the shape a "don't ask again in this product" rule would have (shell.ts only; built from the parsed statements, never from the model)
   ruleShape?: ShellRuleShape;
 }

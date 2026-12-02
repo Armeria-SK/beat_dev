@@ -172,3 +172,36 @@ test('包んだコードの中の deny は、サブコマンドが違えば当�
   const out = await r.call('shell_run', { command: 'powershell -NoProfile -Command "git -C . status"' });
   assert.notEqual(out.decision, 'deny', out.output.content);
 });
+
+// 3 回目の審査 3: パスの ask（Read(x)・Edit(x)）は、シェルが同じ場所に触るときも持ち主に聞く（deny と同じ解き方。判定役には回さない）
+const ASK_READS = ['Get-Content samples/sample.csv', 'Select-String -Path samples/sample.csv date', 'git show HEAD:samples/sample.csv', 'Get-ChildItem samples', 'Get-Content sam*/sample.csv', 'powershell -NoProfile -Command "Get-Content samples/sample.csv"'];
+const ASK_WRITES = ['Set-Content samples/new.csv x', "'x' > samples/new.csv", 'Copy-Item config.json samples/new.csv'];
+
+for (const judge of ['off', 'on'] as const) {
+  for (const [rule, commands] of [['Read(samples)', ASK_READS], ['file_read(samples)', ASK_READS], ['Edit(samples)', ASK_WRITES], ['file_write(samples)', ASK_WRITES]] as const) {
+    test(`パスの ask ${rule} は、シェルが触るときも持ち主に聞く（判定役 ${judge}・allow Bash(*) があっても）`, async t => {
+      for (const command of commands) {
+        const r = rig(t, { allow: ['Bash(*)'], ask: [rule] }, judge);
+        r.config.tools.shell.shell = 'powershell';
+        r.judge.answer = '{"decision":"allow","reason":"fine"}';
+        const out = await r.call('shell_run', { command });
+        assert.equal(out.decidedBy, 'pending', `${command}: ${out.decidedBy}: ${out.output.content.slice(0, 200)}`);
+        const rows = r.pending.list({ status: 'waiting' });
+        assert.equal(rows[0]!.kind, 'policy', command);
+        assert.ok(rows[0]!.reason.includes(rule), `${command}: ${rows[0]!.reason}`);
+        assert.deepEqual(r.ran, [], command);
+        assert.equal(r.judge.calls, 0, command);
+      }
+    });
+  }
+}
+
+test('パスの ask は、ほかの場所に触るシェルには当たらない。deny のパスは ask より先に断る', async t => {
+  const r = rig(t, { allow: ['Bash(*)'], ask: ['Read(samples)'], deny: ['Read(src)'] });
+  r.config.tools.shell.shell = 'powershell';
+  const other = await r.call('shell_run', { command: 'Get-Content config.json' });
+  assert.equal(other.decidedBy, 'rule-allow', other.output.content);
+  const denied = await r.call('shell_run', { command: 'Get-Content samples/sample.csv, src/cli.ts' });
+  assert.equal(denied.decision, 'deny', denied.output.content);
+  assert.equal(r.pending.list({ status: 'waiting' }).length, 0);
+});

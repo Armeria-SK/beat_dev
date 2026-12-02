@@ -37,6 +37,13 @@ export function denyPathsResolved(config: Pick<AppConfig, 'tools'>, base: string
   return denyFoldersOf(config).map(p => resolveConfigPath(p, base));
 }
 
+// ask のパスの決まり（file_read / file_write の組）を、絶対パスと書かれたままの文字の組にする。シェルが同じ場所に触るときにも聞くために使う（解き方は denyPathsResolved と同じ）
+export function askPathsResolved(config: Pick<AppConfig, 'tools'>, base: string): Array<{ path: string; rule: string }> {
+  return rulesIn(config.tools.permissions, 'ask')
+    .filter(rule => rule.kind === 'path' && rule.pattern !== undefined && !/[*?]/u.test(rule.pattern) && [...rule.tools].some(tool => READ_TOOLS.has(tool) || WRITE_TOOLS.has(tool)))
+    .map(rule => ({ path: resolveConfigPath(rule.pattern!, base), rule: rule.text }));
+}
+
 // 作業フォルダの外: deny に outside_roots があれば断る。無ければ聞く（Claude Code と同じ既定）
 export function outsideRootsOf(config: Pick<AppConfig, 'tools'>): 'ask' | 'deny' {
   return (config.tools.permissions?.deny ?? []).some(text => text.trim() === OUTSIDE_ROOTS_RULE) ? 'deny' : 'ask';

@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Type } from '@sinclair/typebox';
-import { outsideRootsOf, shellPrefixesOf } from '../../config/permissions.ts';
+import { askPathsResolved, outsideRootsOf, shellPrefixesOf } from '../../config/permissions.ts';
 import type { AppConfig, Language } from '../../config/schema.ts';
 import { languageOf } from '../../shared/language.ts';
 import { guardText } from '../../shared/messages/guard.ts';
@@ -470,7 +470,7 @@ export function shellPreCheck(input: ShellInput, ctx: ToolContext): PreCheck {
   const git = gitExe ? memoGit(isolatedGit({ dataDir: ctx.paths.data, env: childEnv, gitExe, productRoot: ctx.project?.root ?? undefined })) : undefined;
   const ownerHooks = once(() => !gitExe || ownerHooksPathSet(gitExe, ctx.paths.data));
   const checked = checkShellCommand(input.command, cwd.cwd, {
-    policy: ctx.policy, outsideRoots: outsideRootsOf(ctx.config), allow: shellPrefixesOf(ctx.config, 'allow'), ask: shellPrefixesOf(ctx.config, 'ask'), deny: shellPrefixesOf(ctx.config, 'deny'), language,
+    policy: ctx.policy, outsideRoots: outsideRootsOf(ctx.config), allow: shellPrefixesOf(ctx.config, 'allow'), ask: shellPrefixesOf(ctx.config, 'ask'), deny: shellPrefixesOf(ctx.config, 'deny'), askPaths: askPathsResolved(ctx.config, ctx.project?.root ?? ctx.workspace), language,
     selfHosts: selfHostsOf(ctx.config), shell: spec.name as ShellKind, windows: process.platform === 'win32', dataDir: ctx.paths.data,
     gitIsolated,
     which: name => findExecutable(name, childEnv, cwd.cwd, { powershell }),
@@ -538,7 +538,7 @@ export function shellPreCheck(input: ShellInput, ctx: ToolContext): PreCheck {
   const runFacts = pushed ? { ownerReason: 'files' in pushed ? pendingText('en', 'owner_protected_push', { files: pushed.files.join('; ') }) : pendingText('en', 'owner_push_unchecked') }
     : run && 'run' in run ? { productRun: run.run } : run && 'secret' in run ? { ownerReason: pendingText('en', 'owner_secret_commit', { path: run.secret }) }
     : run && 'secretMessage' in run ? { ownerReason: pendingText('en', 'owner_secret_message') } : {};
-  const effects = { writes: verdict.writes, cwd: cwd.cwd, readPaths, ...ruleShapeField(verdict.decision, verdict.statements, ctx.project?.root, outbound, { scripts: verdict.scripts, ownHooksDir: verdict.ownHooksDir, git, ownerHooks, config: ctx.config }), ...(outbound ? { outbound } : {}), ...(places.length ? { places } : {}), ...(pushes.length ? { pushes } : {}), ...(gitStagingOnly(verdict.statements) ? { gitStaging: true as const } : {}), ...(own.restore ? { ownRestore: true as const } : {}), ...(created.size ? { created: [...created].sort() } : {}) };
+  const effects = { writes: verdict.writes, cwd: cwd.cwd, readPaths, ...(verdict.askRules.length ? { askRules: verdict.askRules } : {}), ...ruleShapeField(verdict.decision, verdict.statements, ctx.project?.root, outbound, { scripts: verdict.scripts, ownHooksDir: verdict.ownHooksDir, git, ownerHooks, config: ctx.config }), ...(outbound ? { outbound } : {}), ...(places.length ? { places } : {}), ...(pushes.length ? { pushes } : {}), ...(gitStagingOnly(verdict.statements) ? { gitStaging: true as const } : {}), ...(own.restore ? { ownRestore: true as const } : {}), ...(created.size ? { created: [...created].sort() } : {}) };
   const codeTouch = verdict.decision === 'deny' ? undefined : installTouchOf(verdict.statements, ctx.policy, cwd.cwd);
   if (codeTouch && !verdict.onceOnly) return { decision: 'ask', reasons: [guardText(language, 'code.self_touch', { markers: codeTouch }), ...verdict.reasons], reasonKeys: ['code.self_touch', ...verdict.reasonKeys], details, paths, pathsMore, askKinds: [...new Set([...verdict.askKinds, 'code' as const])], ...(verdict.fetched ? { fetched: true } : {}), ...effects };
   if (!verdict.onceOnly || verdict.decision === 'deny') return { decision: verdict.decision, reasons: verdict.reasons, reasonKeys: verdict.reasonKeys, details, paths, pathsMore, ...(verdict.decision === 'ask' ? { askKinds: verdict.askKinds } : {}), ...(verdict.fetched ? { fetched: true } : {}), ...effects, ...runFacts };

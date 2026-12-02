@@ -28,6 +28,8 @@ export interface ShellGuardOptions {
   allow?: readonly string[];
   ask?: readonly string[];
   deny?: readonly string[];
+  // パスの ask の決まり（絶対パスと、書かれたままの文字）。触る場所が当たったら askRules に出す
+  askPaths?: ReadonlyArray<{ path: string; rule: string }>;
   // OS（既定は動いている OS）。shell の既定: Windows は powershell、それ以外は bash
   windows?: boolean;
   shell?: ShellKind;
@@ -82,6 +84,7 @@ export interface ShellVerdict {
   statements: StatementFacts[];
   writes: string[];
   reasonKeys: string[];
+  askRules: string[];
 }
 
 export type { DeleteTarget, FactWord, StatementFacts } from './shell-facts.ts';
@@ -371,6 +374,12 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
   const reasonKeys: string[] = [];
   const statements: StatementFacts[] = [];
   const writes: string[] = [];
+  const askRules: string[] = [];
+  const noteAsk = (abs: string): void => {
+    if (!opts.askPaths?.length) return;
+    const real = realish(abs);
+    for (const a of opts.askPaths) if ((isInside(a.path, real) || isInside(a.path, abs)) && !askRules.includes(a.rule)) askRules.push(a.rule);
+  };
   let current: StatementFacts | undefined;
   const paths: CheckedPath[] = [];
   const scripts: string[] = [];
@@ -409,7 +418,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
     if (onceOnly) explainWithCodeGuard();
     return {
       decision, reasons, paths, onceOnly: askKinds.includes('code'), scripts, ...(unshown !== undefined ? { unshown } : {}), askKinds, limits: limits || scripts.length > 0, ownHooksDir: ownHooksDir(), fetched: fetched || pulled, downloaded: fetched,
-      statements, writes, reasonKeys,
+      statements, writes, reasonKeys, askRules,
     };
   };
 
@@ -579,6 +588,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
       if (current && !current.writes.includes(abs)) current.writes.push(abs);
     }
     if (placement.kind === 'deny') { add('deny', { key: 'scope.deny', text: placement.reason }); return; }
+    noteAsk(abs);
     if (deletes && isCriticalTarget(abs, opts.policy)) { add('deny', say('guard.irreversible', { path: abs })); return; }
     // ツールの設定ファイルは、許可フォルダの外（ホームが許可フォルダの外なのが既定）でも、ふつうの確かめではなく今回だけ。外の確かめで戻る前に調べる
     if (write && isToolConfigPath(abs, env)) addCode(say('list.tool_config', { path: abs }));
@@ -865,7 +875,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
         if (wrapped.decision === 'deny' || result.level !== 'allow') innerReasons();
         if (track.known) { paths.push(...wrapped.paths); writes.push(...wrapped.writes); }
       }
-      if (wrapped) { fetched ||= wrapped.downloaded; pulled ||= wrapped.fetched; }
+      if (wrapped) { fetched ||= wrapped.downloaded; pulled ||= wrapped.fetched; for (const rule of wrapped.askRules) if (!askRules.includes(rule)) askRules.push(rule); }
     }
     const asked = matchesPrefix(st.words, opts.ask, shell, depth > 0);
     if (asked && !allowedByConfig) add('ask', say('guard.needs_approval', { reason: asked }), 'owner');
@@ -880,6 +890,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
           if ('unresolved' in resolved) continue;
           const placement = placePath(resolved.path, opts.policy);
           if (placement.kind === 'deny') add('deny', { key: 'scope.deny', text: placement.reason });
+          else noteAsk(resolved.path);
         }
       }
     }
