@@ -22,7 +22,8 @@ const isFile = (file: string): boolean => { try { return statSync(file, { throwI
 const dirKey = (dir: string): string => dir.replace(/[\\/]+$/u, '').toLowerCase();
 
 // Windows の PATH では C:\WINDOWS\system32\bash.exe（WSL の起動役）が Git for Windows の bash より先に見つかる。
-// PATH の最初の git.exe が Git for Windows の置き方（<Git>\cmd・<Git>\bin・<Git>\mingw64\bin）のときだけ、<Git>\bin を先頭へ置く。
+// PATH の最初の git.exe が Git for Windows の置き方（<Git>\cmd・<Git>\bin・<Git>\mingw64\bin）のときだけ、<Git>\bin を、ほかの bash.exe のある最初の項目の直前へ置く
+// （ほかの bash が無ければ最後へ。最初の bash がもうこの Git のものなら変えない）。それより前の項目（先に見つかる git など）の順は変えない。
 // <Git>\bin には bash.exe・sh.exe・git.exe の起動役しか無いので、子に増える名前はこの 3 つだけ（usr\bin の道具は bash の中でだけ見える）
 export function preferGitBash(path: string, windows = WINDOWS): string {
   if (!windows) return path;
@@ -35,8 +36,13 @@ export function preferGitBash(path: string, windows = WINDOWS): string {
     : leaf === 'bin' ? dirname(parent) : undefined;
   if (!root) return path;
   const bin = join(root, 'bin');
-  if (!isFile(join(bin, 'bash.exe')) || !isFile(join(root, 'usr', 'bin', 'bash.exe'))) return path;
-  return [bin, ...entries.filter(dir => dirKey(dir) !== dirKey(bin))].join(';');
+  const usrBin = join(root, 'usr', 'bin');
+  if (!isFile(join(bin, 'bash.exe')) || !isFile(join(usrBin, 'bash.exe'))) return path;
+  const firstBash = entries.find(dir => isFile(join(dir, 'bash.exe')));
+  if (firstBash && [bin, usrBin].some(own => dirKey(own) === dirKey(firstBash))) return path;
+  const rest = entries.filter(dir => dirKey(dir) !== dirKey(bin));
+  const at = firstBash ? rest.findIndex(dir => dirKey(dir) === dirKey(firstBash)) : rest.length;
+  return [...rest.slice(0, at), bin, ...rest.slice(at)].join(';');
 }
 
 export function scrubEnv(extraAllow: readonly string[] = [], source: NodeJS.ProcessEnv = process.env): Record<string, string> {

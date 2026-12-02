@@ -34,6 +34,20 @@ test('preferGitBash: finds Git from mingw64\\bin or bin, and moves an existing <
   assert.equal(preferGitBash([system32, bin].join(';')), [bin, system32].join(';'));
 });
 
+test('preferGitBash: goes just before the first other bash, so a git placed earlier on PATH stays first; appended when no other bash; unchanged when Git bash is already first', { skip }, t => {
+  const root = tempDir(t);
+  const { git, system32, bin } = fakeLayout(root);
+  const shim = join(root, 'shim');
+  mkdirSync(shim, { recursive: true });
+  writeFileSync(join(shim, 'git.cmd'), '');
+  const path = preferGitBash([shim, system32, join(git, 'cmd')].join(';'));
+  assert.equal(path, [shim, bin, system32, join(git, 'cmd')].join(';'));
+  assert.equal(findExecutable('git', { PATH: path, PATHEXT: '.EXE;.CMD' }, system32, { windows: true }), join(shim, 'git.cmd'));
+  assert.equal(preferGitBash(join(git, 'cmd')), [join(git, 'cmd'), bin].join(';'));
+  const usrFirst = [join(git, 'usr', 'bin'), system32, join(git, 'cmd')].join(';');
+  assert.equal(preferGitBash(usrFirst), usrFirst);
+});
+
 test('preferGitBash: leaves PATH as it was without a Git for Windows layout, or off Windows', { skip }, t => {
   const root = tempDir(t);
   const { git, system32 } = fakeLayout(root);
