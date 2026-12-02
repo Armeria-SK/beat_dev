@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { browserSitesOf, denyPathsResolved, outsideRootsOf, shellPrefixesOf } from '../src/config/permissions.ts';
 import type { AppConfig } from '../src/config/schema.ts';
 import { ConfigError, ConfigStore, parseConfig } from '../src/config/store.ts';
-import { dropLegacy } from '../src/config/legacy.ts';
+import { dropLegacy, lostRestrictions } from '../src/config/legacy.ts';
 import { resolvePaths } from '../src/paths.ts';
 import { siteAllows } from '../src/tools/browser/sites.ts';
 import { placePath, resolveConfigPath } from '../src/tools/hooks/scope.ts';
@@ -248,4 +248,42 @@ test('A-16 dropLegacy: 移し替えは 1 回で済み（もう一度かけても
   assert.equal(permissions.deny.some(rule => rule.includes('../x')), false);
   assert.ok(first.rewritten.some(line => line.startsWith('tools.deny "../x"') && line.includes('not carried over')), first.rewritten.join('\n'));
   assert.ok(permissions.deny.includes('shell_run(git push *)'));
+});
+
+test('A-16 移し替え tools.shell.deny / ask: パスで書かれた行は、プログラム名（場所と拡張子を外した名前）の決まりにして、黙って落とさない。allow は名前に縮めない', t => {
+  const { store } = storeWith(t, legacyRaw(tools => {
+    tools.shell.deny = ['C:\\tools\\evil.exe', '/usr/local/bin/evil2 --x', '"C:\\Program Files\\x\\evil3.exe" a'];
+    tools.shell.ask = ['./scripts/risky.cmd'];
+    tools.shell.allow = ['C:\\tools\\fine.exe', '/usr/bin/fine2'];
+  }));
+  const config = store.load();
+  assert.deepEqual(config.tools.permissions.deny.filter(rule => rule.startsWith('shell_run')), ['shell_run(evil *)', 'shell_run(evil2 --x *)', 'shell_run(evil3 a *)']);
+  assert.deepEqual(config.tools.permissions.ask, ['shell_run(risky *)']);
+  assert.deepEqual(config.tools.permissions.allow, ['shell_run(/usr/bin/fine2 *)'], 'allow は名前に縮めない（広がるため）。そのまま書けるパスは今までどおり、書けない C:\\… は移さない');
+  assert.deepEqual(ruleErrors(config.tools.permissions), []);
+  const set = compileRules(config.tools.permissions);
+  const facts = (command: string): CallFacts => { const lexed = lexShell(command, 'powershell'); return { tool: 'shell_run', shell: 'powershell', statements: lexed.ok ? lexed.statements : null }; };
+  for (const command of ['C:\\tools\\evil.exe /c x', 'evil', '& "D:\\elsewhere\\EVIL.EXE" a', 'evil2 --x']) assert.equal(decideByRules(set, facts(command), { windows: true, home: homedir(), base: 'C:/work' })?.list, 'deny', command);
+  assert.equal(decideByRules(set, facts('.\\scripts\\risky.cmd'),{ windows: true, home: homedir(), base: 'C:/work' })?.list, 'ask');
+  assert.ok(store.rewritten.some(line => line.includes('C:\\tools\\evil.exe') && line.includes('"evil"')), store.rewritten.join('\n'));
+  assert.deepEqual(store.lost, [], 'deny・ask は名前で移せたので、落ちたものは無い');
+});
+
+test('A-16 移し替え: 移せなかった deny・ask（今の書き方で語が 1 つも書けない行、.. の相対パス、多すぎる行）は lost に出る。allow は移さなくても狭くなるだけなので出さない', t => {
+  const { store } = storeWith(t, legacyRaw(tools => {
+    tools.shell.deny = ['"quoted"', '*', 'git push'];
+    tools.shell.ask = ['$X'];
+    tools.shell.allow = ['git "x"'];
+    tools.deny = ['../far/x', '~/ok'];
+  }));
+  store.load();
+  assert.deepEqual([...store.lost].map(line => line.split(' → ')[0]), ['tools.shell.ask "$X"', 'tools.shell.deny ""quoted""', 'tools.shell.deny "*"']);
+  const again = new ConfigStore(store.path);
+  again.load();
+  assert.equal(again.lost.length, 3, '読み直しても同じ（控えを作った 2 回目以降でも）');
+  const noDataDir = dropLegacy(legacyRaw(tools => { tools.deny = ['../far/x', '~/ok']; }));
+  assert.deepEqual(lostRestrictions(noDataDir.rewritten).map(line => line.split(' → ')[0]), ['tools.deny "../far/x"'], 'データのフォルダが分からないときの .. の相対パスも、落ちたものとして出る');
+  const onlyAllow = storeWith(t, legacyRaw(tools => { tools.shell.allow = ['git "x"']; })).store;
+  onlyAllow.load();
+  assert.deepEqual(onlyAllow.lost, []);
 });

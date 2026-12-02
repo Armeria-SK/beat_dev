@@ -442,6 +442,8 @@ export class App {
   #applied = '';
   #droppedReported = '';
   #rewrittenReported = '';
+  #lostLogged = '';
+  #lostNotified = '';
 
   // tools.policies に書かれていても、方針を持てない道具（task_complete など）の分は効かない。気づけるよう 1 行ログに出す
   #warnIgnoredPolicies(config: AppConfig): void {
@@ -534,6 +536,15 @@ export class App {
     const rewritten = this.configStore.rewritten.join(', ');
     if (rewritten && rewritten !== this.#rewrittenReported) this.log(`[INFO] Read old settings in their new form: ${rewritten}`);
     this.#rewrittenReported = rewritten;
+    // 古い設定の deny・ask で新しい形に移せなかった行は、守りが消えているので、ログだけでなく持ち主への知らせにも出す（起動ごとに 1 回。同じ内容は重ねない）
+    const lost = this.configStore.lost.join('; ');
+    if (lost && lost !== this.#lostLogged) this.log(`[WARN] These old deny / ask settings could not be carried over to tools.permissions, so they no longer apply: ${lost}`);
+    this.#lostLogged = lost;
+    if (lost && this.notifications && lost !== this.#lostNotified) {
+      const language = languageOf(this.configStore.current());
+      this.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.permissions_lost.title'), body: taskText(language, 'notify.permissions_lost.body', { lines: this.configStore.lost.slice(0, 8).join(' / ') }), link: '#/settings', dedupKey: `permissions-lost:${this.bus.bootId}` });
+      this.#lostNotified = lost;
+    }
   }
 
   baseTokens(model?: Pick<ModelConfig, 'id'>): number {

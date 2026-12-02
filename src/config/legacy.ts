@@ -131,18 +131,44 @@ function legacyDenyPath(entry: string, dataDir: string | undefined): string | un
   return slashed(resolveConfigPath(text, dataDir ?? ''));
 }
 
-// 今までの shell の 1 行 → 決まりの文。語の頭（コマンドの名前と、そのあとの旗・語）で比べていた。書ける形（ふつうの語だけ）の頭までを使う
-function legacyShellRule(entry: string, list: 'allow' | 'ask' | 'deny'): { rule: string; whole: boolean } | undefined {
-  const tokens = entry.trim().split(/\s+/u).filter(Boolean);
+const PROGRAM_EXT = /\.(?:exe|cmd|bat|com|ps1)$/iu;
+
+// コマンドの名前がパス（C:\tools\evil.exe・/usr/bin/evil）で書かれた deny・ask の行は、場所と拡張子を外した名前にして移す（決まりの比べ方もパスと拡張子を外して比べる）。名前にできなければ undefined
+function programOfPath(token: string): string | undefined {
+  if (!/[\\/]/u.test(token)) return undefined;
+  const name = (token.split(/[\\/]/u).pop() ?? '').replace(PROGRAM_EXT, '');
+  return name && !/^\.+$/u.test(name) && parseAllowEntry(name) !== null ? name : undefined;
+}
+
+// 空白で語に分ける。ただし、引用符で囲んだパス（"C:\Program Files\x\evil.exe"）は先頭の 1 語として読む
+function legacyTokens(entry: string): string[] {
+  const text = entry.trim();
+  const quoted = /^(["'])([^"']*[\\/][^"']*)\1(?=\s|$)/u.exec(text);
+  return quoted ? [quoted[2]!, ...text.slice(quoted[0].length).split(/\s+/u).filter(Boolean)] : text.split(/\s+/u).filter(Boolean);
+}
+
+// 今までの shell の 1 行 → 決まりの文。語の頭（コマンドの名前と、そのあとの旗・語）で比べていた。書ける形（ふつうの語だけ）の頭までを使う。
+// allow は名前に縮めない（名前だけの allow は、ほかの場所の同じ名前のプログラムにも効いて広がるため）。書けないパスの allow は移さない
+function legacyShellRule(entry: string, list: 'allow' | 'ask' | 'deny'): { rule: string; whole: boolean; program?: string } | undefined {
+  const tokens = legacyTokens(entry);
   const plain: string[] = [];
-  for (const token of tokens) {
-    if (token === '*' || parseAllowEntry(token) === null) break;
+  let program: string | undefined;
+  for (const [index, token] of tokens.entries()) {
+    if (token === '*') break;
+    const name = index === 0 && list !== 'allow' ? programOfPath(token) : undefined;
+    if (name !== undefined) { program = name; plain.push(name); continue; }
+    if (parseAllowEntry(token) === null) break;
     plain.push(token);
   }
   if (!plain.length) return undefined;
   const whole = plain.length === tokens.length;
   if (!whole && list === 'allow') return undefined;
-  return { rule: `shell_run(${plain.join(' ')} *)`, whole };
+  return { rule: `shell_run(${plain.join(' ')} *)`, whole, ...(program !== undefined ? { program } : {}) };
+}
+
+// 移せなかった deny・ask の行（守りが黙って消えた行）。rewritten の行から拾う（allow は移さなくても狭くなるだけなので入れない）
+export function lostRestrictions(rewritten: readonly string[]): string[] {
+  return [...new Set(rewritten.filter(line => /^tools\.(?:shell\.(?:deny|ask)|deny|outsideRoots) .* → not carried over/u.test(line)))];
 }
 
 function rewritePermissions(config: Record<string, unknown>, options: LegacyOptions): string[] {
@@ -171,7 +197,7 @@ function rewritePermissions(config: Record<string, unknown>, options: LegacyOpti
         const from = `tools.shell.${name} "${entry}"`;
         const made = legacyShellRule(entry, name);
         if (!made) { rewritten.push(`${from} → not carried over (it cannot be written as a rule${name === 'allow' ? '' : ': it does not start with plain words'})`); continue; }
-        if (add(name, made.rule, from)) rewritten.push(`${from} → tools.permissions.${name} "${made.rule}"${made.whole ? '' : ' (the part of the entry after its plain words could not be written, so the rule covers every command starting with them)'}`);
+        if (add(name, made.rule, from)) rewritten.push(`${from} → tools.permissions.${name} "${made.rule}"${made.program === undefined ? '' : ` (the path was reduced to the program name "${made.program}", so the rule covers that program wherever it is)`}${made.whole ? '' : ' (the part of the entry after its plain words could not be written, so the rule covers every command starting with them)'}`);
       }
       delete shell[name];
     }

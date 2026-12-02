@@ -12,7 +12,7 @@ import { isSecretEnvName, takenKeyEnvs } from '../shared/provider-key.ts';
 import { TOOL_NAME_PATTERN } from '../tools/tool-policy.ts';
 import { DEFAULT_PROTECT_FILES } from '../tools/hooks/protect-files.ts';
 import { friendlyIssue } from './friendly.ts';
-import { dropLegacy, hasPermissionLegacy, type LegacyOptions } from './legacy.ts';
+import { dropLegacy, hasPermissionLegacy, lostRestrictions, type LegacyOptions } from './legacy.ts';
 import { AppConfig, BuiltinHookConfig, CommandHookConfig, HookConfig as HookSchema, isRuntimeModel, MCP_ENV_NAME_PATTERN, MCP_HEADER_NAME_PATTERN, MCP_TOOL_KEY_PATTERN, providerOf, ToolsConfig as ToolsConfigSchema, type HookConfig, type ProviderConfig, type ProviderModelConfig, type ToolsConfig } from './schema.ts';
 
 const ToolsSchema = ToolsConfigSchema();
@@ -306,6 +306,9 @@ export class ConfigStore {
   get dropped(): readonly string[] { return this.#dropped; }
 
   get rewritten(): readonly string[] { return this.#rewritten; }
+
+  // 古い設定の deny・ask のうち、新しい形に移せなかった行（守りが消えたものなので、起動のときに持ち主へ知らせる）
+  get lost(): readonly string[] { return lostRestrictions(this.#rewritten); }
 
   takeStartedOff(): boolean {
     const started = this.#startedOff;
