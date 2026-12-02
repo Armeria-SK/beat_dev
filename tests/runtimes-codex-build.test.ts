@@ -15,7 +15,8 @@ import type { RuntimeEvent, RuntimeRequest } from '../src/runtimes/types.ts';
 import { tempDir } from './helpers.ts';
 
 const FAKE = fileURLToPath(new URL('./helpers/fake-codex-app-server.mjs', import.meta.url));
-const SECRET = 'sk-ant-abcdefgh12345678';
+// redactSecrets が消さない形（消される形だと、値を残しても試験が気づかない）
+const CANARY = 'canary-config-value-q7';
 const SPEC: CodexToolSpec = { name: 'file_read', description: 'Read a file', inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } };
 
 interface Raw { status: number; body: string }
@@ -34,7 +35,7 @@ function raw(port: number, options: { method?: string; path?: string; headers?: 
 function endpointRig(t: { after: (fn: () => void | Promise<void>) => void }, call: CodexBuildTools['call'] = async (_name, input) => ({ text: `read ${JSON.stringify(input)}`, isError: false })) {
   const seen: Array<{ name: string; input: unknown }> = [];
   const lines: string[] = [];
-  const tools: CodexBuildTools = { specs: [SPEC], call: async (name, input) => { seen.push({ name, input }); return call(name, input); } };
+  const tools: CodexBuildTools = { specs: [SPEC], call: async (name, input, signal) => { seen.push({ name, input }); return call(name, input, signal); } };
   return { seen, lines, open: async () => { const endpoint = await openBeatMcp(tools, line => lines.push(line)); t.after(() => endpoint.close()); return endpoint; } };
 }
 
@@ -46,6 +47,7 @@ test('endpoint: 127.0.0.1 only, a fresh port and a 32-byte token per open', asyn
   const a = await r.open();
   const b = await r.open();
   assert.match(a.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/u);
+  assert.equal(a.address, '127.0.0.1', 'bound to loopback only, not to every address');
   assert.notEqual(a.port, b.port);
   assert.notEqual(a.token, b.token);
   assert.equal(Buffer.from(a.token, 'base64url').length, 32);
@@ -65,6 +67,11 @@ test('endpoint: refuses a missing or wrong token, any Origin, a different Host, 
   assert.equal((await raw(e.port, { headers: good(e, { 'content-type': 'text/plain' }), body: call })).status, 415);
   assert.equal((await raw(e.port, { headers: good(e), body: 'x'.repeat(1024 * 1024 + 10) }).catch(() => ({ status: 413, body: '' }))).status, 413);
   assert.deepEqual(r.seen, [], 'no refused request reached a tool');
+  assert.equal(e.refused, 7, 'every request refused before reading it is counted (GET with the token is not an outside knock)');
+  assert.equal(r.lines.length, 0, 'no log line per refused request');
+  await e.close();
+  assert.equal(r.lines.length, 1, 'one summary line at close');
+  assert.match(r.lines[0] as string, /refused 7 request/u);
   assert.ok(r.lines.every(line => !line.includes(e.token) && !line.includes('"path"')), 'refusals are logged without the token or the request body');
 });
 
@@ -97,6 +104,28 @@ test('endpoint: calls run one at a time, and the port is gone after close', asyn
   assert.equal(most, 1);
   await e.close();
   await assert.rejects(raw(e.port, { headers: good(e), body: body(4) }), 'nothing listens after close');
+});
+
+test('endpoint: calls still queued when the run ends never run, and the running one is told to stop', async t => {
+  let signal: AbortSignal | undefined;
+  let firstStarted!: () => void;
+  const started = new Promise<void>(resolve => { firstStarted = resolve; });
+  const seen: string[] = [];
+  const tools: CodexBuildTools = {
+    specs: [SPEC],
+    call: async (_name, input, s) => { seen.push(JSON.stringify(input)); signal ??= s; firstStarted(); await new Promise(resolve => setTimeout(resolve, 80)); return { text: 'ok', isError: false }; },
+  };
+  const e = await openBeatMcp(tools);
+  t.after(() => e.close());
+  const body = (id: number) => rpc(id, 'tools/call', { name: 'file_read', arguments: { path: `${id}` } });
+  const replies = [1, 2, 3].map(id => raw(e.port, { headers: good(e), body: body(id) }).catch(() => undefined));
+  await started;
+  while (e.calls < 3) await new Promise(resolve => setTimeout(resolve, 5));
+  await e.close();
+  await Promise.all(replies);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(seen.length, 1, 'only the call already running when the run ended reached the tool');
+  assert.equal(signal?.aborted, true, 'the running call got the stop signal');
 });
 
 test('process-manager: a per-run value reaches the child by environment only, under a BEAT_RUN_ name, and only its name is recorded', async t => {
@@ -171,7 +200,7 @@ test('Build: read-only whatever the chat setting, Codex\'s own tools and the own
   assert.ok(events.some(event => event.type === 'tool_end' && event.isError && event.output.includes('only through beat\'s tools')));
   assert.equal(events.at(-1)?.type, 'done');
   const all = `${r.lines.join('\n')}\n${JSON.stringify(session.record)}`;
-  assert.ok(!all.includes(SECRET), 'the values in the owner\'s Codex config are not kept');
+  assert.ok(!all.includes(CANARY), 'the values in the owner\'s Codex config are not kept');
   const url = r.log().find(entry => entry.dir === 'tools').url as string;
   await assert.rejects(fetch(url, { method: 'POST' }), 'the endpoint is closed at the end of the run');
 });
@@ -180,6 +209,34 @@ test('Build: an owner MCP server already named beat stops the start before any t
   const r = buildRig(t, 'build', ['--user-beat']);
   await assert.rejects(r.runtime.start(r.request(), { buildTools: r.tools }), (error: unknown) => error instanceof CodexRefused && error.reason === 'config_mismatch');
   assert.equal(r.requests().filter(message => message.method === 'thread/start').length, 0);
+});
+
+test('Build: a Codex version beat has not checked is refused before any thread', { timeout: 60_000 }, async t => {
+  const r = buildRig(t, 'build', ['--version', '0.173.0']);
+  await assert.rejects(r.runtime.start(r.request(), { buildTools: r.tools }), (error: unknown) => error instanceof CodexRefused && error.reason === 'build_unverified' && error.message.includes('0.173.0'));
+  assert.equal(r.requests().filter(message => message.method === 'thread/start').length, 0);
+  assert.equal(r.log().find(entry => entry.dir === 'env'), undefined, 'Codex never connected to beat\'s tools');
+});
+
+test('Build: Codex saying it ignored a setting beat gave the thread stops the Build; an ignored setting in the owner\'s own file does not', { timeout: 60_000 }, async t => {
+  const refused = buildRig(t, 'build', ['--override-warning', 'session']);
+  await assert.rejects(refused.runtime.start(refused.request(), { buildTools: refused.tools }), (error: unknown) => error instanceof CodexRefused && error.reason === 'build_unverified');
+  assert.equal(refused.requests().filter(message => message.method === 'turn/start').length, 0);
+  const allowed = buildRig(t, 'build', ['--override-warning', 'user']);
+  const session = await allowed.runtime.start(allowed.request(), { buildTools: allowed.tools });
+  await allowed.runtime.send(session.id, { text: 'x' });
+  const events = await collect(allowed.runtime, session.id);
+  await allowed.runtime.close(session.id);
+  assert.equal(events.at(-1)?.type, 'done');
+});
+
+test('Build: when Codex ends while beat waits for its tools to connect, the wait ends at once', { timeout: 60_000 }, async t => {
+  const r = buildRig(t, 'build', ['--beat-silent-exit']);
+  const session = await r.runtime.start(r.request(), { buildTools: r.tools });
+  const began = Date.now();
+  await assert.rejects(r.runtime.send(session.id, { text: 'x' }), (error: unknown) => error instanceof CodexRefused && error.reason === 'config_mismatch');
+  assert.ok(Date.now() - began < 10_000, `waited ${Date.now() - began} ms`);
+  await r.runtime.close(session.id);
 });
 
 test('Build: another MCP server starting, or beat\'s failing, keeps the turn from starting', { timeout: 60_000 }, async t => {
@@ -203,6 +260,7 @@ test('Build: Codex using its own shell, writing with its own tool, another MCP s
     const last = events.at(-1);
     assert.equal(last?.type, 'failed', scenario);
     assert.ok(r.lines.some(line => line.includes('beat stopped the Codex reply')), scenario);
+    if (scenario === 'build-own-write') assert.match(last?.type === 'failed' ? last.message : '', /own\.txt/u, 'the stop says which files Codex changed');
   }
 });
 

@@ -115,6 +115,10 @@ export function buildThreadConfig(url: string, toolNames: readonly string[], use
 // Build の回に来たら止める項目（Codex 自身のシェル・Web・画像・子の担当・動的な道具。切ってあるはずのもの）
 export const BUILD_FORBIDDEN_ITEMS: ReadonlySet<string> = new Set(['commandExecution', 'webSearch', 'collabAgentToolCall', 'subAgentActivity', 'dynamicToolCall', 'imageView', 'imageGeneration']);
 export const MCP_STARTUP_STATUS = 'mcpServer/startupStatus/updated';
+// Build の番の前に来たら Build を出さない注意: beat が会話ごとに渡した設定（Codex は session-flags と書く）を読み飛ばした、と言うもの。
+// 持ち主の config.toml の知らない名前（user (...) と書かれる）は Build の閉じ方と関係ないので止めない（0.172.0 で確かめた書き方）
+export const BUILD_REFUSING_WARNINGS: ReadonlySet<string> = new Set(['configWarning', 'warning']);
+export const BUILD_OVERRIDE_IGNORED = /\bsession-flags:/u;
 
 // turn/start は sandbox（モード）でなく sandboxPolicy（形）を取る。毎回の番にも許可の設定を渡す（番の上書きは次の番の既定にもなるため）
 export interface TurnStartParams extends Pick<PermissionParams, 'approvalPolicy' | 'approvalsReviewer' | 'sandboxPolicy'> {

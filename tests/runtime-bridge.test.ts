@@ -368,6 +368,13 @@ test('実行役の知らせ（止まった理由・出来事）は、状態の�
   assert.equal(r.s.app.runs.get(failed)!.ok, 0);
   assert.equal(stop()!.code, 'sandbox_not_ready');
 
+  await r.check();
+  r.runtime.startError = Object.assign(new Error('beat has checked Builds only with Codex 0.172.0; this is Codex 0.173.0'), { reason: 'build_unverified' });
+  const unverified = await r.turn(uuid(++n), 'go', { projectId, modelId: 'cc' });
+  const unverifiedRun = r.s.app.runs.get(unverified)!;
+  assert.equal(unverifiedRun.ok, 0);
+  assert.match(unverifiedRun.error_message!, /has not checked that it can keep a Build safe with this Codex.*0\.173\.0/u, 'the owner is told in plain words that this Codex version is not checked for Builds');
+
   const blocked = await rig(t);
   const p = await blocked.product();
   blocked.runtime.status = { ...OK_STATUS, issues: [{ code: 'too_old', detail: '1.0.0' }] };

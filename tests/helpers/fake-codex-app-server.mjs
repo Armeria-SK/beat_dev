@@ -60,6 +60,7 @@ async function connectBeat(config) {
   await beatRpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-codex', version: '0' } });
   const listed = await beatRpc('tools/list', {});
   note({ dir: 'tools', names: listed.result.tools.map(tool => tool.name), url: beat.url });
+  if (flag('beat-silent-exit')) { setTimeout(() => process.exit(0), 1500); return; }
   mcpStatus('beat', flag('beat-fails') ? 'failed' : 'ready');
 }
 const commandRequest = (id, itemId, extra = {}) => out({ id, method: 'item/commandExecution/requestApproval', params: { kind: 'command', threadId: THREAD, turnId: TURN, itemId, startedAtMs: 1, environmentId: null, command: 'ls -la', cwd: 'D:\\work', commandActions: [{ type: 'listFiles', command: 'ls -la', path: null }], proposedExecpolicyAmendment: ['ls'], ...extra } });
@@ -271,11 +272,12 @@ reader.on('line', async line => {
       else reply({ data: [model('m-two', { supportedReasoningEfforts: [] })], nextCursor: null });
       break;
     case 'config/read': {
-      const servers = { userOne: { command: 'x', env: { KEY: 'sk-ant-abcdefgh12345678' } }, node_repl: { command: 'y' }, ...(flag('user-beat') ? { beat: { command: 'z' } } : {}) };
+      const servers = { userOne: { command: 'x', env: { KEY: 'canary-config-value-q7' } }, node_repl: { command: 'y' }, ...(flag('user-beat') ? { beat: { command: 'z' } } : {}) };
       reply({ config: { model: 'm', mcp_servers: servers }, origins: {}, layers: null });
       break;
     }
     case 'thread/start':
+      if (opt('override-warning', '') !== '') notify('configWarning', { summary: `Codex is ignoring 1 unrecognized configuration setting.\n  ${opt('override-warning', '') === 'session' ? 'session-flags' : 'user (C:\\fake-home\\config.toml)'}: \`features.x\` is ignored.`, details: null });
       reply(threadReply(params, THREAD));
       connectBeat(params.config).catch(error => note({ dir: 'mcp-error', message: String(error) }));
       break;

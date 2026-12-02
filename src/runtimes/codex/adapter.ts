@@ -19,7 +19,7 @@ import { ApprovalTable, requestIdFor } from './approvals.ts';
 import { asRecord, asString, CodexConnection, CodexRefused, isRecord, safeLabel, type ConnectionHandlers } from './app-server.ts';
 import { openBeatMcp, type BeatMcpEndpoint, type CodexBuildTools } from './beat-mcp.ts';
 import {
-  BEAT_MCP_SERVER, BEAT_MCP_TOKEN_ENV, BUILD_FORBIDDEN_ITEMS, buildThreadConfig, IGNORED_NOTIFICATIONS, isClaudeCodePermission, MCP_STARTUP_STATUS, QUIET_ITEM_TYPES, SERVER_REQUEST, TOOL_ITEM_TYPES,
+  BEAT_MCP_SERVER, BEAT_MCP_TOKEN_ENV, BUILD_FORBIDDEN_ITEMS, BUILD_OVERRIDE_IGNORED, BUILD_REFUSING_WARNINGS, buildThreadConfig, IGNORED_NOTIFICATIONS, isClaudeCodePermission, MCP_STARTUP_STATUS, QUIET_ITEM_TYPES, SERVER_REQUEST, TOOL_ITEM_TYPES,
   VERIFIED_VERSION, WARNING_NOTIFICATIONS, wirePermission, type BuildThreadConfig, type ElicitationAcceptAnswer, type PermissionParams, type RequestId,
 } from './protocol.ts';
 
@@ -162,7 +162,7 @@ class CodexSession {
   turnStarted = false;
   finished = false;
   stopping = false;
-  build: { endpoint: BeatMcpEndpoint; declines: number; foreign: string | undefined; ready: boolean; readyWaiters: Array<() => void> } | undefined;
+  build: { endpoint: BeatMcpEndpoint; declines: number; foreign: string | undefined; warned: string | undefined; ready: boolean; readyWaiters: Array<() => void> } | undefined;
   readonly #log: (line: string) => void;
   readonly #streamed = new Set<string>();
   #last: 'none' | 'text' | 'tool' = 'none';
@@ -189,6 +189,7 @@ class CodexSession {
     // 返事が終わったら入力を閉じる（Codex はそれで自分で終わる）。閉じるまで、この返事の中で出した「この返事のあいだ許す」が生き残らないように
     try { this.proc?.closeInput(); } catch { /* もう終わっている */ }
     void this.build?.endpoint.close();
+    this.#wakeReady();
   }
 
   // Build で、切ったはずの Codex 自身の道具・使う人の MCP が出てきた。その回を止める
@@ -311,6 +312,7 @@ class CodexSession {
       }
       default:
         if (WARNING_NOTIFICATIONS.has(method)) {
+          if (this.build && !this.turnStarted && BUILD_REFUSING_WARNINGS.has(method) && BUILD_OVERRIDE_IGNORED.test(JSON.stringify(p ?? {}))) this.build.warned ??= safeLabel(method, 40);
           this.#log(`[WARN] Codex said (${safeLabel(method)}): ${safeLabel(JSON.stringify(p ?? {}), 300)}`);
           const issue = method === 'windows/worldWritableWarning' ? worldWritableIssue(p) : undefined;
           if (issue && !this.finished) this.queue.push({ type: 'issue', issue });
@@ -350,7 +352,11 @@ class CodexSession {
     }
     if (TOOL_ITEM_TYPES.has(type)) {
       if (this.build && type === 'fileChange' && asString(item.status) === 'completed') {
-        this.#buildStop('Codex changed files with its own tool in a Build');
+        const paths = (Array.isArray(item.changes) ? item.changes : []).flatMap(change => {
+          const path = asString(asRecord(change)?.path);
+          return path === undefined ? [] : [safeLabel(path, 120)];
+        });
+        this.#buildStop(`Codex changed files with its own tool in a Build (${paths.length > 0 ? paths.slice(0, 5).join(', ') : 'paths unknown'})`);
         return;
       }
       if (type === 'fileChange') this.approvals.rememberChanges(id, item.changes);
@@ -589,7 +595,7 @@ export class CodexRuntime implements AgentRuntime {
     if (request.signal.aborted) throw new CodexRefused('process', 'The reply was stopped before Codex started');
     const session = new CodexSession(`codex-${(this.#next += 1)}`, this.#deps.log);
     const endpoint = buildTools ? await openBeatMcp(buildTools, this.#deps.log) : undefined;
-    if (endpoint) session.build = { endpoint, declines: 0, foreign: undefined, ready: false, readyWaiters: [] };
+    if (endpoint) session.build = { endpoint, declines: 0, foreign: undefined, warned: undefined, ready: false, readyWaiters: [] };
     let opened;
     try {
       opened = await this.#open(request.cwd, session.handlers, request.signal, endpoint ? { [BEAT_MCP_TOKEN_ENV]: endpoint.token } : undefined);
@@ -605,6 +611,8 @@ export class CodexRuntime implements AgentRuntime {
     session.conn = opened.conn;
     request.signal.addEventListener('abort', () => { session.stopping = true; }, { once: true });
     try {
+      // Build の閉じ方（BUILD_LOCKDOWN）は確かめた版でしか効くと分かっていない。知らない設定の名前は Codex が注意だけで読み飛ばすので、ほかの版では Build を出さない
+      if (endpoint && opened.version !== VERIFIED_VERSION) throw new CodexRefused('build_unverified', `beat has checked Builds only with Codex ${VERIFIED_VERSION}; this is Codex ${safeLabel(opened.version ?? 'of an unknown version', 40)}`);
       const account = await readAccount(opened.conn);
       if (account.requiresLogin) throw new CodexRefused('login_required', 'Codex is not signed in. Sign in with Codex itself, then try again');
       if (account.type !== 'chatgpt') throw new CodexRefused('auth_mismatch', `Codex is signed in with ${short(account.type ?? 'an unknown method', 40)}, not with a ChatGPT subscription, so beat did not start it`);
@@ -628,6 +636,7 @@ export class CodexRuntime implements AgentRuntime {
       if (threadId === undefined || (resumed && threadId !== request.resume)) throw new CodexRefused('protocol', resumed ? 'Codex did not resume the conversation that was asked for' : 'Codex did not return a conversation id');
       const effective = checkEffective(response, wire);
       if (session.build?.foreign !== undefined) throw new CodexRefused('config_mismatch', `Codex started an MCP server other than beat's (${session.build.foreign}), so the Build was not started`);
+      if (session.build?.warned !== undefined) throw new CodexRefused('build_unverified', `Codex said (${session.build.warned}) that it ignored settings beat gives a Build, so beat did not start it`);
       session.threadId = threadId;
       session.cwd = request.cwd;
       session.model = request.model;
@@ -661,6 +670,11 @@ export class CodexRuntime implements AgentRuntime {
       const why = session.build?.foreign !== undefined ? `Codex started an MCP server other than beat's (${session.build.foreign})` : "beat's tools did not connect to Codex";
       session.fail(`${why}, so the Build was not started`);
       throw new CodexRefused('config_mismatch', `${why}, so the Build was not started`);
+    }
+    if (session.build?.warned !== undefined) {
+      const why = `Codex said (${session.build.warned}) that it ignored settings beat gives a Build, so beat did not start it`;
+      session.fail(why);
+      throw new CodexRefused('build_unverified', why);
     }
     try {
       const reply = asRecord(await session.conn.request('turn/start', {

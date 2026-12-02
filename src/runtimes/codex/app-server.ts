@@ -7,7 +7,7 @@ import type { ExitInfo, RuntimeProcess } from '../process-manager.ts';
 import type { ClientMethod, ClientMethods, JsonObject, RequestId } from './protocol.ts';
 
 export class CodexRefused extends Error {
-  readonly reason: 'not_installed' | 'login_required' | 'auth_mismatch' | 'sandbox_not_ready' | 'permission' | 'config_mismatch' | 'protocol' | 'timeout' | 'process' | 'busy';
+  readonly reason: 'not_installed' | 'login_required' | 'auth_mismatch' | 'sandbox_not_ready' | 'permission' | 'config_mismatch' | 'protocol' | 'timeout' | 'process' | 'busy' | 'build_unverified';
   constructor(reason: CodexRefused['reason'], message: string) {
     super(message);
     this.name = 'CodexRefused';

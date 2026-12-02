@@ -12,7 +12,8 @@ import type { BeatToolResult, BeatToolSpec } from '../types.ts';
 // inputSchema: 道具の入力の JSON Schema。AR-11b-1 の TypeBox → 形の変換ができるまでは、呼ぶ側が渡す試しの形
 export interface CodexToolSpec extends BeatToolSpec { inputSchema: Record<string, unknown> }
 // call は beat の道具の道（runToolCall）を、beat が回の始めに決めた文脈で動かすもの。ここは名前と引数を渡して文を返すだけ
-export interface CodexBuildTools { specs: readonly CodexToolSpec[]; call(name: string, input: unknown): Promise<BeatToolResult> }
+// signal は回の終わり（close）で止まる。止まったら道具を動かさない
+export interface CodexBuildTools { specs: readonly CodexToolSpec[]; call(name: string, input: unknown, signal: AbortSignal): Promise<BeatToolResult> }
 
 export const MCP_PATH = '/mcp';
 const BODY_LIMIT = 1024 * 1024;
@@ -22,10 +23,14 @@ const DEFAULT_PROTOCOL = '2025-06-18';
 export interface BeatMcpEndpoint {
   readonly url: string;
   readonly port: number;
+  // 待ち受けている番地（127.0.0.1 のはず）
+  readonly address: string;
   // 子の環境変数にだけ渡す。記録・ログ・引数には出さない
   readonly token: string;
   // 道具の呼び出しの数（受け付けて動かしたもの）
   readonly calls: number;
+  // 断った要求の数（中身を読む前に断ったもの）
+  readonly refused: number;
   close(): Promise<void>;
 }
 
@@ -47,7 +52,12 @@ export async function openBeatMcp(tools: CodexBuildTools, log: (line: string) =>
   let calls = 0;
   // 1 回の実行の中では 1 つずつ動かす（変えたファイルの記録と関門の取り合いを避ける。API の道も 1 つずつ）
   let queue: Promise<unknown> = Promise.resolve();
-  const refuse = (reason: string): void => log(`[WARN] beat's tool endpoint for Codex refused a request (${reason})`);
+  const aborter = new AbortController();
+  // 断った要求は数えるだけにし、閉じるときに 1 行にまとめて書く（要求ごとに書くとログが溢れる）
+  const refusals = new Map<string, number>();
+  let refused = 0;
+  const refuse = (reason: string): void => { refused += 1; refusals.set(reason, (refusals.get(reason) ?? 0) + 1); };
+  const ended: BeatToolResult = { text: 'The run has ended, so beat did not run the tool', isError: true };
 
   async function call(id: unknown, params: Record<string, unknown> | undefined): Promise<Reply> {
     const name = typeof params?.name === 'string' ? params.name : undefined;
@@ -55,7 +65,7 @@ export async function openBeatMcp(tools: CodexBuildTools, log: (line: string) =>
     if (name === undefined || !byName.has(name)) return rpcError(id, -32602, `beat has no tool named ${(name ?? '').slice(0, 80)}`);
     if (typeof args !== 'object' || args === null || Array.isArray(args)) return rpcError(id, -32602, 'The tool arguments must be an object');
     calls += 1;
-    const run = queue.then(() => tools.call(name, args));
+    const run = queue.then(() => (closed || aborter.signal.aborted ? ended : tools.call(name, args, aborter.signal)));
     queue = run.catch(() => undefined);
     let result: BeatToolResult;
     try {
@@ -122,17 +132,22 @@ export async function openBeatMcp(tools: CodexBuildTools, log: (line: string) =>
     server.once('error', reject);
     server.listen({ host: '127.0.0.1', port: 0, exclusive: true }, () => { server.off('error', reject); resolve(); });
   });
-  const port = (server.address() as AddressInfo).port;
+  const bound = server.address() as AddressInfo;
+  const port = bound.port;
   host = `127.0.0.1:${port}`;
   let closing: Promise<void> | undefined;
   return {
     url: `http://${host}${MCP_PATH}`,
     port,
+    address: bound.address,
     token,
     get calls() { return calls; },
+    get refused() { return refused; },
     close() {
       closed = true;
+      aborter.abort();
       closing ??= new Promise<void>(resolve => {
+        if (refused > 0) log(`[WARN] beat's tool endpoint for Codex refused ${refused} request(s) (${[...refusals].map(([reason, count]) => `${reason} ${count}`).join(', ')})`);
         server.close(() => resolve());
         server.closeAllConnections();
       });
