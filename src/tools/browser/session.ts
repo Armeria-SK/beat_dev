@@ -5,7 +5,7 @@
 // 起動・アイドルで閉じる・タブの持ち主・呼び出しを 1 つずつ・起動の失敗の扱いもここ。
 // 道具は run() の中でしかページに触れない。タブは会話に属し、別の会話のタブは見えない・使えない・閉じられない
 import { randomBytes } from 'node:crypto';
-import { browserSitesOf } from '../../config/permissions.ts';
+import { browserSitesOf, restrictedHost } from '../../config/permissions.ts';
 import type { AppConfig } from '../../config/schema.ts';
 import { languageOf } from '../../shared/language.ts';
 import { toolText } from '../../shared/messages/tools.ts';
@@ -14,6 +14,7 @@ import { BrowserFailure, CLOSE_TIMEOUT_MS, systemLocale, type BrowserDriver, typ
 import { newRefBook, type ElementTable, type RefBook, type RefCounter } from './elements.ts';
 import { startEgressProxy, type EgressProxy, type EgressProxyOptions } from './egress-proxy.ts';
 import { allowedLoopbackUrl, deniedLoopbackPorts, type BrowserGrant } from './loopback.ts';
+import type { WebRules } from './route.ts';
 import { DRIVING_MS, MirrorFrames, observePage, shortLabel, SHOT_INTERVAL_MS, SHOT_TIMEOUT_MS, strongerAction, TITLE_MAX, URL_MAX, WATCH_MS, type MirrorAction, type MirrorFrame } from './mirror.ts';
 
 type BrowserConfig = AppConfig['tools']['browser'];
@@ -75,6 +76,8 @@ export interface BrowserTab {
   // 番号の対応（Playwright の印と手がかりの記録）。続きの数は会話のタブで共通
   readonly refs: RefBook;
   used: number;
+  // 最後の browser_open の入口のホストが web_fetch の ask の決まりに当たったときの、そのホスト（ask のホストのページは、ここに書いたホストだけ読める。browser.ts の assertTabUrl）
+  askedHost?: string | undefined;
 }
 
 export interface BrowserCall {
@@ -134,6 +137,9 @@ interface TabMirror { raw: PageHandle; viewport: ViewportSize; runId: string; ac
 const FAILURES_BEFORE_PAUSE = 3;
 const PAUSE_MS = 10 * 60_000;
 const VIEWPORT = { width: 1280, height: 800 };
+
+// web_fetch（WebFetch）の deny・ask の決まり（browser_open の入口は pipeline が見る。ここはタブの中の遷移の分）
+const webRulesOf = (config: AppConfig): WebRules => ({ denied: restrictedHost(config, 'web_fetch', ['deny']), asked: restrictedHost(config, 'web_fetch', ['ask']) });
 
 const sameTarget = (a: ElementTarget, b: ElementTarget): boolean => a.ref === b.ref && a.role === b.role && a.name === b.name;
 
@@ -276,6 +282,9 @@ export class BrowserSession {
     for (const proxied of [this.#owner, this.#login, this.#work, ...this.#contexts.values()]) if (proxied) ports.push(proxied.proxy.port);
     return deniedLoopbackPorts(this.#d.config(), ports);
   }
+
+  // web_fetch（WebFetch）の deny・ask の決まり。呼ぶたびに設定を読む
+  webRules(): WebRules { return webRulesOf(this.#d.config()); }
 
   async run<T>(call: BrowserCall, fn: (api: BrowserApi) => Promise<T>): Promise<T> {
     if (!this.enabled()) throw new BrowserFailure('disabled', 'browser.disabled');
@@ -507,14 +516,16 @@ export class BrowserSession {
     if (now < this.#pausedUntil) throw new BrowserFailure('paused', 'browser.launch_paused', { minutes: String(Math.max(1, Math.ceil((this.#pausedUntil - now) / 60_000))) });
   }
 
-  // 中継の作り方。denyHosts（beat 自身の名前）はどの中継にも付け、要求のたびに設定を読む
-  async #proxy(loopback: boolean): Promise<{ proxy: EgressProxy; username: string; password: string }> {
+  // 中継の作り方。denyHosts（beat 自身の名前）はどの中継にも付け、要求のたびに設定を読む。
+  // denyRule（web_fetch の deny の決まり）は、ログイン用の窓（持ち主が自分で操作する）の中継には付けない
+  async #proxy(loopback: boolean, login = false): Promise<{ proxy: EgressProxy; username: string; password: string }> {
     const username = 'beat';
     const password = randomBytes(24).toString('hex');
     const browser = this.#d.config().tools.browser;
     const proxy = await (this.#d.startProxy ?? startEgressProxy)({
       username, password, maxBytesPerMinute: browser.limits.maxMbPerMinute * 1024 * 1024,
       denyHosts: () => selfPortsOf(this.#d.config().server).hosts,
+      ...(login ? {} : { denyRule: (host: string) => this.webRules().denied(host) }),
       ...(loopback ? { loopback: { denyPorts: () => this.loopbackDenied() } } : {}),
       ...(this.#d.log ? { log: this.#d.log } : {}),
     });
@@ -539,7 +550,7 @@ export class BrowserSession {
     const browser = this.#d.config().tools.browser;
     let proxy: EgressProxy | undefined;
     try {
-      const made = await this.#proxy(false);
+      const made = await this.#proxy(false, login);
       proxy = made.proxy;
       const options: LaunchOptions = {
         profileDir: this.#d.paths.browserProfile,
@@ -552,6 +563,8 @@ export class BrowserSession {
         actionTimeoutMs: browser.limits.actionTimeoutSec * 1000,
         // 操作の一覧への、確かめを出せない遷移の守り。一覧は遷移のたびに読む。ログイン用の窓は、持ち主が自分で操作するので守りを付けない
         sites: login ? () => [] : () => browserSitesOf(this.#d.config()),
+        // web_fetch の deny・ask の決まりを、タブの中の遷移にも当てる。ログイン用の窓には付けない
+        ...(login ? {} : { webRules: () => webRulesOf(this.#d.config()) }),
         // 送信の守り（D-8）。持ち主のブラウザは持ち主が見ている会話だけが使う。ログイン用の窓には付けない
         ...(login ? {} : { sendGuard: 'attended' as const }),
       };
@@ -612,6 +625,7 @@ export class BrowserSession {
         locale: systemLocale(),
         actionTimeoutMs: config.limits.actionTimeoutSec * 1000,
         sites: () => browserSitesOf(this.#d.config()),
+        webRules: () => webRulesOf(this.#d.config()),
         loopback: grant.loopback ? url => allowedLoopbackUrl(url, this.loopbackDenied()) : undefined,
         sendGuard: grant.attended ? 'attended' : 'unattended',
       });

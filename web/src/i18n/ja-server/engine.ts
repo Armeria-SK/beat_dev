@@ -81,6 +81,7 @@ export const engineJa = {
   'runtime.no_images': "外の実行役を通す会話では、まだ画像を渡せないので、何も送っていません。画像なしで送るか、画像を読めるモデルで新しい会話を始めてください",
   'runtime.start_failed': "外の実行役を始められませんでした: {detail}",
   'runtime.resume_failed': "外の実行役が、この会話の続きを始められませんでした: {detail}。続けるには、新しい会話を始めてください",
+  'runtime.build_unverified': "この Codex では、Build を安全に動かせるかを beat がまだ確かめていないので、Build は始めていません（{detail}）。Codex との普通の会話は使えます",
   'runtime.auth': "外の実行役が、ログインの問題を知らせてきました: {detail}",
   'runtime.rate_limit': "外の実行役が、使える量の上限を知らせてきました: {detail}",
   'runtime.process': "外の実行役が止まりました: {detail}",

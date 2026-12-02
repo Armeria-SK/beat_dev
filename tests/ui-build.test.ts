@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ApiError, type Acceptance, type AcceptanceItem, type Coverage, type PlanDoc, type Task } from '../web/src/api.ts';
+import { ApiError, type Acceptance, type AcceptanceChange, type AcceptanceItem, type Coverage, type PlanDoc, type Task } from '../web/src/api.ts';
+import { AcceptanceError } from '../src/projects/acceptance.ts';
 import { PLAN_BUTTON } from '../src/engine/workspace.ts';
 import { BuildError } from '../src/projects/build.ts';
 import { buildText } from '../src/shared/messages/build.ts';
@@ -8,7 +9,7 @@ import { domainProblem } from '../src/web/http.ts';
 import { en } from '../web/src/i18n/en.ts';
 import { t } from '../web/src/i18n/index.ts';
 import {
-  addPage, beforeBuildShown, buildAction, buildPill, buildFailure, buildRequest, changedAfterBuild, coverageCounts, coverageGroups, mergeUnreferenced, noticeAfterReload, pagingCursor, revealStep, startPaging, unreferencedCursor,
+  addPage, approveBuildFailure, beforeBuildBasis, beforeBuildShown, buildAction, buildPill, buildFailure, buildRequest, changedAfterBuild, coverageCounts, coverageGroups, mergeUnreferenced, noticeAfterReload, pagingCursor, revealStep, startPaging, unreferencedCursor,
 } from '../web/src/ui/acceptance.ts';
 
 const item = (id: string, over: Partial<AcceptanceItem> = {}): AcceptanceItem => ({
@@ -205,4 +206,61 @@ test('ui/build: Plan の欄の札は、待っている（ready）なら Queued�
 
 test('ui/build: AI への指示に入れるボタンの名前は、Plan の欄のボタンの名前と同じ（git なら Build、git でなければ Start）', () => {
   assert.deepEqual(PLAN_BUTTON, { git: en['ui.plan.build'], other: en['ui.plan.start'] });
+});
+
+const proposal = (over: Partial<AcceptanceChange> = {}): AcceptanceChange => ({ id: 'ch1', base_version: 1, ops: [], language: 'en', conversation_id: 'c1', tainted: false, status: 'pending', created_at: 9, ...over });
+const pendingAcc = (over: Partial<Acceptance> = {}): Acceptance => acc({
+  draft: false, version: 1, frozen: frozen(), unbuilt: [], items: [item('A-1', { state: 'met' }), item('A-2', { state: 'met' })],
+  proposed: { version: 2, items: [item('A-1', { state: 'met' }), item('A-2', { state: 'met', removedIn: 2 }), item('A-3', { changedIn: 2, check: { kind: 'look' }, source: { kind: 'ai_added' } })] }, ...over,
+});
+
+test('build-wait 8: 受け入れの変更が承認待ちのあいだ、主ボタンは「Approve changes and Build」（git でなければ Start）で、押すと送る案の番号を持つ', () => {
+  const a = pendingAcc();
+  assert.deepEqual(buildAction({ state: 'ready', mode: 'read', acc: a, task: null, isGit: true, change: proposal() }), { kind: 'build', label: 'ui.plan.approveBuild', disabled: false, changeId: 'ch1' });
+  assert.deepEqual(buildAction({ state: 'ready', mode: 'read', acc: a, task: null, isGit: false, change: proposal() }), { kind: 'build', label: 'ui.plan.approveStart', disabled: false, changeId: 'ch1' });
+  assert.equal(t('ui.plan.approveBuild'), 'Approve changes and Build');
+  assert.equal(t('ui.plan.approveStart'), 'Approve changes and Start');
+  assert.equal(buildAction({ state: 'ready', mode: 'read', acc: a, task: null, isGit: true }), null, '案が無ければ、作るものの無い固定済みの一覧に Build は出さない（今までどおり）');
+  assert.deepEqual(buildAction({ state: 'ready', mode: 'read', acc: a, task: task('running'), isGit: true, change: proposal() }), { kind: 'building' });
+  assert.equal(buildAction({ state: 'ready', mode: 'edit', acc: a, task: null, isGit: true, change: proposal() }), null);
+  assert.equal(buildAction({ state: 'ready', mode: 'read', acc: a, task: null, isGit: true, change: proposal(), pending: true })?.kind, 'build');
+  assert.equal((buildAction({ state: 'ready', mode: 'read', acc: a, task: null, isGit: true, change: proposal(), pending: true }) as { disabled: boolean }).disabled, true);
+});
+
+test('build-wait 8: 承認待ちでも v1 にまだ作るものがあれば、Build with this plan ではなく承認して Build を出す（v1 で走らせない）', () => {
+  const a = pendingAcc({ unbuilt: ['A-1'], items: [item('A-1'), item('A-2')], proposed: { version: 2, items: [item('A-1'), item('A-2', { changedIn: 2 })] } });
+  assert.deepEqual(buildAction({ state: 'ready', mode: 'read', acc: a, task: null, isGit: true, change: proposal() }), { kind: 'build', label: 'ui.plan.approveBuild', disabled: false, changeId: 'ch1' });
+  assert.deepEqual(buildAction({ state: 'ready', mode: 'read', acc: a, task: null, isGit: true }), { kind: 'build', label: 'ui.plan.build', disabled: false }, '案が無ければ今までどおり');
+});
+
+test('build-wait 8: 古い版に向けた案・当てられない案（proposed が無い）は承認の口にしない。外すだけで作るものが無い案は Build を出さない', () => {
+  const stale = pendingAcc({ version: 2, frozen: frozen({ version: 2 }), unbuilt: ['A-1'] });
+  assert.deepEqual(buildAction({ state: 'ready', mode: 'read', acc: stale, task: null, isGit: true, change: proposal() }), { kind: 'build', label: 'ui.plan.build', disabled: false });
+  const unapplied = pendingAcc({ proposed: null, unbuilt: ['A-1'] });
+  assert.deepEqual(buildAction({ state: 'ready', mode: 'read', acc: unapplied, task: null, isGit: true, change: proposal() }), { kind: 'build', label: 'ui.plan.build', disabled: false });
+  const removeOnly = pendingAcc({ proposed: { version: 2, items: [item('A-1', { state: 'met' }), item('A-2', { state: 'met', removedIn: 2 })] } });
+  assert.equal(buildAction({ state: 'ready', mode: 'read', acc: removeOnly, task: null, isGit: true, change: proposal() }), null);
+});
+
+test('build-wait 8: Before you build は案の版の項目で数え、「v2 · awaiting approval」を並べる。案が無い・古いときは今の一覧のまま', () => {
+  const a = pendingAcc();
+  const basis = beforeBuildBasis(a, proposal());
+  assert.equal(basis.awaiting, 2);
+  assert.deepEqual(coverageGroups(basis.acc).ai.map(i => i.id), ['A-3'], '外す A-2 は入らず、足す A-3 が入る');
+  assert.equal(t('ui.cov.awaiting', 2), 'v2 · awaiting approval');
+  assert.deepEqual(beforeBuildBasis(a, null), { acc: a, awaiting: null });
+  assert.equal(beforeBuildBasis(a, proposal({ base_version: 0 })).awaiting, null);
+  assert.equal(t('ui.plan.approveAsk', 1, 2), 'Approve these changes to the acceptance items (v1 → v2) and build with v2?');
+});
+
+test('build-wait 8: 承認して Build の失敗の見分け: acceptance.* は承認の断り（stale・not_pending・no_change は読み直し、ほかはサーバーの文）、build.* は今までの Build の知らせ', () => {
+  const accWire = (status: number, error: AcceptanceError) => new ApiError(status, domainProblem(status, 'acceptance', error).body);
+  const buildWire = (status: number, error: BuildError) => new ApiError(status, domainProblem(status, 'build', error).body);
+  assert.deepEqual(approveBuildFailure(accWire(409, new AcceptanceError('stale', { version: 2 }))), { what: 'change', failure: { kind: 'stale' } });
+  assert.deepEqual(approveBuildFailure(accWire(409, new AcceptanceError('not_pending', { status: 'rejected' }))), { what: 'change', failure: { kind: 'stale' } });
+  assert.deepEqual(approveBuildFailure(accWire(404, new AcceptanceError('no_change'))), { what: 'change', failure: { kind: 'stale' } });
+  const archived = approveBuildFailure(accWire(400, new AcceptanceError('archived')));
+  assert.equal(archived.what === 'change' && archived.failure.kind, 'failed');
+  assert.deepEqual(approveBuildFailure(buildWire(409, new BuildError('changed'))), { what: 'build', failure: { kind: 'changed' } });
+  assert.equal(approveBuildFailure(buildWire(409, new BuildError('frozen', { version: 2 }))).failure.kind, 'frozen');
 });

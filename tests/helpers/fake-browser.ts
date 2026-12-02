@@ -18,6 +18,8 @@ export interface FakeEffect {
   blocked?: number;
   // 操作が失敗する（隠れている・重なっているなど）
   fail?: 'act_failed' | 'timeout';
+  // 操作が起こした遷移を横取りが断った（本物と同じく、ページはエラーのページに残る）
+  refuse?: { reason: RouteRefusal; host: string };
 }
 
 export interface FakeRow {
@@ -71,6 +73,7 @@ export class FakePage implements PageHandle {
   #url = 'about:blank';
   #site: FakeSite | undefined;
   #refusal: RouteRefusal | undefined;
+  #refusedHost: string | undefined;
   // いまの送信の許し（permitSubmits）
   permit: SubmitPermit | undefined;
   // 数を確かめてから要素をつかむまでのあいだに呼ぶ（その隙にページが変わった、を作る）
@@ -149,10 +152,17 @@ export class FakePage implements PageHandle {
   // 同じ URL のまま新しい文書になった（再読み込み・POST の結果）
   reload(site?: FakeSite): void { if (site) this.#site = site; this.#newDocument(); }
   lastRefusal(): RouteRefusal | undefined { return this.#refusal; }
+  // そのタブで確かめた ask のホスト（本物と同じく goto の始めに消える）と、主フレームのほかの枠の URL（試験が直接決める）
+  approvedHost: string | undefined;
+  frames: string[] = [];
+  approveHost(host: string | undefined): void { this.approvedHost = host; }
+  lastRefusalHost(): string | undefined { return this.#refusedHost; }
+  frameUrls(): string[] { return [...this.frames]; }
 
   async goto(url: string, _timeoutMs: number): Promise<{ status: number | undefined }> {
     this.gotos.push(url);
     this.#refusal = undefined;
+    this.approvedHost = undefined;
     const site = this.browser.driver.sites.get(url.replace(/#.*$/u, ''));
     if (site?.gate) await site.gate;
     if (this.closed) throw new Error('page closed');
@@ -183,6 +193,12 @@ export class FakePage implements PageHandle {
     if (effect?.fail === 'act_failed') throw new BrowserFailure('act_failed', 'browser.act_failed');
     if (effect?.fail === 'timeout') throw new BrowserFailure('timeout', 'browser.timeout', { sec: 1 });
     if (effect?.mutate !== undefined) this.#site = effect.mutate;
+    if (effect?.refuse !== undefined) {
+      this.#refusal = effect.refuse.reason;
+      this.#refusedHost = effect.refuse.host;
+      this.#url = 'chrome-error://chromewebdata/';
+      this.#newDocument();
+    }
     if (effect?.navigate !== undefined) {
       this.#site = this.browser.driver.sites.get(effect.navigate);
       this.#url = effect.navigate;
@@ -205,6 +221,8 @@ export class FakePage implements PageHandle {
     if (kind === 'select' && !(row.options ?? []).includes(extra.text ?? '')) throw new BrowserFailure('act_failed', 'browser.select_no_option');
     const effect = kind === 'click' || kind === 'select' || submit ? row.effect : undefined;
     this.acts.push({ kind, role: row.role, name: row.name, nth, ...extra, permit: this.permit });
+    this.#refusal = undefined;
+    this.#refusedHost = undefined;
     return this.#apply(effect);
   }
 
@@ -232,6 +250,8 @@ export class FakePage implements PageHandle {
       throw new BrowserFailure('page_changed', 'browser.page_changed');
     }
     this.acts.push({ kind: 'press', role: '', name: key, nth: 0, permit: this.permit });
+    this.#refusal = undefined;
+    this.#refusedHost = undefined;
     return this.#apply(this.pressEffects[key]);
   }
 

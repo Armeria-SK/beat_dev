@@ -8,6 +8,7 @@
 // - 名前は、ここで 1 回だけ引く。返った番地が 1 つでも公開 IPv4 でなければ断る（混在も、IPv6 だけの名前も）。つなぐのは確かめた番地で、引き直さない（再束縛を許さない）
 // - 無通信 60 秒で切る。同時 64 本まで（超えたら 503）。1 分の通信量が上限を超えたら、新しいつなぎを 503
 // - denyHosts（beat 自身の名前。server.origins のホスト）は、どの中継でも 403
+// - denyRule（web_fetch の deny の決まりに当たるホスト）は、公開の宛先なら 403（リダイレクトの 1 歩も部品の読み込みも。context.route はリダイレクトを見ない）
 // - loopback（製品の実行の作業用の文脈の中継だけが持つ）があるときだけ、ループバックの書き方（loopback.ts。正規化したあとのホスト。名前は引かない）の宛先を、
 //   断るポート（denyPorts。要求のたびに読む）以外へ通す。平の http は方法と本文をそのまま流し、Sec-Fetch-Site / Origin で公開のページから来たものを断る。
 //   CONNECT は 200 のあと始めの要求（ループバックのページからの WebSocket の始まりだけ）を確かめてからつなぐ。https / wss（TLS）は断る。ループバックは無通信でも切らない
@@ -37,6 +38,8 @@ export interface EgressProxyOptions {
   loopback?: { denyPorts: () => ReadonlySet<number> } | undefined;
   // どの中継でも断るホスト（beat 自身の名前）。要求のたびに呼ぶ
   denyHosts?: (() => readonly string[]) | undefined;
+  // web_fetch（WebFetch）の deny の決まりに当たるホストか（公開の宛先だけ見る）。要求のたびに呼ぶ
+  denyRule?: ((host: string) => boolean) | undefined;
   // 試験用: ループバックのトンネルの始めの要求を待つ時間（既定 10 秒）
   headTimeoutMs?: number;
 }
@@ -138,6 +141,11 @@ export async function startEgressProxy(options: EgressProxyOptions): Promise<Egr
     // 末尾のドット（localhost. など）は、内向きの名前の見分けをすり抜けないよう外してから確かめる
     const host = rawHost.replace(/\.+$/u, '');
     if (!ALLOWED_PORTS.has(port)) return { ok: false, status: 403, reason: 'port' };
+    if (options.denyRule !== undefined) {
+      let ruled = true;
+      try { ruled = options.denyRule(bareHost(host)); } catch { /* 読めなければ断る */ }
+      if (ruled) return { ok: false, status: 403, reason: 'rule' };
+    }
     if (host.startsWith('[') || host.includes(':')) return { ok: false, status: 403, reason: 'ipv6' };
     if (/^[\d.]+$/u.test(host)) return isIPv4(host) && publicIPv4(host) ? { ok: true, addresses: [host] } : { ok: false, status: 403, reason: 'address' };
     if (!publicHostName(host)) return { ok: false, status: 403, reason: 'name' };
