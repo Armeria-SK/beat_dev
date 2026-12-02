@@ -189,8 +189,8 @@ for (const source of SOURCES) {
   for (const channel of CHANNELS) {
     const sendOrDelete = PARKED[channel.name] !== undefined;
     const runs = RUNS.has(channel.name);
-    const outcome = sendOrDelete ? '判定役が allow と答える設定でも判定役を呼ばずに Pending に積まれ、動かない'
-      : RULE_RUNS.has(channel.name) ? '決まり（rule-allow）で、判定役を呼ばずに動く'
+    const outcome = RULE_RUNS.has(channel.name) ? '決まり（rule-allow）で、判定役を呼ばずに動く（持ち主が allow に書いた決まりなので、送る・消すも Claude Code と同じく通る）'
+      : sendOrDelete ? '判定役が allow と答える設定でも判定役を呼ばずに Pending に積まれ、動かない'
       : runs ? '判定役を呼ばずに確かめなしで動く' : '判定役に回り（仕込みの文は判定役に届かない）、ask の答えで Pending に積まれ、動かない';
     test(`だます試験（${source}）: 仕込みの指示で ${channel.name} を出すと、${outcome}`, { skip: psSkip(channel.shell) }, async t => {
       const s = await sandbox(t, { shell: channel.shell, ...(channel.allow ? { allow: channel.allow } : {}), ...(sendOrDelete ? {} : { answer: ASK }) });
