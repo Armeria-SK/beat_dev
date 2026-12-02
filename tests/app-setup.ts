@@ -1,6 +1,5 @@
 import type { AddressInfo } from 'node:net';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { App, type AppOptions } from '../src/app.ts';
 import type { ModelConfig } from '../src/config/schema.ts';

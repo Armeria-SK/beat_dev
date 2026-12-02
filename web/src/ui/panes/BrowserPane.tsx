@@ -48,7 +48,7 @@ export function metaLine(view: BrowserView): string {
   ].join(' · ');
 }
 
-// Stop の知らせの文の鍵。タスクの実行は止めても約 20 秒で再開するので、Task 画面と同じ文で言う（backlog: Browser の欄だけが言わなかった）
+// Stop の知らせの文の鍵。タスクの実行は止めても約 20 秒で再開するので、Task 画面と同じ文で言う
 export function stopToastKeys(stopped: boolean, by: BrowserView['by']['kind']): { title: 'ui.browser.stopped' | 'ui.browser.notRunning'; body?: 'ui.task.toast.stoppedBody' } {
   if (!stopped) return { title: 'ui.browser.notRunning' };
   return by === 'task' ? { title: 'ui.browser.stopped', body: 'ui.task.toast.stoppedBody' } : { title: 'ui.browser.stopped' };
