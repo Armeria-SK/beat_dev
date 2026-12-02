@@ -36,7 +36,9 @@ export interface RuleTexts { allow?: readonly string[]; ask?: readonly string[];
 export const SHELL_TOOLS: ReadonlySet<string> = new Set(['shell_run']);
 export const READ_TOOLS: ReadonlySet<string> = new Set(['file_read', 'file_list', 'file_search', 'doc_read', 'image_view']);
 export const WRITE_TOOLS: ReadonlySet<string> = new Set(['file_write', 'file_edit', 'web_download']);
-const DOMAIN_TOOLS: ReadonlySet<string> = new Set(['web_fetch', 'browser_act']);
+// ブラウザで押す・打つ・まとめて操作する道具は、どれも browser_act(domain:…) の決まりに当たる（ページのホストで比べる）
+export const BROWSER_ACT_TOOLS: ReadonlySet<string> = new Set(['browser_act', 'browser_click', 'browser_type']);
+const DOMAIN_TOOLS: ReadonlySet<string> = new Set(['web_fetch', ...BROWSER_ACT_TOOLS]);
 
 // 書かれた道具の名前 → 当たる道具の名前の組
 const FAMILIES: ReadonlyMap<string, ReadonlySet<string>> = new Map<string, ReadonlySet<string>>([
@@ -45,7 +47,7 @@ const FAMILIES: ReadonlyMap<string, ReadonlySet<string>> = new Map<string, Reado
   ['file_write', WRITE_TOOLS], ['file_edit', WRITE_TOOLS], ['edit', WRITE_TOOLS], ['write', WRITE_TOOLS], ['multiedit', WRITE_TOOLS],
   ['web_fetch', new Set(['web_fetch'])], ['webfetch', new Set(['web_fetch'])],
   ['web_search', new Set(['web_search'])], ['websearch', new Set(['web_search'])],
-  ['browser_act', new Set(['browser_act'])],
+  ['browser_act', BROWSER_ACT_TOOLS],
 ]);
 
 const CLAUDE_NAMES = new Set(['bash', 'powershell', 'read', 'glob', 'grep', 'edit', 'write', 'multiedit', 'webfetch', 'websearch']);
@@ -281,7 +283,7 @@ export function decideByRules(set: RuleSet, facts: CallFacts, env: MatchEnv): Ru
       } else if (rule.kind === 'path') {
         if ((facts.paths ?? []).some(path => pathMatches(rule, path, env))) return { list, rule: rule.text };
       } else if ((facts.hosts ?? []).some(host => hostMatches(rule, host))) return { list, rule: rule.text };
-      else if (facts.tool === 'browser_act' && !facts.hosts?.length) unreadable ??= rule.text;
+      else if (BROWSER_ACT_TOOLS.has(facts.tool) && !facts.hosts?.length) unreadable ??= rule.text;
     }
   }
   if (unreadable !== undefined) return { list: 'ask', rule: unreadable };

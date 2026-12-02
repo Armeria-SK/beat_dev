@@ -1209,3 +1209,18 @@ test('P6 直し L4: select は、押す直前の確かめ（verify）で、<sele
   await ok.open(PICK_DEV);
   assert.equal((await ok.act([{ select: 'e1', option: 'Small' }])).output.isError, undefined, '変わらなければ選べる');
 });
+
+test('browser_click and browser_type honor browser_act domain deny and ask, and a whole-tool browser_act deny', async t => {
+  const page = 'https://pay.example.com/form';
+  for (const [list, rule] of [['deny', 'browser_act(domain:pay.example.com)'], ['ask', 'browser_act(domain:pay.example.com)'], ['deny', 'browser_act']] as const) {
+    const r = rig(t, { ownerText: [page], mutate: c => c.tools.permissions[list].push(rule) });
+    r.driver.site(page, site(page));
+    await r.open(page);
+    const click = await r.call('browser_click', { ref: 'e2' });
+    const type = await r.call('browser_type', { ref: 'e1', text: 'bob' });
+    assert.equal(click.decision, list, `${list} ${rule} click: ${click.output.content}`);
+    assert.equal(type.decision, list, `${list} ${rule} type: ${type.output.content}`);
+    assert.deepEqual(r.acts(), [], `${list} ${rule}`);
+    assert.equal(r.counts().judge, 0);
+  }
+});

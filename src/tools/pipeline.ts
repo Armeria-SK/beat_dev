@@ -30,7 +30,7 @@ import { windowsNames } from './hooks/scope.ts';
 import { worst, type Decision } from './hooks/shell-guard.ts';
 import { isCore, projectAllows, type ToolRegistry } from './registry.ts';
 import { decidesWithoutJudge } from './no-judge.ts';
-import { compileRules, decideByRules, READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS, type CallFacts, type MatchEnv, type RuleSet } from './permission-rules.ts';
+import { BROWSER_ACT_TOOLS, compileRules, decideByRules, READ_TOOLS, SHELL_TOOLS, WRITE_TOOLS, type CallFacts, type MatchEnv, type RuleSet } from './permission-rules.ts';
 import { lexShell, type ShellKind } from './hooks/shell-lex.ts';
 import { resolveShell } from './shell/runner.ts';
 import { isBrowserTool } from './browser/names.ts';
@@ -95,7 +95,7 @@ function permissionFacts(tool: ToolDef, args: unknown, first: PreCheck | undefin
   if (tool.name === 'web_fetch') {
     try { return { tool: tool.name, hosts: [new URL(String(a.url)).hostname] }; } catch { return { tool: tool.name, hosts: ['\0'] }; }
   }
-  if (tool.name === 'browser_act') {
+  if (BROWSER_ACT_TOOLS.has(tool.name)) {
     try {
       const url = ctx.services?.browser?.tabUrl(ctx.conversationId, typeof a.tab === 'string' ? a.tab : undefined);
       return { tool: tool.name, hosts: url ? [new URL(url).hostname] : [] };
@@ -483,7 +483,7 @@ export async function runToolCall(call: ToolCall, ctx: ToolContext, deps: Pipeli
     if (decision === 'ask' && refusedKeysOf(keys).length) return refuse('deny', decidedBy, toolText(language, 'pipeline.denied', { reasons: reasons.join('\n- ') }));
     // 許可の決まり（tools.permissions）: 断る段（段 1）のあとに deny → ask。allow は必ず聞くもの（OWNER の段）のあと（下の ruleAllows）
     const rules = permissionRulesOf(ctx.config);
-    const applicable = tool.name === 'browser_act' ? { ...rules, allow: rules.allow.filter(rule => rule.kind !== 'domain') } : rules;
+    const applicable = BROWSER_ACT_TOOLS.has(tool.name) ? { ...rules, allow: rules.allow.filter(rule => rule.kind !== 'domain') } : rules;
     const permission = decideByRules(applicable, permissionFacts(tool, args, first, ctx), ruleEnv(ctx));
     if (permission?.list === 'deny') return refuse('deny', RULE_DENY, toolText(language, 'pipeline.denied', { reasons: [guardText(language, 'pipeline.rule_deny', { rule: permission.rule }), ...reasons].join('\n- ') }));
     if (permission?.list === 'ask') {
