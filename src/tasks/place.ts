@@ -17,9 +17,14 @@ export type Placement =
   | { kind: 'wait' }
   | { kind: 'gone'; row: WorktreeRow };
 
+// 作業コピーで並べられない理由（family は Build の家族・子で、決まりとして本体）
+export type CopyBlock = 'off' | 'single' | 'family' | 'ran_main' | 'not_git' | 'cap';
+// 置き場を使っているタスクと、その使い方（running: 動いている・build: 開いた Build・changes: 本体で動いて開いたまま）
+export interface PlaceHold { by: Task; hold: 'running' | 'build' | 'changes'; copy: CopyBlock | null }
+
 export interface PlaceDeps {
   db: DatabaseSync;
-  tasks: Pick<TaskStore, 'get' | 'list' | 'openBuild'>;
+  tasks: Pick<TaskStore, 'get' | 'list' | 'openBuild' | 'family'>;
   projects: Pick<ProjectStore, 'get'>;
   worktrees: Pick<Worktrees, 'get' | 'createWorktree' | 'reactivate' | 'place'>;
   config: () => Pick<AppConfig, 'worker'>;
@@ -93,17 +98,29 @@ export class TaskPlaces {
     return this.mainHolder(task) !== undefined;
   }
 
-  // build-wait P7（持ち主の Q1 = A）: 同じ製品で Build が開いている間（ready・running・waiting）、本体はその Build の家族のもの。家族でないタスクにはその Build を返す
+  #openBuild(projectId: string | null): { id: string; family: string[] } | undefined {
+    const id = projectId ? this.#d.tasks.openBuild(projectId) : null;
+    return id === null ? undefined : { id, family: this.#d.tasks.family(id) };
+  }
+
+  // build-wait P7（持ち主の Q1 = A）: 同じ製品で Build が開いている間（ready・running・waiting）、本体はその Build の家族のもの。家族でないタスクにはその Build を返す。
+  // 先に本体で動いたタスク（#mainClaim）は返さない（Build のほうが待つ）
   openBuildFor(task: Task): Task | undefined {
-    if (!task.project_id) return undefined;
-    const build = this.#d.tasks.openBuild(task.project_id);
-    if (build === null) return undefined;
-    let id: string | null = task.id;
-    for (let i = 0; id && i < CHAIN_MAX; i++) {
-      if (id === build) return undefined;
-      id = this.#d.tasks.get(id)?.spawned_by ?? null;
-    }
-    return this.#d.tasks.get(build);
+    const build = this.#openBuild(task.project_id);
+    if (!build || build.family.includes(task.id) || this.#mainClaim(task)) return undefined;
+    return this.#d.tasks.get(build.id);
+  }
+
+  // 持ち主の答え（2026-12-02「Build が待つ」）: 本体で動いたことがあり（作業コピーなし）、まだ開いているタスクは本体を先に取っている
+  #mainClaim(task: Task): boolean {
+    return this.#ranBefore(task) && !this.#hadWorktree(task) && this.#onMain(task);
+  }
+
+  // Build の家族のタスクにとって、本体を先に取っている家族でないタスク（ready・waiting）
+  #claimant(task: Task): Task | undefined {
+    const build = this.#openBuild(task.project_id);
+    if (!build || !build.family.includes(task.id)) return undefined;
+    return this.#d.tasks.list({ statuses: ['ready', 'waiting'], project: task.project_id }).find(other => !build.family.includes(other.id) && !isScoutRun(other) && this.#mainClaim(other));
   }
 
   #ranBefore(task: Task): boolean {
@@ -116,28 +133,44 @@ export class TaskPlaces {
 
   // 本体が埋まっていても、新しい作業コピーで並べられるか（git の製品・Build の家族でない・まだ本体で動いていない・設定・開いた作業コピーの数）
   branchable(task: Task): boolean {
+    return this.#copyBlock(task) === null;
+  }
+
+  #copyBlock(task: Task): CopyBlock | null {
     const c = this.#d.config();
-    if (c.worker.worktrees === false || c.worker.maxParallel < 2) return false;
-    if (!task.project_id || task.spawned_by !== null || task.acceptance_items !== null) return false;
-    if (this.#ranBefore(task) && !this.#hadWorktree(task)) return false;
+    if (!task.project_id || task.spawned_by !== null || task.acceptance_items !== null) return 'family';
+    if (c.worker.worktrees === false) return 'off';
+    if (c.worker.maxParallel < 2) return 'single';
+    if (this.#ranBefore(task) && !this.#hadWorktree(task)) return 'ran_main';
     const project = this.#d.projects.get(task.project_id);
-    if (!project || folderMissing(project)) return false;
+    if (!project || folderMissing(project)) return 'not_git';
     try {
       const dotGit = lstatSync(join(project.root, '.git'), { throwIfNoEntry: false });
-      if (!dotGit || dotGit.isSymbolicLink() || !dotGit.isDirectory()) return false;
-    } catch { return false; }
+      if (!dotGit || dotGit.isSymbolicLink() || !dotGit.isDirectory()) return 'not_git';
+    } catch { return 'not_git'; }
     const open = this.#d.db.prepare(`SELECT COUNT(*) AS n FROM worktrees WHERE project_id = ? AND kind = 'task' AND state IN ${LIVE}`).get(task.project_id) as { n: number };
-    return open.n < OPEN_WORKTREES_MAX;
+    return open.n < OPEN_WORKTREES_MAX ? null : 'cap';
   }
 
   // 選べないときの、置き場を使っているタスク
   holder(task: Task): Task | undefined {
+    return this.hold(task)?.by;
+  }
+
+  hold(task: Task): PlaceHold | undefined {
     const row = this.rowOf(task.id);
     if (row && row.state !== 'branch') {
-      return this.#d.tasks.list({ statuses: ['running'], project: task.project_id }).find(other => other.id !== task.id && this.rowOf(other.id)?.id === row.id);
+      const by = this.#d.tasks.list({ statuses: ['running'], project: task.project_id }).find(other => other.id !== task.id && this.rowOf(other.id)?.id === row.id);
+      return by && { by, hold: 'running', copy: null };
     }
-    const main = this.mainHolder(task) ?? this.openBuildFor(task);
-    return main && !this.branchable(task) ? main : undefined;
+    const running = this.mainHolder(task);
+    const build = running ? undefined : this.openBuildFor(task);
+    const claimant = running || build ? undefined : this.#claimant(task);
+    const by = running ?? build ?? claimant;
+    if (!by) return undefined;
+    const copy = claimant ? 'family' : this.#copyBlock(task);
+    if (copy === null) return undefined;
+    return { by, hold: running ? 'running' : build ? 'build' : 'changes', copy };
   }
 
   // 動かす直前（claim のあと）に置き場を決める。作業コピーが要れば作る
@@ -152,7 +185,7 @@ export class TaskPlaces {
       const back = await this.#d.worktrees.reactivate(row.id);
       if (back.ok) return { kind: 'worktree', row: back.row };
     }
-    if (!this.mainBusy(task) && !this.openBuildFor(task)) return { kind: 'main' };
+    if (!this.mainBusy(task) && !this.openBuildFor(task) && !this.#claimant(task)) return { kind: 'main' };
     if (!this.branchable(task) || !task.project_id) return { kind: 'wait' };
     const project = this.#d.projects.get(task.project_id);
     if (!project) return { kind: 'wait' };

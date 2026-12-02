@@ -296,7 +296,7 @@ export interface TaskEvent { id: number; kind: string; actor: string; content: s
 export interface WorkerRun { kind: 'task' | 'review' | 'scout'; reviewKind?: 'memory' | 'skill'; taskId: string | null; runId: string; title: string }
 export type WaitReason = { kind: 'owner' } | { kind: 'off' } | { kind: 'paused' } | { kind: 'chat' } | { kind: 'budget'; at: number }
   | { kind: 'children'; ids: string[]; title: string; at: number | null }
-  | { kind: 'product'; by: string; title: string; pending: number[] } | { kind: 'slots' } | { kind: 'no_provider' };
+  | { kind: 'product'; by: string; title: string; pending: number[]; hold?: 'build' | 'changes'; copy?: 'off' | 'single' | 'ran_main' | 'not_git' | 'cap' } | { kind: 'slots' } | { kind: 'no_provider' };
 export interface WorkerStatus {
   enabled: boolean; paused: boolean;
   running: WorkerRun | null; runningAll: WorkerRun[]; maxParallel: number; nextWakeAt: number | null; runsLastHour: number; maxRunsPerHour: number;
