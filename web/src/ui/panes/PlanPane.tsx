@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import {
-  api, type Acceptance, type AcceptanceChange, type AcceptanceItem, type AcceptanceVersion, type OwnerOp, type Coverage, type Deviations, type NotDoingItem, type PlanDoc, type Task, type WaitReason,
+  api, type Acceptance, type AcceptanceChange, type AcceptanceItem, type AcceptanceVersion, type OwnerOp, type Coverage, type Deviations, type NotDoingItem, type PlanDoc, type PlanEntry, type Task, type WaitReason,
 } from '../../api.ts';
+import { STATUS_KEY } from '../../task-meta.ts';
+import { taskTone } from '../tasks-pane.ts';
 import { waitText } from '../wait.ts';
 import { newConversationId } from '../../chat-logic.ts';
 import { formatRelative } from '../../i18n/format.ts';
@@ -18,7 +20,7 @@ import { useNow } from '../hooks.ts';
 import { latestOnly } from '../latest.ts';
 import { Button, Icon, Notice, Pill } from '../parts.tsx';
 import {
-  apiDetail, canEdit, canSave, editedBy, followDoc, keptDraft, PLAN_EDITS, planDirty, planDrafts, planState, rebase, reviewButton, reviewClick, reviewSeen, saveOutcome, startDraft, typed, type PlanDraft, type ReviewSeen, type SaveOutcome,
+  apiDetail, canEdit, canSave, editedBy, followDoc, keptDraft, PLAN_EDITS, planChoices, planDirty, planDrafts, planState, rebase, reviewButton, reviewClick, reviewSeen, saveOutcome, startDraft, typed, type PlanDraft, type ReviewSeen, type SaveOutcome,
 } from '../plan.ts';
 import { RowConfirm } from '../RowConfirm.tsx';
 import { ResearchSection } from './ResearchSection.tsx';
@@ -481,10 +483,47 @@ function BeforeBuild({ productId, conversationId, acc, awaiting, coverage, secti
   );
 }
 
-export interface PlanPaneProps { productId: string; conversationId?: string | undefined; revision: string; taskRevision?: string; isGit: boolean; reveal?: boolean; onRevealed?: () => void; waits?: Record<string, WaitReason> | undefined }
-
-export function PlanPane({ productId, conversationId, revision, taskRevision = '', isGit, reveal = false, onRevealed, waits }: PlanPaneProps) {
+function EarlierPlan({ doc, onOpenTask }: { doc: PlanDoc; onOpenTask?: ((taskId: string) => void) | undefined }) {
   const t = useT();
+  const status = doc.build_status;
+  const tone = status ? taskTone({ status, check_state: null }) : undefined;
+  return (
+    <>
+      <p className="bt-meta ui-plan__sealed" data-sealed>
+        {t('ui.plan.sealed')}
+        {status && <> <Pill {...(tone ? { tone } : {})}>{t(STATUS_KEY[status])}</Pill></>}
+        {doc.build_task_id && onOpenTask && <> <Button variant="ghost" small onClick={() => onOpenTask(doc.build_task_id!)}>{t('ui.plan.openTask')}</Button></>}
+      </p>
+      {changedAfterBuild(doc) && <p className="bt-meta ui-plan__after">{t('ui.plan.changedAfterBuild')}</p>}
+      <div className="bt-doc ui-plan__doc">{doc.content && <Markdown text={doc.content} />}</div>
+    </>
+  );
+}
+
+export interface PlanPaneProps {
+  productId: string; conversationId?: string | undefined; revision: string; taskRevision?: string; isGit: boolean; reveal?: boolean; onRevealed?: () => void; waits?: Record<string, WaitReason> | undefined;
+  onOpenTask?: ((taskId: string) => void) | undefined;
+}
+
+export function PlanPane({ productId, conversationId, revision, taskRevision = '', isGit, reveal = false, onRevealed, waits, onOpenTask }: PlanPaneProps) {
+  const t = useT();
+  const [plans, setPlans] = useState<PlanEntry[] | null>(null);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [earlier, setEarlier] = useState<PlanDoc | 'failed' | null>(null);
+  useEffect(() => {
+    if (conversationId === undefined) { setPlans(null); return undefined; }
+    let live = true;
+    void api.plans(productId, conversationId).then(r => { if (live) setPlans(r.plans); }, () => { if (live) setPlans(null); });
+    return () => { live = false; };
+  }, [productId, conversationId, revision, taskRevision]);
+  const choices = planChoices(plans);
+  const viewing = choices.find(p => p.n === picked && !p.current) ?? null;
+  useEffect(() => {
+    if (viewing === null || conversationId === undefined) { setEarlier(null); return undefined; }
+    let live = true;
+    void api.planAt(productId, conversationId, viewing.n).then(r => { if (live) setEarlier(r.plan); }, () => { if (live) setEarlier('failed'); });
+    return () => { live = false; };
+  }, [productId, conversationId, viewing?.n, revision]);
   const key = conversationId === undefined ? null : PLAN_EDITS + conversationId;
   const [doc, setDoc] = useState<PlanDoc | null>(null);
   const [reviewing, setReviewing] = useState(false);
@@ -495,6 +534,7 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
   const [mode, setMode] = useState<'read' | 'edit'>(draft ? 'edit' : 'read');
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<SaveOutcome | null>(null);
+  const [started, setStarted] = useState<number | null>(null);
   const loads = useRef(latestOnly());
   const [acc, setAcc] = useState<Acceptance | null>(null);
   const [accFailed, setAccFailed] = useState(false);
@@ -644,6 +684,7 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
       setDraft(null);
       setMode('read');
       setNotice(null);
+      setStarted(r.plan.started ?? null);
       if (askAfterSave(acc)) { setAsking(true); setAskFailed(null); }
     } catch (error) {
       setNotice(saveOutcome(error));
@@ -735,10 +776,35 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
     ? { hint: editHint(acc, change), busy: accBusy, locked: access === 'locked', base: editBase(acc), onEdit: changeItems }
     : undefined;
 
+  const picker = choices.length > 0 && (
+    <select className="bt-select" aria-label={t('ui.plan.pick')} value={viewing?.n ?? choices[0]!.n} onChange={e => { const n = Number(e.target.value); setPicked(choices.find(p => p.n === n)?.current ? null : n); }}>
+      {choices.map(p => (
+        <option key={p.n} value={p.n}>
+          {p.current ? t('ui.plan.numberNow', p.n) : [t('ui.plan.number', p.n), ...(p.build_task_id ? [t('ui.plan.built')] : []), ...(p.build_status ? [t(STATUS_KEY[p.build_status])] : [])].join(' · ')}
+        </option>
+      ))}
+    </select>
+  );
+
+  if (viewing) {
+    return (
+      <div ref={rootRef} className="ui-plan">
+        <div className="bt-pane__bar">
+          <Meta doc={earlier === 'failed' ? null : earlier} writing={false} />
+          {picker}
+        </div>
+        {earlier === 'failed'
+          ? <Notice tone="fail" title={t('ui.plan.loadFailed')} />
+          : earlier && <EarlierPlan doc={earlier} onOpenTask={onOpenTask} />}
+      </div>
+    );
+  }
+
   return (
     <div ref={rootRef} className="ui-plan">
       <div className="bt-pane__bar">
         <Meta doc={doc} writing={writing} />
+        {picker}
         {!planless && <span className="bt-seg" role="group" aria-label={t('ui.plan.view')}>
           <button type="button" className="bt-seg__opt" aria-pressed={mode === 'read'} onClick={() => { if (!dirty) setDraft(null); setMode('read'); }}>{t('ui.plan.read')}</button>
           <button type="button" className="bt-seg__opt" aria-pressed={mode === 'edit'} disabled={!canEdit(state) && mode !== 'edit'} onClick={edit}>{t('ui.plan.edit')}</button>
@@ -782,6 +848,7 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
       {notice?.kind === 'changed' && <Notice tone="warn" icon="alert" title={t('ui.plan.changed')} action={{ label: t('ui.plan.reload'), run: () => void reload() }} also={{ label: t('ui.plan.discard'), run: discard }} />}
       {draft?.replaces && dirty && notice?.kind !== 'changed' && <Notice tone="warn" icon="alert" title={t('ui.plan.rebased')} action={{ label: t('ui.plan.discard'), run: discard }} />}
       {notice?.kind === 'failed' && <Notice tone="fail" title={t('ui.plan.saveFailed')} text={notice.detail ?? undefined} />}
+      {started !== null && <div role="status" data-started><Notice title={t('ui.plan.started', started)} text={t('ui.plan.startedText')} action={{ label: t('ui.close'), run: () => setStarted(null) }} /></div>}
       {planless ? (
         <div className="bt-empty ui-plan__empty">
           <h2 className="bt-empty__title">{t('ui.plan.noConversation')}</h2>

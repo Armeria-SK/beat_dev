@@ -329,6 +329,7 @@ const en = {
   'checklist.section_tainted': '(This list was written after reading text that came from elsewhere)',
   'plan.saved': 'Plan saved ({chars} characters). The owner reads it in the Plan pane; do not paste it into the conversation',
   'plan.no_store': 'The plan cannot be saved in this run',
+  'plan.started': 'This is plan {n} of this conversation: plan {previous} was built and its Build has ended, so it is kept as it was and the owner can still read it in the Plan pane',
   'language.ignored': '"{tag}" is not a language tag (like ja, en, zh-Hant), so the documents language was not saved',
   'acceptance.saved': 'Acceptance draft saved: {items} items, {notDoing} not-doing. Sources: {verified} confirmed in the conversation, {aiAdded} shown to the owner as AI added{unconfirmed}. The owner sees it in the Plan pane',
   'acceptance.no_store': 'The acceptance list cannot be saved in this run',

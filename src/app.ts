@@ -279,7 +279,10 @@ export class App {
     void this.fixes.sweepFixCopies().then(() => dropUnrecordedFixes({ db: this.db, kv: this.kv, worktrees: this.worktrees, log: this.log }))
       .catch(error => this.log(`[WARN] Could not check beat fix copies: ${(error as Error).message}`));
     this.places = new TaskPlaces({ db: this.db, tasks: this.tasks, projects: this.projects, worktrees: this.worktrees, config: () => this.config(), wantsRuntime: task => this.engine.taskWantsRuntime(task) });
-    this.plans = new PlanStore(this.kv, { projects: this.paths.projects, backups: this.paths.backups }, now, { archived: id => (this.projects.get(id)?.archived_at ?? null) !== null });
+    this.plans = new PlanStore(this.kv, { projects: this.paths.projects, backups: this.paths.backups }, now, {
+      archived: id => (this.projects.get(id)?.archived_at ?? null) !== null,
+      buildOpen: (id, taskId) => (taskId === null ? this.tasks.hasOpenBuild(id) : !['done', 'failed', 'cancelled', undefined].includes(this.tasks.get(taskId)?.status)),
+    });
     this.acceptance = new AcceptanceStore(this.db, this.paths.projects, {
       archived: id => (this.projects.get(id)?.archived_at ?? null) !== null, log: this.log, now, languages: this.projects,
     });
@@ -377,6 +380,7 @@ export class App {
     };
     this.tasks.closePending = taskId => { this.pending.withdrawTask(taskId, pendingText('en', 'withdrawn_task_finished')); };
     this.tasks.waitReasonOf = task => this.worker.waitReason(task);
+    this.tasks.sealedBuild = task => task.project_id !== null && task.created_in_conversation !== null && this.plans.sealedBuild(task.project_id, task.created_in_conversation, task.created_at);
     this.tasks.secrets = () => this.registry.secrets();
     this.tasks.stopRun = taskId => { this.kv.delete(splitKey(taskId)); return this.worker.stopTask(taskId); };
     this.tasks.deliver = (conversationId, text, fetched) => this.engine.addNote(conversationId, text, fetched);
