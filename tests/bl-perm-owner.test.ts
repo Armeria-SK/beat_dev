@@ -132,8 +132,12 @@ for (const rule of ['shell_run(git *)', 'Bash(git *)']) {
         r.judge.answer = '{"decision":"allow","reason":"fine"}';
         const out = await r.call('shell_run', { command });
         assert.equal(out.decidedBy, 'pending', `${command}: ${out.decidedBy}: ${out.output.content.slice(0, 200)}`);
-        // 知らないサブコマンド（別名 zz）は「外へ送るかもしれない」の札になる。どちらも持ち主が決める札で、判定役の札ではない
-        assert.ok(['owner', 'send'].includes(r.pending.list({ status: 'waiting' })[0]!.kind), command);
+        // 知らないサブコマンド（別名 zz）は「外へ送るかもしれない」が、何を送るか確かめられないので、積まずにモデルへ返す（build-wait 段 3）。ほかは持ち主が決める札で、判定役の札ではない
+        if (command.includes('alias.zz=!whoami zz')) {
+          assert.equal(out.decision, 'deny', command);
+          assert.match(out.output.content, /^Not run and not parked: /u, command);
+          assert.equal(r.pending.list({ status: 'waiting' }).length, 0, command);
+        } else assert.equal(r.pending.list({ status: 'waiting' })[0]!.kind, 'owner', command);
         assert.deepEqual(r.ran, [], command);
         assert.equal(r.judge.calls, 0, command);
       }

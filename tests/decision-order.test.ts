@@ -640,7 +640,9 @@ test('4-3a 順 4 の 2 つ目の否定: フックのあるリポジトリ・git 
     r.judge.answer = '{"decision":"ask","reason":"check"}';
     const pushed = await r.shell('git add -A; git push origin main');
     assert.equal(pushed.decidedBy, 'pending');
-    assert.equal(r.waiting()[0]!.kind, 'send', 'git push の部分で決まる（控えていない宛先は送る）');
+    assert.equal(pushed.decision, 'deny', 'git push の部分で決まる。ほかの文と並べた push は何を送るか確かめられないので、積まずにモデルへ返す（build-wait 段 3）');
+    assert.match(pushed.output.content, /^Not run and not parked: /u);
+    assert.equal(r.waiting().length, 0);
     assert.equal((await r.shell(WIN ? 'git commit -m "$MSG"' : 'git commit -m "$MSG"')).decidedBy, 'pending');
     for (const command of ['git rm README.md', 'git mv README.md R.md', 'git reset --hard', 'git stash']) {
       const outcome = await r.shell(command);
