@@ -19,6 +19,12 @@ process.on('exit', () => {
   process.exitCode = 1;
 });
 
+// beat のシェルの中で試験を動かすと、beat が git に付ける締めの変数（src/tools/shell/git-env.ts の prepareGitRun）が、試験が自分で動かす git にも効いてしまう。
+// 試験は自分で作った設定で git を動かすので、この試験の手続きと子のプロセスからは外す
+for (const key of Object.keys(process.env)) {
+  if (/^GIT_(?:CONFIG_(?:GLOBAL|NOSYSTEM|COUNT|KEY_\d+|VALUE_\d+)|ATTR_NOSYSTEM)$/iu.test(key)) delete process.env[key];
+}
+
 // Node の navigator.languages は OS の言語に従う。画面の説明の言語の Auto が PC ごとに変わらないよう、どの試験でも en-US にする
 Object.defineProperty(globalThis.navigator, 'languages', { configurable: true, get: () => Object.freeze(['en-US']) });
 
