@@ -222,6 +222,20 @@ test('5-2b-s 「Stop the Build」を選んで取り消したタスクを戻す�
   assert.deepEqual(open.map(row => row.question), ['Files changed?'], '同じ質問をもう一度立てる');
 });
 
+test('5-2b-s 待っている間に「Stop the Build」を答えて（自動で取り消し）戻すと、聞き直す。答えずにもう一度取り消して戻しても、開いた質問は 1 つだけ', async t => {
+  const s = await setup(t);
+  const task = s.app.tasks.create({ title: 'Guarded live', origin: 'user', actor: 'user' });
+  s.app.tasks.setWaiting(task.id, 'question', 'Files changed?');
+  const asked = s.app.questions.addGuardedStop({ projectId: null, taskId: task.id, conversationId: null, question: 'Files changed?' });
+  assert.equal((await s.json(`/api/questions/${asked.id}/answer`, 'POST', { choice: 1 })).status, 200);
+  assert.equal(s.app.tasks.get(task.id)!.status, 'cancelled', '待っている間の「止める」は自動で取り消す');
+  assert.equal(s.app.tasks.uncancel(task.id, 'user').status, 'waiting');
+  assert.equal(s.app.questions.list({ status: 'open', taskId: task.id }).length, 1);
+  s.app.tasks.finish(task.id, 'cancelled', null, 'user');
+  assert.equal(s.app.tasks.uncancel(task.id, 'user').status, 'waiting');
+  assert.equal(s.app.questions.list({ status: 'open', taskId: task.id }).length, 1, '答えずに戻しても質問は増えない');
+});
+
 function prepare(t: { after: (fn: () => void) => void }) {
   const dir = tempDir(t);
   const paths = resolvePaths(dir);

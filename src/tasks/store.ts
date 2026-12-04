@@ -610,16 +610,18 @@ export class TaskStore {
   }
 
   // 前の計画の Build（計画が次に進んだもの）で、動かし直せないか。画面が Retry を隠すのにも使う
-  isSealedBuild(task: Task): boolean {
-    return task.project_id !== null && task.acceptance_items !== null && task.spawned_by === null && !this.#db.prepare('SELECT 1 FROM task_events WHERE task_id = ? AND kind = ? LIMIT 1').get(task.id, OWNER_FIX) && this.sealedBuild?.(task) === true;
+  isSealedBuild(task: Task): boolean { return this.#isPlannedBuild(task) && this.sealedBuild?.(task) === true; }
+
+  // 製品の Build（持ち主の直しは数えない）か
+  #isPlannedBuild(task: Task): boolean {
+    return task.project_id !== null && task.acceptance_items !== null && task.spawned_by === null && !this.#db.prepare('SELECT 1 FROM task_events WHERE task_id = ? AND kind = ? LIMIT 1').get(task.id, OWNER_FIX);
   }
 
   // Build（製品の受け入れの項目を作るタスク。持ち主の直しは数えない）を動かし直すとき、同じ製品で別の Build が開いていれば断る（Build が 2 つ動かないように。startBuild と同じ決まり）
   #refuseSecondBuild(task: Task): void {
-    if (task.project_id === null || task.acceptance_items === null || task.spawned_by !== null) return;
-    if (this.#db.prepare('SELECT 1 FROM task_events WHERE task_id = ? AND kind = ? LIMIT 1').get(task.id, OWNER_FIX)) return;
-    if (this.isSealedBuild(task)) throw new TaskError('error.build_sealed');
-    if (this.openBuild(task.project_id, task.id) !== null) throw new TaskError('error.build_open');
+    if (!this.#isPlannedBuild(task)) return;
+    if (this.sealedBuild?.(task)) throw new TaskError('error.build_sealed');
+    if (this.openBuild(task.project_id!, task.id) !== null) throw new TaskError('error.build_open');
   }
 
   // 同じ予定から作られた実行で、まだ終わっていない（実行待ち・実行中・返事待ち）ものがあるか

@@ -171,7 +171,7 @@ export function FinishedItem({ task, now, busy, onRetry }: { task: Task; now: nu
         <a className="bt-row__title ui-card__link" href={routeHash({ view: 'task', id: task.id })}>{task.title}</a>
         <span className="bt-row__sub bt-meta">{[formatRelative(task.completed_at ?? task.updated_at, now), plainLine(task.result_summary, 80)].filter(Boolean).join(' · ')}</span>
       </div>
-      {task.status === 'failed' && <div className="bt-row__end"><Button small disabled={busy.has(task.id)} onClick={() => onRetry(task)}>{t('ui.task.retry')}</Button></div>}
+      {task.status === 'failed' && !task.sealed && <div className="bt-row__end"><Button small disabled={busy.has(task.id)} onClick={() => onRetry(task)}>{t('ui.task.retry')}</Button></div>}
     </li>
   );
 }
