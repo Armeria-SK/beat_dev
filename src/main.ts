@@ -16,8 +16,6 @@ async function start(): Promise<void> {
   // node src/main.ts [--data-dir <dir>]（--data-dir は環境変数 BEAT_DATA_DIR より優先）
   const { values: args } = parseArgs({ options: { 'data-dir': { type: 'string' } } });
   const dataDir = args['data-dir'] ?? process.env.BEAT_DATA_DIR;
-  const job = await enterKillOnCloseJob();
-  if (job.state === 'failed') log(`[WARN] Could not put beat in a job object: ${job.reason}`);
   loadEnvFile();
   const paths = resolvePaths(dataDir);
   mkdirSync(paths.data, { recursive: true });
@@ -28,6 +26,9 @@ async function start(): Promise<void> {
     return;
   }
   releaseOnExit(lock);
+  // 入れ物（手伝いの起動に時間がかかることがある）は錠を取ってから。2 つ目の beat は錠で、すぐ止まる
+  const job = await enterKillOnCloseJob();
+  if (job.state === 'failed') log(`[WARN] Could not put beat in a job object: ${job.reason}`);
   const app = new App({ paths, log });
   const config = app.config();
   // 待ち受けと認証は、起動したときの値（app.bootServer）で決める。起動の準備のあいだに設定ファイルが変わっても、反映は画面の「再起動する」から
