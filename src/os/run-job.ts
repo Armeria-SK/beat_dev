@@ -28,7 +28,9 @@ const HELPER_GONE = 'the job helper stopped';
 type Waiter = { child: ChildProcess; onFail: ((reason: string) => void) | undefined };
 const refuse = (waiter: Waiter, reason: string): void => { if (waiter.onFail) waiter.onFail(reason); else killTree(waiter.child); };
 
-export const READY_MS = 15_000;
+// 手伝いの用意（PowerShell の起動と Add-Type）は、ふだん 0.3 秒・CPU が混むと数秒、CI では 15 秒を超えた。遅いだけの手伝いを「作れない」にすると、
+// 直す実行が黙って始まらない。上限は、止まったままの手伝いを見つけるためだけの長さにする
+export const READY_MS = 60_000;
 const CLOSE_MS = 10_000;
 const LISTEN_MS = 4000;
 // PROCESS_SET_QUOTA | PROCESS_TERMINATE
