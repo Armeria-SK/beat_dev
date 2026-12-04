@@ -86,8 +86,10 @@ test('shell_stop: the root exited, a grandchild still holds the output pipe -> s
   await new Promise(r => setTimeout(r, 500));
   assert.ok(alive(grand));
   assert.equal(jobs.get(id)!.state, 'running', 'the grandchild keeps the pipe, so the command is still running');
+  const stopping = Date.now();
   const view = await jobs.stop(id, 'model', 'c1');
-  assert.equal(view!.orphaned, false);
+  // 落ちたときに原因を分ける: 孫がまだ生きていれば入れ物の外へ逃げていた。死んでいれば待ちが足りなかった
+  assert.equal(view!.orphaned, false, `stop took ${Date.now() - stopping} ms; grandchild alive: ${alive(grand)}`);
   assert.equal(view!.containReason, undefined, 'closing the job object on stop is not a lost container');
   assert.equal(await gone(grand), true, `grandchild ${grand} survived shell_stop`);
 });
