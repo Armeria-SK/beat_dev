@@ -5,6 +5,7 @@ import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { withGit } from '../src/mesh/folders.ts';
+import { gitSupportsConfigOverride } from '../src/tools/shell/git-env.ts';
 import { tempDir } from './helpers.ts';
 
 const gitAvailable = spawnSync('git', ['--version']).status === 0;
@@ -93,7 +94,9 @@ test('withGit: a git executable inside the product folder is refused; without it
   const head = (): Promise<unknown> => withGit(repo, dataDir, async run => { await run(['--version']); return 'ran'; });
   assert.equal(await head(), 'ran', '対照: 中に git が無ければ外の git が動く');
   // 新しい版を名乗る git を中に置く（版の確認では弾かれず、中にあることだけが理由で弾かれる）。Windows は動く git の写しを置く
-  if (process.platform === 'win32') copyFileSync(join(git(repo, ['--exec-path']).out, '..', '..', 'bin', 'git.exe'), join(repo, 'git.exe'));
-  else writeFileSync(join(repo, 'git'), '#!/bin/sh\necho git version 2.50.0\n', { mode: 0o755 });
+  const planted = join(repo, process.platform === 'win32' ? 'git.exe' : 'git');
+  if (process.platform === 'win32') copyFileSync(join(git(repo, ['--exec-path']).out, '..', '..', 'bin', 'git.exe'), planted);
+  else writeFileSync(planted, '#!/bin/sh\necho git version 2.50.0\n', { mode: 0o755 });
+  assert.equal(gitSupportsConfigOverride(planted), true, '前提: 中の git は動き、版の確認だけなら通る');
   assert.equal(await head(), undefined, '中の git は使わず、何も動かさない');
 });
