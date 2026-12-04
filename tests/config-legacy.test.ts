@@ -75,7 +75,7 @@ function bootWith(t: TestContext, raw: Record<string, any>) {
   const before = readFileSync(paths.config);
   const logs: string[] = [];
   const app = new App({ paths, databasePath: ':memory:', log: line => { logs.push(line); }, workerTimers: false, env: {} });
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   return { app, logs, unchanged: () => assert.deepEqual(readFileSync(paths.config), before) };
 }
 
@@ -214,7 +214,7 @@ test('起動のログ: 保存で古い鍵が消えたあと、手で toolMode �
   writeFileSync(paths.config, JSON.stringify(withToolMode('native')));
   const logs: string[] = [];
   const app = new App({ paths, databasePath: ':memory:', log: line => { logs.push(line); }, workerTimers: false, env: {} });
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const ignored = () => logs.filter(line => line.includes('no longer used'));
   assert.equal(ignored().length, 1, '起動で 1 行');
 
@@ -323,7 +323,7 @@ test('古い Ollama の提供元のモデルで会話を送ると、OpenAI 互�
   await new Promise<void>(resolve => web.server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${(web.server.address() as AddressInfo).port}`;
   web.setOrigins([origin]);
-  t.after(async () => { web.server.closeAllConnections(); await new Promise(r => web.server.close(r)); app.close(); });
+  t.after(async () => { web.server.closeAllConnections(); await new Promise(r => web.server.close(r)); await app.shutdown(); });
   const res = await fetch(`${origin}/api/conversations/${CONVERSATION}/messages`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify({ text: 'やあ' }) });
   assert.equal(res.status, 202);
   await settled(app, ((await res.json()) as { runId: string }).runId);

@@ -90,7 +90,7 @@ async function fixApp(t: { after: (fn: () => void) => void }, options: { check?:
   let adapter: JudgeAdapter | undefined;
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, adapterOverride: p => (adapter ??= new JudgeAdapter(p)) });
   await app.status.probeAll(app.config());
-  t.after(() => { app.worker.stop(); app.engine.stopAll(); app.close(); });
+  t.after(() => app.shutdown());
   const product = makeProduct(join(dir, 'product'));
   const project = app.projects.create({ name: 'P', root: product, rootKey: rootKeyOf(product), checkCommand: options.check ?? 'node check.js' });
   const proposal = app.tasks.create({

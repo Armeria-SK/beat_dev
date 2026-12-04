@@ -286,20 +286,20 @@ test('5-2b-s 前からある返事待ちのタスクを、起動時に 1 回 blo
     assert.equal(result!.resumedTaskId, waiting.id, '文が違っても番号で見分けて動く');
     assert.equal(second.app.tasks.get(waiting.id)!.status, 'ready');
     second.app.kv.delete('questions:legacy-waits-copied');
-  } finally { second.app.close(); }
+  } finally { await second.app.shutdown(); }
 
   const third = open(paths, databasePath);
   try {
     assert.ok(third.logs.includes('[INFO] Copied 0 task(s) waiting for an answer into Questions (answer them there)'), '印を消して 2 回目が走っても写さない');
     assert.equal(third.app.questions.list({ status: 'open' }).length, 2);
     assert.equal((third.app.db.prepare('SELECT COUNT(*) AS n FROM questions').get() as { n: number }).n, 3);
-  } finally { third.app.close(); }
+  } finally { await third.app.shutdown(); }
 
   const fourth = open(paths, databasePath);
   try {
     assert.ok(!fourth.logs.some(line => line.startsWith('[INFO] Copied')), '印があれば見もしない');
     assert.equal(fourth.app.tasks.uncancel(cancelled.id, 'user').status, 'waiting', '答えていない写しの質問を待つタスクは、戻すと返事待ち');
-  } finally { fourth.app.close(); }
+  } finally { await fourth.app.shutdown(); }
 });
 
 test('5-2b-s 写した行はいつも外を読んだ印を持つ: 外を読んだ印がタスクの実行（engine_runs）にだけあり、会話にも経過の文にも無くても', async t => {
@@ -319,7 +319,7 @@ test('5-2b-s 写した行はいつも外を読んだ印を持つ: 外を読ん�
     assert.equal(second.app.tasks.textTainted(task.id), false, '経過の文にも印が無い');
     const [row] = second.app.questions.list({ status: 'open', taskId: task.id });
     assert.equal(second.app.questions.get(row!.id)!.tainted, 1);
-  } finally { second.app.close(); }
+  } finally { await second.app.shutdown(); }
 });
 
 const taskRows = (app: App): string => JSON.stringify(app.db.prepare('SELECT * FROM tasks ORDER BY id').all());
@@ -350,7 +350,7 @@ for (const count of [0, 1, 4]) {
         assert.deepEqual(rows.map(row => [row.question, row.blocking, second.app.questions.get(row.id)!.tainted]), [[`Question ${i}?`, true, 1]]);
       }
       assert.equal((second.app.db.prepare('SELECT COUNT(*) AS n FROM questions').get() as { n: number }).n, count);
-    } finally { second.app.close(); }
+    } finally { await second.app.shutdown(); }
   });
 }
 
@@ -365,7 +365,7 @@ test('5-2b-s 見えない字だけの古い返事待ちでも起動は止まら�
   try {
     assert.ok(second.logs.includes('[INFO] Copied 1 task(s) waiting for an answer into Questions (answer them there)'), second.logs.join('\n'));
     assert.deepEqual(second.app.questions.list({ status: 'open', taskId: task.id }).map(row => row.question), ['The task is waiting for your reply.']);
-  } finally { second.app.close(); }
+  } finally { await second.app.shutdown(); }
 });
 
 test('5-2b-s 写せない行があっても、ログに書いて飛ばし、ほかの行は写す', async t => {

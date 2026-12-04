@@ -47,7 +47,7 @@ async function setup(t: { after: (fn: () => void) => void }) {
   const tools = [...builtinTools().filter(tool => tool.name !== 'checklist_write'), checklistWrite];
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, workerTimers: false, pendingWaitMs: 0, webNetwork: network, tools, adapterOverride: p => (adapter = new JudgeAdapter(p)) });
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   mkdirSync(paths.workspace, { recursive: true });
   return { app, adapter: () => adapter, paths };
 }

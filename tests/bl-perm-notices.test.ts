@@ -63,7 +63,7 @@ test('許可の移し替え: 古い tools.shell.allow が移されたときは�
   try {
     second.app.config();
     assert.equal(noticesOf(second.app).length, 1, '2 回目の起動では足さない（最初の 1 回だけ）');
-  } finally { second.app.close(); }
+  } finally { await second.app.shutdown(); }
 
   const none = await startApp(t, { configure: c => { (c.tools as unknown as Raw).shell.deny = ['git push']; } });
   none.app.config();

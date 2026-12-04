@@ -127,7 +127,7 @@ async function setup(t: { after: (fn: () => void) => void }, edit: (c: AppConfig
     adapterOverride: p => { const a = new FakeAdapter(p); adapters.set(p.id, a); return a; },
   });
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const reprobe = () => app.status.probeAll(app.config());
   let serial = 0;
   const fill = (count: number, chars = 600) => {
@@ -276,7 +276,7 @@ test('起動したばかりで確認の結果がまだ無くても、大きな�
     assert.equal(probe.status, 'ok', probe.message);
     assert.ok(probe.required <= 20_480, `必要な長さ ${probe.required} が、モデルの長さに収まる`);
     assert.ok(cold.engine.memoryBudget()! > 0, '確認が通れば、会話に入れる予算も決まる');
-  } finally { cold.close(); }
+  } finally { await cold.shutdown(); }
 });
 
 // ── 整理の振り返り ──

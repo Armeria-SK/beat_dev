@@ -33,7 +33,7 @@ test('GET /api/reviews: changes include the product memory files a review create
   let adapter!: FakeAdapter;
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, workerTimers: false, adapterOverride: p => (adapter = new FakeAdapter(p)) });
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const root = join(dir, 'product');
   mkdirSync(root);
   const real = realpathSync.native(root);

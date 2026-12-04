@@ -112,7 +112,7 @@ async function setup(t: { after: (fn: () => void | Promise<void>) => void }, opt
   await new Promise<void>(resolve => web.server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${(web.server.address() as AddressInfo).port}`;
   web.setOrigins([origin]);
-  t.after(async () => { app.worker.stop(); app.engine.stopAll(); web.server.closeAllConnections(); await new Promise(r => web.server.close(r)); app.close(); });
+  t.after(async () => { web.server.closeAllConnections(); await new Promise(r => web.server.close(r)); await app.shutdown(); });
   const json = async (path: string, method: string, body?: unknown) => {
     const res = await fetch(`${origin}${path}`, { method, headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), Origin: origin }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     return { status: res.status, body: await res.json().catch(() => ({})) as any };
@@ -520,6 +520,33 @@ test('8-6b: a stop during the check command ends the check at once', { skip: !gi
   assert.ok(Date.now() - stopped < 20_000, `the check was stopped, not waited for (${Date.now() - stopped} ms)`);
   assert.deepEqual(beatBranches(s.product), []);
   assert.deepEqual(s.events(proposal.id, 'prefix'), []);
+});
+
+test('8-6b: shutting beat down during the check command ends the check at once, and the proposal may be tried again', { skip: !gitAvailable }, async t => {
+  const s = await setup(t);
+  writeFileSync(join(s.product, 'slow.js'), 'setTimeout(() => process.exit(0), 60000);\n');
+  gitIn(s.product, 'add', 'slow.js');
+  gitIn(s.product, 'commit', '-q', '-m', 'slow check');
+  s.app.projects.update(s.project.id, { checkCommand: 'node slow.js' });
+  const proposal = s.propose();
+  const fixes = s.app.fixes;
+  const original = fixes.finishFixCopy.bind(fixes);
+  let shutting: Promise<void> | undefined;
+  fixes.finishFixCopy = async (id, options) => {
+    const timer = setTimeout(() => { shutting = s.app.shutdown(); }, 3000);
+    try { return await original(id, options); } finally { clearTimeout(timer); }
+  };
+  // DB を閉じる直前の様子を見る
+  let seen: { prefix: string[]; tried: string | undefined } | undefined;
+  const close = s.app.close.bind(s.app);
+  s.app.close = () => { seen = { prefix: s.events(proposal.id, 'prefix'), tried: s.app.kv.get(`scout:fix-tried:${proposal.id}`) }; close(); };
+  s.model().scripts.push(editFix(), reply('done'));
+  const started = Date.now();
+  await s.app.worker.tick();
+  assert.ok(shutting, 'the shutdown began while the check ran');
+  await shutting;
+  assert.ok(Date.now() - started < 20_000, `the check was stopped, not waited for (${Date.now() - started} ms)`);
+  assert.deepEqual(seen, { prefix: [], tried: undefined }, 'a shutdown is not a failed fix');
 });
 
 test('8-6b: a fix run also stops when routing.scout is emptied or owner work is ready', { skip: !gitAvailable }, async t => {

@@ -54,17 +54,17 @@ export interface ShutdownSteps {
   readonly log: (line: string) => void;
   /** 待ち受けを閉じる */
   readonly closeWeb: () => void;
-  /** 外の MCP サーバーの子のプロセスを閉じる（終わるまでを `mcpWaitMs` だけ待つ） */
-  readonly stopMcp: () => Promise<unknown>;
+  /** 動いている仕事（実行・裏のコマンド・外の MCP サーバーなど）を止めて閉じる（終わるまでを `drainWaitMs` だけ待つ） */
+  readonly drain: () => Promise<unknown>;
   readonly closeApp: () => void;
   readonly exit: (code: number) => void;
-  readonly mcpWaitMs?: number;
+  readonly drainWaitMs?: number;
   /** 設定の鍵の値そのもの。失敗の行から伏せる */
   readonly secrets?: () => readonly string[];
 }
 
 export interface Shutdown {
-  /** SIGINT / SIGTERM。1 回目は順に閉じる。2 回目からは MCP の待ちを飛ばして、すぐ app.close() を通って終わる */
+  /** SIGINT / SIGTERM。1 回目は順に閉じる。2 回目からは止める待ちを飛ばして、すぐ app.close() を通って終わる */
   signal(): void;
   /** 捕まえていない例外。終了コード 1 で、1 回目と同じ順に閉じる（すでに閉じている最中なら、待ちは飛ばさない） */
   fail(): void;
@@ -88,12 +88,12 @@ export function createShutdown(steps: ShutdownSteps): Shutdown {
 
   const begin = (): void => {
     closing = true;
-    // どの段で投げても、MCP の待ちの時計が切れるか、MCP が閉じ終わるかで finish に着く
-    const wait = new Promise<void>(resolve => { timer = setTimeout(resolve, steps.mcpWaitMs ?? 5000); });
-    log('[INFO] Shutting down…');
+    // どの段で投げても、止める待ちの時計が切れるか、止め終わるかで finish に着く（app.shutdown も自分の上限 30 秒で切るので、時計はそれより長くする）
+    const wait = new Promise<void>(resolve => { timer = setTimeout(resolve, steps.drainWaitMs ?? 35_000); });
+    log('[INFO] Shutting down… (press Ctrl+C again to stop now)');
     try { steps.closeWeb(); } catch (error) { log(`[ERROR] Failed to close the web server: ${printable(error, steps.secrets)}`); }
-    // stopMcp が同期で投げたときも、待ちが失敗した扱い（= すぐ finish）になる
-    const stopped = new Promise<unknown>(resolve => { resolve(steps.stopMcp()); });
+    // drain が同期で投げたときも、待ちが失敗した扱い（= すぐ finish）になる
+    const stopped = new Promise<unknown>(resolve => { resolve(steps.drain()); });
     void Promise.race([stopped, wait]).catch(() => undefined).finally(finish);
   };
 
@@ -101,7 +101,7 @@ export function createShutdown(steps: ShutdownSteps): Shutdown {
     signal() {
       if (!closing) { begin(); return; }
       if (finished) return;
-      log('[WARN] Shutting down now, without waiting for the external MCP servers');
+      log('[WARN] Shutting down now, without waiting for running work to stop');
       finish();
     },
     fail() {

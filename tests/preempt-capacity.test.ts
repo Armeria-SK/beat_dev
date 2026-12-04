@@ -100,7 +100,7 @@ async function setup(t: { after: (fn: () => void) => void }, options: { provider
   const events: RunEvent[] = [];
   app.bus.subscribe(e => events.push(e.event));
   t.after(() => { app.worker.stop(); app.engine.stopAll(); });
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const userTask = (title: string) => app.tasks.create({ title, origin: 'user', actor: 'user' });
   const adapter = (id = options.split ? 'cloud' : 'fake') => adapters.get(id)!;
   const pausedWarnings = (runId: string) => events.flatMap(e => (e.type === 'warning' && e.runId === runId && e.code === 'task_paused' ? [e] : []));

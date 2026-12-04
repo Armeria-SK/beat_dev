@@ -34,7 +34,7 @@ async function growthSetup(t: { after: (fn: () => void) => void }) {
   writeFileSync(paths.config, JSON.stringify(config));
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, now: () => NOV, workerTimers: false, adapterOverride: p => new FakeAdapter(p) });
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const root = join(dir, 'shop');
   mkdirSync(root, { recursive: true });
   const project = app.projects.create({ name: 'shop', root, rootKey: rootKeyOf(root), checkCommand: null });

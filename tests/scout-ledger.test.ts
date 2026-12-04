@@ -47,7 +47,7 @@ function setup(t: { after: (fn: () => void) => void }) {
   mkdirSync(paths.data, { recursive: true });
   writeFileSync(paths.config, JSON.stringify(testConfig()));
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, now: () => Date.parse('2026-11-17T03:00:00Z'), workerTimers: false });
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const project = (name: string) => {
     const root = join(dir, name);
     mkdirSync(root, { recursive: true });

@@ -165,7 +165,7 @@ test('古い設定: 起動のログに language を読み飛ばしたことを 1
   writeFileSync(paths.config, JSON.stringify({ ...testConfig(), language: 'ja' }));
   const logs: string[] = [];
   const app = new App({ paths, databasePath: ':memory:', log: line => { logs.push(line); }, workerTimers: false, env: {} });
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   assert.deepEqual(logs.filter(line => line.includes('no longer used')), ['[INFO] Ignored settings that are no longer used: language']);
 });
 

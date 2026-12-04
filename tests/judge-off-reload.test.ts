@@ -123,7 +123,7 @@ test('許可の刷新: 既定で切になったことの知らせ（health_alert
     second.app.config();
     assert.deepEqual(keyOf(second.app), [firstKey], '2 回目の起動では、新しい知らせを足さない');
     assert.equal(second.logs.filter(line => line.startsWith('[INFO] The judge is off (the default')).length, 1, 'ログは毎回 1 行');
-  } finally { second.app.close(); }
+  } finally { await second.app.shutdown(); }
 });
 
 test('J-4 読み直し: 起動し直すと、ファイルのオンに従う（起動の読み込みは持ち主が起動したときだけ）', async t => {

@@ -16,7 +16,7 @@ function setup(t: { after: (fn: () => void) => void }) {
   const clock = { now: Date.parse('2026-11-15T03:00:00Z') };
   const logs: string[] = [];
   const app = new App({ paths, databasePath: ':memory:', log: line => logs.push(line), now: () => clock.now, workerTimers: false });
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const project = (name: string, ids = ['A-1', 'A-2', 'A-3']) => {
     const root = join(dir, name);
     mkdirSync(root, { recursive: true });

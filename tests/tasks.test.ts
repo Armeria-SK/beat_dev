@@ -63,7 +63,7 @@ async function setup(t: { after: (fn: () => void) => void }, edit: (c: AppConfig
   await app.status.probeAll(app.config());
   const events: RunEvent[] = [];
   app.bus.subscribe(e => events.push(e.event));
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const userTask = (title: string, extra: Partial<Parameters<typeof app.tasks.create>[0]> = {}) =>
     app.tasks.create({ title, origin: 'user', actor: 'user', ...extra });
   return { app, adapter: () => adapter, clock, events, userTask };

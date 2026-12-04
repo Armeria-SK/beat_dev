@@ -59,7 +59,7 @@ async function start(t: { after: (fn: () => void | Promise<void>) => void }, mut
   await app.status.probeAll(app.config());
   const web = createWebServer(app);
   await web.listen();
-  t.after(() => { web.close(); app.close(); });
+  t.after(async () => { web.close(); await app.shutdown(); });
   const local = (p: number) => ({ Origin: `http://127.0.0.1:${p}` });
   // いまの待ち受け（入れ替えたあとは新しいほう）の手元から押す
   const apply = (body: unknown = {}) => { const p = (web.server.address() as AddressInfo).port; return send(p, '/api/server/apply', { method: 'POST', headers: local(p), body }); };

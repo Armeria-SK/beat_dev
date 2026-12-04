@@ -97,7 +97,7 @@ async function setup(t: { after: (fn: () => void) => void }, options: { provider
   });
   await app.status.probeAll(app.config());
   t.after(() => { app.worker.stop(); app.engine.stopAll(); });
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const userTask = (title: string) => app.tasks.create({ title, origin: 'user', actor: 'user' });
   return { app, adapter: () => adapter, clock, userTask };
 }

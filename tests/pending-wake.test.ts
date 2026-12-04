@@ -378,7 +378,7 @@ test('5-P 見回り（起動時）: 再起動で再実行の途中の行が閉�
     second.worker.start();
     second.worker.stop();
     assert.equal(second.tasks.get(id)!.status, 'ready');
-  } finally { second.close(); }
+  } finally { await second.shutdown(); }
 });
 
 test('5-P 見回りは、待ちの行が残っている承認待ちと、質問の返事待ちには触らない', async t => {

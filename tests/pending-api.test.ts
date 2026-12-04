@@ -149,7 +149,7 @@ test('起動のとき、前回動いている途中だった行を failed にす
     const after = second.pending.view(row.id)!;
     assert.equal(after.status, 'failed');
     assert.match(after.output_preview ?? '', /stopped while this was running/u);
-  } finally { second.close(); }
+  } finally { await second.shutdown(); }
 });
 
 test('GET /api/pending?status=decided&earlier=1: 今日決めた行が無くても、昨日までの分を返す', async t => {

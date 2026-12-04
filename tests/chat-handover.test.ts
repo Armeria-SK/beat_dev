@@ -48,7 +48,7 @@ async function setup(t: { after: (fn: () => void) => void }, options: { webNetwo
   await app.status.probeAll(app.config());
   const events: RunEvent[] = [];
   app.bus.subscribe(e => events.push(e.event));
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const chat = async (text: string, conversationId = 'c1') => {
     const outcome = app.engine.send(conversationId, text);
     assert.ok(outcome.ok, JSON.stringify(outcome));

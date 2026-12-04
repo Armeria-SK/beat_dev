@@ -27,7 +27,7 @@ import { FakeAdapter, JudgeAdapter, reply, tempDir, testConfig, type Script, wit
 
 const open: App[] = [];
 async function boot(t: { after: (fn: () => void) => void }, config: Record<string, unknown> | null = testConfig()) {
-  t.after(() => { for (const a of open.splice(0)) { try { a.close(); } catch { /* 閉じ済み */ } } });
+  t.after(async () => { for (const a of open.splice(0)) await a.shutdown(); });
   const root = tempDir(t);
   const paths = resolvePaths(root);
   mkdirSync(paths.workspace, { recursive: true });
@@ -380,7 +380,7 @@ async function chatApp(t: { after: (fn: () => void) => void }) {
     assert.equal(await app.worker.tick(), 'ran');
   };
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const chat = async (conversationId: string, text: string, scripts: Script[]) => {
     adapter.scripts.push(...scripts);
     const outcome = app.engine.send(conversationId, text);

@@ -519,6 +519,8 @@ test('6-0 ワーカー: git の製品の Build は、根のタスクが最初に
   assert.equal(s.app.tasks.get(child.id)?.conversation_id !== null, true, '子が動いた');
   assert.equal(s.refs(p.dir), first, '子のタスクでは取らない');
   assert.equal(s.snaps(child.id).length, 0);
+  // 子が終わった知らせで動き出した実行の終わりまで待つ（待たずに終えると、片付けのあとも実行が動き続ける）
+  await waitFor(() => s.app.engine.activeRuns().length === 0, 'the last run ended', 60_000);
 });
 
 test('6-0 ワーカー: git でない製品の Build は、経過に知らせを 1 行書いて、そのまま動く', async t => {

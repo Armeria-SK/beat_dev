@@ -64,7 +64,7 @@ export async function startApp(t: { after: (fn: () => void | Promise<void>) => v
   const port = (web.server.address() as AddressInfo).port;
   const origin = `http://127.0.0.1:${port}`;
   web.setOrigins([origin]);
-  stop = async () => { web.server.closeAllConnections(); await new Promise(r => web.server.close(r)); app.close(); };
+  stop = async () => { web.server.closeAllConnections(); await new Promise(r => web.server.close(r)); await app.shutdown(); };
   const api = (path: string, init: RequestInit = {}) => fetch(`${origin}${path}`, {
     ...init, headers: { ...(init.body ? { 'Content-Type': 'application/json' } : {}), Origin: origin, ...init.headers },
   });

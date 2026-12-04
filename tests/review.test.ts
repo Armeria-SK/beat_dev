@@ -13,6 +13,7 @@ import { resolvePaths } from '../src/paths.ts';
 import { parseSkillFile, renderSkillFile } from '../src/tools/skills/store.ts';
 import { createWebServer } from '../src/web/server.ts';
 import { FakeAdapter, reply, tempDir, type Script, testConfig, withLoad } from './helpers.ts';
+import { waitFor } from './app-setup.ts';
 
 const MIN = 60_000;
 
@@ -41,7 +42,7 @@ async function setup(t: { after: (fn: () => void) => void }, edit: (c: AppConfig
     adapterOverride: p => (adapter = new FakeAdapter(p)),
   });
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const chat = async (conversationId: string, text: string) => {
     const outcome = app.engine.send(conversationId, text);
     assert.ok(outcome.ok, JSON.stringify(outcome));
@@ -300,6 +301,28 @@ test('API: レビュー・スキル・好奇心・振り返りの記録', async 
   assert.equal(jobs.body.pending, 1);
   assert.equal(jobs.body.jobs[0].triggerLabel, 'Skill review · Manual');
   assert.equal(jobs.body.jobs[0].kind, 'skill', 'without bot memory, Review now queues only the skill review');
+});
+
+test('beat を止めたときに動いていた振り返りは、失敗にせず積み直す（次の起動でやり直す）', async t => {
+  const s = await setup(t);
+  await s.app.worker.tick();
+  s.adapter().scripts.push(reply('はい'));
+  await s.chat('c1', 'コーヒーの話');
+  s.clock.now += 6 * MIN;
+  s.app.reviews.enqueue('manual', 'manual:c1', { conversationId: 'c1', kind: 'skill' });
+  const calls = s.adapter().calls.length;
+  s.adapter().scripts.push(async function* (req) {
+    yield { type: 'text', delta: '振り返ると' };
+    await new Promise<void>((_resolve, reject) => req.signal.addEventListener('abort', () => reject(req.signal.reason), { once: true }));
+  });
+  const ticking = s.app.worker.tick();
+  await waitFor(() => s.adapter().calls.length > calls, 'the review called the model', 30_000);
+  let status: string | undefined;
+  const close = s.app.close.bind(s.app);
+  s.app.close = () => { status = s.app.reviews.list()[0]?.status; close(); };
+  await s.app.shutdown();
+  assert.equal(await ticking, 'ran');
+  assert.equal(status, 'pending');
 });
 
 test('切れた振り返りは失敗にして、見た発言の位置を進めない（次の機会にやり直す）', async t => {

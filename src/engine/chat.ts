@@ -377,6 +377,8 @@ export class ChatEngine {
   // この PC の言語（試験で差し替える）。考える役と調べる頼みが使う
   systemLanguage: () => string = systemLanguage;
   #active = new Map<string, Active>();
+  // beat を止めているところ（close のあと）。新しい実行は始めたその場で止める
+  closing = false;
   #byConversation = new Map<string, string>();
   #preempted = new Set<string>();
   // 会話の実行が止めたタスク（会話の実行が終わるとき、会話で進んだ分をこのタスクに引き継ぐ）
@@ -629,7 +631,7 @@ export class ChatEngine {
     queueMicrotask(() => {
       const d = this.#d;
       try {
-        if (this.#byConversation.has(conversationId) || this.wakeHeld?.() === true || this.#askOpen(conversationId)) return;
+        if (this.closing || this.#byConversation.has(conversationId) || this.wakeHeld?.() === true || this.#askOpen(conversationId)) return;
         const row = d.conversations.get(conversationId);
         if (!row || row.kind !== 'chat' || row.archived === 1 || this.#runtimeRoute(conversationId, row, row.model_id) !== undefined) return;
         const key = `${TASK_WAKE_KV}${conversationId}`;
@@ -754,8 +756,9 @@ export class ChatEngine {
     // 失敗・取り消しで終わったときは、新しい実行を求めた発言（モデルを替えたあと・止めたあとに送られたもの）だけが新しい実行を始め、ほかは保存だけにする
     const startAll = ended?.ok === true || queue.some(p => p.interrupt);
     const wantsRun = (p: PendingMessage) => p.held || p.afterStop;
-    const starters = startAll ? queue : queue.filter(wantsRun);
-    const saveOnly = startAll ? [] : queue.filter(p => !wantsRun(p));
+    // beat を止めているときは、どれも保存だけにする（始めても、その場で止まる）
+    const starters = this.closing ? [] : startAll ? queue : queue.filter(wantsRun);
+    const saveOnly = queue.filter(p => !starters.includes(p));
     if (saveOnly.length) this.#saveQueued(conversationId, saveOnly, endedRunId, 'stopped');
     if (starters.length && !this.#beginChat(conversationId, starters, {}).ok) this.#saveQueued(conversationId, starters, endedRunId, 'not_started');
     d.bus.publish({ type: 'pending.changed', conversationId });
@@ -1074,6 +1077,13 @@ export class ChatEngine {
 
   stopAll(): void { for (const runId of this.#active.keys()) this.stop(runId); }
 
+  // beat を止める: 動いている実行を止めて、全部終わるまで待つ。このあとに始まった実行（待っていた発言の引き取りなど）も、始めたその場で止める
+  async close(): Promise<void> {
+    this.closing = true;
+    this.stopAll();
+    while (this.#active.size) await Promise.allSettled([...this.#active.values()].map(active => active.done));
+  }
+
   wait(runId: string): Promise<EngineResult> | undefined { return this.#active.get(runId)?.done; }
   get chatting(): boolean { return [...this.#active.values()].some(a => a.kind === 'chat'); }
   activeRuns(): Array<{ runId: string; conversationId: string; kind: RunKind; mode?: PermissionMode }> {
@@ -1180,6 +1190,7 @@ export class ChatEngine {
         try { this.onRunEnd?.({ runId, conversationId, kind }); } catch (error) { this.#d.log?.(`[ERROR] onRunEnd: ${(error as Error).message}`); }
       });
     this.#active.set(runId, { runId, conversationId, kind, ...(info.taskId !== undefined ? { taskId: info.taskId } : {}), providers: info.providers, primary: info.primary, controller, done });
+    if (this.closing) this.stop(runId);
   }
 
   // 外の実行役（AR-7）。会話が実行役に結ばれているか、選んだモデルが実行役のモデルなら、提供元の鎖を通さず、実行役の道へ分ける。

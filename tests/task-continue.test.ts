@@ -76,7 +76,7 @@ async function setup(t: { after: (fn: () => void) => void }, options: { capacity
   let adapter!: FakeAdapter;
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, now: () => clock.now, workerTimers: false, tools: [...builtinTools(), bigTool as unknown as ToolDef, editTool as unknown as ToolDef, shellTool as unknown as ToolDef], adapterOverride: p => (adapter = new FakeAdapter(p)) });
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const lastRun = (kind = 'task') => app.db.prepare('SELECT * FROM engine_runs WHERE kind = ? ORDER BY rowid DESC LIMIT 1').get(kind) as { id: string; flags: string; iterations: number; ok: number; error_kind: string | null };
   const stored = (conversationId: string): ChatMessage[] => app.conversations.messages(conversationId).map(m => m.message);
   return { app, adapter: () => adapter, clock, lastRun, stored };

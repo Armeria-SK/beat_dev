@@ -199,6 +199,9 @@ export class App {
   readonly fixes: FixCopies;
   // 取り消した提案の Pre-fix のブランチの片付け（提案ごとに 1 本。画面の Reject はこれを待ってから返す）
   readonly #prefixDrops = new Map<string, Promise<void>>();
+  // 待たずに始めた片付け・保留の実行など。shutdown はこれが終わるのを待ってから DB を閉じる
+  readonly #work = new Set<Promise<unknown>>();
+  #closed = false;
   readonly #impersonation: SearchImpersonation;
   readonly mergeWatch: MergeWatch;
   readonly #mergeTimer: ReturnType<typeof setInterval> | undefined;
@@ -274,10 +277,10 @@ export class App {
     this.tasks = new TaskStore(this.db, now, () => languageOf(this.config()));
     this.projects = new ProjectStore(this.db, this.paths.projects, now);
     this.worktrees = new Worktrees({ db: this.db, paths: this.paths, config: () => this.config(), projects: this.projects, now, log: this.log });
-    void this.worktrees.sweepWorktrees().catch(error => this.log(`[WARN] Could not check beat working copies: ${(error as Error).message}`));
+    this.#keep(this.worktrees.sweepWorktrees().catch(error => this.log(`[WARN] Could not check beat working copies: ${(error as Error).message}`)));
     this.fixes = new FixCopies({ db: this.db, paths: this.paths, config: () => this.config(), projects: this.projects, worktrees: this.worktrees, now, log: this.log, secrets: () => this.registry.secrets() });
-    void this.fixes.sweepFixCopies().then(() => dropUnrecordedFixes({ db: this.db, kv: this.kv, worktrees: this.worktrees, log: this.log }))
-      .catch(error => this.log(`[WARN] Could not check beat fix copies: ${(error as Error).message}`));
+    this.#keep(this.fixes.sweepFixCopies().then(() => dropUnrecordedFixes({ db: this.db, kv: this.kv, worktrees: this.worktrees, log: this.log }))
+      .catch(error => this.log(`[WARN] Could not check beat fix copies: ${(error as Error).message}`)));
     this.places = new TaskPlaces({ db: this.db, tasks: this.tasks, projects: this.projects, worktrees: this.worktrees, config: () => this.config(), wantsRuntime: task => this.engine.taskWantsRuntime(task) });
     this.plans = new PlanStore(this.kv, { projects: this.paths.projects, backups: this.paths.backups }, now, {
       archived: id => (this.projects.get(id)?.archived_at ?? null) !== null,
@@ -326,7 +329,7 @@ export class App {
         : event.type === 'project.changed' && event.change === 'archived' ? { projectId: event.projectId }
           : event.type === 'task.changed' && TASK_ENDED.has(event.task.status) ? { taskId: event.task.id }
             : undefined;
-      if (stop) void this.background.stopWhere(stop).catch(error => this.log(`[ERROR] Failed to stop background commands: ${(error as Error).message}`));
+      if (stop) this.#keep(this.background.stopWhere(stop).catch(error => this.log(`[ERROR] Failed to stop background commands: ${(error as Error).message}`)));
       if (event.type === 'project.changed' && event.change === 'archived') {
         try { this.pending.cancelProject(event.projectId, pendingText('en', 'cancelled_project')); } catch (error) { this.log(`[ERROR] Failed to cancel the pending items of an archived product: ${(error as Error).message}`); }
       }
@@ -711,8 +714,8 @@ export class App {
   }
 
   replayPending(row: PendingRow, options: { reply?: boolean } = {}): void {
-    if (row.kind === 'runtime') { void this.#answerRuntime(row, options.reply === true); return; }
-    void replayAction(row, this.#replayDeps()).catch(error => this.log(`[ERROR] Failed to run pending item #${row.id}: ${(error as Error).message}`));
+    if (row.kind === 'runtime') { this.#keep(this.#answerRuntime(row, options.reply === true)); return; }
+    this.#keep(replayAction(row, this.#replayDeps()).catch(error => this.log(`[ERROR] Failed to run pending item #${row.id}: ${(error as Error).message}`)));
   }
 
   // 実行役の承認の求め: beat は何も動かさず、持ち主の答えを実行役へ返すだけ。返せなければ（実行役がもういない）「古くなった」で閉じる
@@ -753,12 +756,43 @@ export class App {
     const drop = dropRejectedPrefix({ db: this.db, tasks: this.tasks, worktrees: this.worktrees, language: languageOf(this.config()), log: this.log }, proposalId)
       .catch(error => this.log(`[WARN] Could not remove a rejected pre-fix branch: ${(error as Error).message}`))
       .finally(() => this.#prefixDrops.delete(proposalId));
-    this.#prefixDrops.set(proposalId, drop);
+    this.#prefixDrops.set(proposalId, this.#keep(drop));
     return drop;
   }
 
+  #keep<T>(work: Promise<T>): Promise<T> {
+    this.#work.add(work);
+    void work.finally(() => this.#work.delete(work));
+    return work;
+  }
+
+  // beat を止める（試験の片付けも）。新しい仕事を止め、動いている実行・裏のコマンド・手伝いのプロセスを止めて、終わるのを待ってから close で DB を閉じる。
+  // 止まりきらないものがあっても、ms で待ちを切って閉じる（close だけだと、まだ動いている実行が閉じた DB に書きに行く）
+  async shutdown(ms = 30_000): Promise<void> {
+    if (this.#closed) return;
+    clearInterval(this.#mergeTimer);
+    this.#replayStop.abort();
+    this.worker.stop();
+    // 待たせている発言は、止めた実行が終わるときに、その返事のあとへ順に保存される（先に保存すると、止めた返事が発言より後ろに並ぶ）
+    const stopping = [this.engine.close(), this.worker.idle(), this.research.close(), this.background.stopAll(), this.mcp.stop(), this.browser.close(), this.#impersonation.close(), this.#processes.closeAll()];
+    const drained = (async () => {
+      await Promise.allSettled(stopping);
+      // 止めている間に始まった実行・足された片付け（終わったタスクの裏のコマンドを止めるなど）も、なくなるまで待つ
+      while (this.#work.size || this.engine.activeRuns().length) await Promise.allSettled([this.engine.close(), ...this.#work]);
+      return false;
+    })();
+    let timer: NodeJS.Timeout | undefined;
+    const late = await Promise.race([drained, new Promise<boolean>(resolve => { timer = setTimeout(resolve, ms, true); })]);
+    clearTimeout(timer);
+    if (late) this.log(`[WARN] Some work had not stopped ${ms / 1000} s after shutting down began; closing anyway`);
+    this.close();
+  }
+
+  // 待たずに閉じる（2 回目の Ctrl+C など）。shutdown のあとに呼んでも何もしない
   close(): void {
-    if (this.#mergeTimer) clearInterval(this.#mergeTimer);
+    if (this.#closed) return;
+    this.#closed = true;
+    clearInterval(this.#mergeTimer);
     this.#gitNoticeOff();
     this.#replayStop.abort();
     this.runtimeApprovals.close();
@@ -769,7 +803,7 @@ export class App {
     this.folderDialog.stop();
     this.worker.stop();
     this.engine.saveQueued();
-    this.research.close();
+    void this.research.close();
     this.engine.stopAll();
     void this.#processes.closeAll().catch(() => undefined);
     this.db.close();

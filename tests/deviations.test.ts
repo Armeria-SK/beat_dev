@@ -50,7 +50,7 @@ async function setup(t: { after: (fn: () => void) => void }) {
   let adapter!: FakeAdapter;
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, now: () => Date.parse('2026-11-14T03:00:00Z'), workerTimers: false, adapterOverride: p => (adapter = new FakeAdapter(p)) });
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const project = (name: string) => {
     const root = join(dir, name);
     mkdirSync(root, { recursive: true });

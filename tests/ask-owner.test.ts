@@ -197,7 +197,7 @@ test('after a restart (new App over the same database) the answer starts a norma
     assert.equal(run.ok, 1);
     const roles = second.adapter().calls.at(-1)!.messages.slice(-3).map(m => m.role);
     assert.deepEqual(roles, ['assistant', 'tool', 'user']);
-  } finally { second.app.close(); }
+  } finally { await second.app.shutdown(); }
 });
 
 test('the conversation API returns a large ask_owner input whole (the card parses it)', async t => {
