@@ -107,6 +107,28 @@ test('ui/Kanban（DOM）: 確かめ待ちのタスクは Awaiting check の列�
   assert.ok(container.querySelector('[data-col="done"] .bt-card'), 'Done へ移る');
 });
 
+test('ui/Kanban（DOM）(gate-timeout): 時間切れで確かめ待ちになった項目は、カードに「failed」でなく上限の秒数つきの時間切れの行で出る', async () => {
+  narrow(false);
+  const items = [
+    ITEMS[0]!,
+    item('A-2', { result: 'The slow suite passes', state: 'unverified', check: { kind: 'command', command: 'node slow.js' }, evidence: [{ tool: 'shell_run', command: 'node slow.js', timedOut: true, seconds: 120, at: 1 }] }),
+  ];
+  const waiting = awaiting({ items: { owned: 2, met: 1, remaining: ['A-2'] } });
+  serve(path => {
+    if (path === '/api/tasks') return { active: [], finished: [waiting] };
+    if (path === '/api/tasks/finished?limit=20') return { tasks: [waiting], next: null, total: 1 };
+    if (path === '/api/runs?limit=500') return { runs: [], total: 0, judged: {} };
+    if (path === `/api/projects/${PRODUCT}/acceptance`) return { acceptance: acceptance(items) };
+    return undefined;
+  });
+  const { container } = await render(createElement(Kanban, { conversations: [], drafts: [], checklists: new Map(), revision: 0, projects: [project], pendingByTask: new Map(), questionsByTask: new Map() }));
+  await settle();
+  const row = container.querySelector('[data-col="check"] .bt-card [data-item="A-2"]');
+  assert.ok(row, '時間切れの項目が Awaiting check のカードにある');
+  assert.match(row.textContent!, /node slow.js · stopped at the 120 s limit, could not be checked in time/u);
+  assert.doesNotMatch(row.textContent!, /failed|passed/u);
+});
+
 test('ui/Kanban（DOM）: 狭い幅の列のタブは Proposed・Awaiting check・In progress・Approved・Done の順（待つものが先）', async () => {
   narrow(true);
   serve(path => {

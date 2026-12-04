@@ -170,8 +170,10 @@ function changedAt(acceptance: AcceptanceStore, projectId: string): (entry: Acce
   return entry => since.get(entry.changedIn ?? first) ?? 0;
 }
 
-const outcomeOf = (run: ToolRunResult): 'met' | 'held' | 'failed' =>
-  run.decision === 'allow' && !run.output.isError ? 'met' : run.decidedBy === 'pending' || run.gate?.by === 'pending' ? 'held' : 'failed';
+const outcomeOf = (run: ToolRunResult): 'met' | 'held' | 'timed_out' | 'failed' =>
+  run.decision === 'allow' && !run.output.isError ? 'met'
+    : run.decidedBy === 'pending' || run.gate?.by === 'pending' ? 'held'
+      : run.decision === 'allow' && run.output.timedOut === true ? 'timed_out' : 'failed';
 
 const tailOf = (text: string): string => {
   const clean = plainBlock(redactSecrets(plainBlock(text.replace(/\n\[E-\d+\]$/u, ''), Infinity)), Infinity).trimEnd();
@@ -270,14 +272,18 @@ export async function runGate(ctx: ToolContext, task: Task, input: readonly Gate
     } else if (result === 'held') {
       marks.push({ id: entry.id, state: 'unverified', evidence: [{ tool: 'shell_run', command: shown, held: 'pending', ...(run.gate?.by === 'pending' ? { pending: run.gate.id } : {}), at }] });
       lines.push(t('state_held', { id: entry.id }));
+    } else if (result === 'timed_out') {
+      const seconds = itemCommandSeconds(ctx.config);
+      const before = list.states[entry.id];
+      const failed = before?.evidence.find((e): e is { output?: unknown; at?: unknown } => e !== null && typeof e === 'object' && (e as { tool?: unknown }).tool === 'shell_run' && (e as { ok?: unknown }).ok === false);
+      const failedBefore = failed ? { failedBefore: { ...(typeof failed.output === 'string' && failed.output ? { output: failed.output } : {}), at: failed.at } } : {};
+      marks.push({ id: entry.id, state: 'unverified', evidence: [{ tool: 'shell_run', command: shown, timedOut: true, seconds, ...failedBefore, at }] });
+      lines.push(t('state_timed_out', { id: entry.id, seconds }));
     } else {
       const tail = tailOf(tainted && command ? run.output.content.split(command).join(t('command_hidden')) : run.output.content);
       marks.push({ id: entry.id, state: 'open', evidence: [{ tool: 'shell_run', command: shown, ok: false, output: tail, at }] });
       failedIds.push(entry.id);
-      const commandShown = tainted ? t('command_hidden') : shown;
-      failures.push(run.output.timedOut === true
-        ? t('command_timed_out', { id: entry.id, seconds: itemCommandSeconds(ctx.config), command: commandShown })
-        : t('command_failed', { id: entry.id, outcome: run.decision === 'allow' ? 'it exited with an error' : `${run.decision} by ${run.decidedBy}`, command: commandShown }), ...(tail ? [t('command_output', { tail })] : []));
+      failures.push(t('command_failed', { id: entry.id, outcome: run.decision === 'allow' ? 'it exited with an error' : `${run.decision} by ${run.decidedBy}`, command: tainted ? t('command_hidden') : shown }), ...(tail ? [t('command_output', { tail })] : []));
     }
   }
 

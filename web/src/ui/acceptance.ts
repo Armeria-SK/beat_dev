@@ -70,8 +70,12 @@ export function evidenceLines(evidence: readonly unknown[], { short = false }: {
     if (notDone) out.push({ text: t('ui.ev.notDone', notDone) });
     else if (closed) out.push({ text: closed });
     else if (command) {
-      const line = e.held === 'pending' ? t('ui.ev.held', command) : t(e.ok === true ? 'ui.ev.passed' : 'ui.ev.failed', command);
-      const output = text(e.output);
+      const before = e.timedOut === true && e.failedBefore && typeof e.failedBefore === 'object' ? e.failedBefore as Record<string, unknown> : null;
+      const stopped = e.timedOut !== true ? null : typeof e.seconds === 'number' ? t('ui.ev.timedOut', command, e.seconds) : t('ui.ev.timedOutNoLimit', command);
+      const line = e.held === 'pending' ? t('ui.ev.held', command)
+        : stopped !== null ? (before ? t('ui.ev.failedBefore', stopped) : stopped)
+          : t(e.ok === true ? 'ui.ev.passed' : 'ui.ev.failed', command);
+      const output = text(before && e.held !== 'pending' ? before.output : e.output);
       out.push(output ? { text: line, output } : { text: line });
     } else if (text(e.tag) && text(e.tool)) out.push({ text: [e.tag, e.tool, short && text(e.input) ? inputSummary(text(e.input)!) : text(e.input)].filter(Boolean).join(' · ') });
   }

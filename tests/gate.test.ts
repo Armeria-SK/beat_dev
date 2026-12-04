@@ -936,16 +936,138 @@ test('build-wait P4: コマンドの項目に not_done を渡すと、無視し�
   assert.equal(s.app.tasks.get(passing.id)!.status, 'done');
 });
 
-test('build-wait P4: 項目のコマンドが 1 回の上限で切れたら「command failed」でなく、上限の秒数で切れたと名指しする', async t => {
-  const s = await setup(t, c => { c.tools.shell.timeoutSec = 4; });
-  const p = s.product('shop', [{ result: 'Tests pass', check: command('node slow.js') }, { result: 'Lists files', check: command(FAIL) }]);
-  writeFileSync(join(p.root, 'slow.js'), 'setTimeout(() => undefined, 20_000);');
+const SLOW = 'node slow.js';
+const slowFile = (root: string) => writeFileSync(join(root, 'slow.js'), "require('fs').appendFileSync('runs.log', 'slow\\n'); setTimeout(() => undefined, 120_000);");
+// 上限は 2 通り: 速いコマンドも動かす試験は、PC が重くても速いコマンドが切られないよう長め。遅いコマンドだけの試験は短め（遅いコマンドは止められるまで終わらない）
+const ROOMY = 15;
+const SHORT = 2;
+// 門が動かしたコマンドを、動かした順に（スクリプトが書く runs.log と違い、コマンドの立ち上がりの速さによらない）
+const shellRuns = (s: Awaited<ReturnType<typeof setup>>) => (s.app.db.prepare("SELECT input FROM tool_calls WHERE tool = 'shell_run' ORDER BY rowid").all() as Array<{ input: string }>).map(row => (JSON.parse(row.input) as { command: string }).command);
+const failedQuestions = (s: Awaited<ReturnType<typeof setup>>, taskId: string) => (s.app.db.prepare("SELECT COUNT(*) AS n FROM questions WHERE task_id = ? AND kind = 'check_failed'").get(taskId) as { n: number }).n;
+
+test('gate-timeout T1: 項目のコマンドが 1 回の上限で切れたら失敗に数えず unverified（時間切れと名指し）。ほかが通れば done + awaiting', { timeout: 120_000 }, async t => {
+  const s = await setup(t, c => { c.tools.shell.timeoutSec = ROOMY; });
+  const p = s.product('shop', [{ result: 'Tests pass', check: command(SLOW) }, { result: 'Lists files', check: command(PASS) }]);
+  slowFile(p.root);
   const task = s.task(p.id, ['A-1', 'A-2']);
-  await s.run(task.id, [done(), reply('stop')]);
-  const refused = lastText(s.toolTexts(task.id), 'task_complete');
-  assert.equal(refused.isError, true, refused.text);
-  assert.match(refused.text, /A-1: its command was stopped at the 4 s limit for one command, before it finished\. Command: node slow\.js\./u);
-  assert.doesNotMatch(refused.text, /A-1: its command failed/u);
-  assert.match(refused.text, /A-2: its command failed \(it exited with an error\)/u, 'ほかの失敗は今までどおり');
-  assert.deepEqual(s.states(p.id), { 'A-1': 'open', 'A-2': 'open' });
+  await s.run(task.id, [done()]);
+  const result = lastText(s.toolTexts(task.id), 'task_complete');
+  assert.equal(result.isError, false, result.text);
+  assert.match(result.text, /A-1 unverified: its command was stopped at the 15 s limit for one command, before it finished/u);
+  assert.match(result.text, /A-2 met \(its command passed\)/u);
+  assert.doesNotMatch(result.text, /its command failed/u);
+  assert.deepEqual(s.states(p.id), { 'A-1': 'unverified', 'A-2': 'met' }, '時間切れは済にならない');
+  const after = s.app.tasks.get(task.id)!;
+  assert.equal(after.status, 'done');
+  assert.equal(after.check_state, 'awaiting');
+  assert.equal(s.events(task.id, 'item_check_failed').length, 0);
+  assert.deepEqual(shellRuns(s), [SLOW, PASS]);
+});
+
+test('gate-timeout T2: 時間切れの項目だけの Build は failed にならず、check_failed の質問も出ない', { timeout: 60_000 }, async t => {
+  const s = await setup(t, c => { c.tools.shell.timeoutSec = SHORT; });
+  const p = s.product('shop', [{ result: 'Tests pass', check: command(SLOW) }]);
+  slowFile(p.root);
+  const task = s.task(p.id, ['A-1']);
+  await s.run(task.id, [done()]);
+  const after = s.app.tasks.get(task.id)!;
+  assert.deepEqual([after.status, after.check_state], ['done', 'awaiting']);
+  assert.equal(failedQuestions(s, task.id), 0);
+  assert.equal(s.events(task.id, 'item_check_failed').length, 0);
+  assert.deepEqual(shellRuns(s), [SLOW], '上限まで待つのは 1 回だけ');
+});
+
+test('gate-timeout T3: 時間切れ 1 つ + 本当に落ちる 1 つ。落ちた項目だけ失敗に数え、遅いコマンドは動かし直さない。3 回落ちれば今までどおり failed', { timeout: 180_000 }, async t => {
+  const s = await setup(t, c => { c.tools.shell.timeoutSec = ROOMY; });
+  const p = s.product('shop', [{ result: 'Tests pass', check: command(SLOW) }, { result: 'Lists files', check: command(FAIL) }]);
+  slowFile(p.root);
+  const task = s.task(p.id, ['A-1', 'A-2']);
+  await s.run(task.id, [done(), done(), done()]);
+  const texts = s.toolTexts(task.id).filter(m => m.text.startsWith('[task_complete]'));
+  assert.equal(texts.length, 3);
+  assert.equal(texts[0]!.isError, true, texts[0]!.text);
+  assert.match(texts[0]!.text, /A-2: its command failed \(it exited with an error\)/u);
+  assert.doesNotMatch(texts[0]!.text, /A-1: its command failed/u);
+  assert.deepEqual(s.states(p.id), { 'A-1': 'unverified', 'A-2': 'open' });
+  assert.deepEqual(shellRuns(s), [SLOW, FAIL, FAIL, FAIL], '2 回め・3 回めは遅いコマンドを動かさない');
+  const failed = s.events(task.id, 'item_check_failed');
+  assert.equal(failed.length, 3);
+  assert.ok(failed.every(e => /in a row\): A-2\n/u.test(e.content!)), '失敗に数えるのは落ちた項目だけ');
+  assert.equal(s.app.tasks.get(task.id)!.status, 'failed');
+  assert.equal(failedQuestions(s, task.id), 1);
+});
+
+test('gate-timeout T4: 時間切れの証拠は timedOut と上限の秒数で、ok は無い。門の名で済になっていない', { timeout: 60_000 }, async t => {
+  const s = await setup(t, c => { c.tools.shell.timeoutSec = SHORT; });
+  const p = s.product('shop', [{ result: 'Tests pass', check: command(SLOW) }]);
+  slowFile(p.root);
+  const task = s.task(p.id, ['A-1']);
+  await s.run(task.id, [done()]);
+  const mark = s.app.acceptance.itemStates(p.id)['A-1']!;
+  const copy = mark.evidence[0] as { at: number };
+  assert.deepEqual(mark.evidence, [{ tool: 'shell_run', command: SLOW, timedOut: true, seconds: SHORT, at: copy.at }]);
+  assert.ok(!('ok' in copy));
+  assert.deepEqual([mark.state, mark.by, mark.taskId], ['unverified', 'gate', task.id]);
+});
+
+test('gate-timeout T5: 時間切れで確かめ待ちになった項目を「まだ足りない」にした直しのタスクは、そのコマンドを動かし直す', { timeout: 60_000 }, async t => {
+  const s = await setup(t, c => { c.tools.shell.timeoutSec = SHORT; });
+  const api = await s.serve();
+  const p = s.product('shop', [{ result: 'Tests pass', check: command(SLOW) }]);
+  slowFile(p.root);
+  const task = s.task(p.id, ['A-1']);
+  await s.run(task.id, [done()]);
+  assert.equal(s.app.tasks.get(task.id)!.check_state, 'awaiting');
+  const short = await api(`/api/tasks/${task.id}/items/A-1/check`, 'POST', { result: 'insufficient', version: 1 });
+  assert.equal(short.status, 200, JSON.stringify(short.body));
+  const fix = short.body.fix.id as string;
+  await s.run(fix, [done()]);
+  assert.deepEqual(shellRuns(s), [SLOW, SLOW]);
+  assert.equal(s.app.acceptance.itemStates(p.id)['A-1']!.taskId, fix);
+  assert.equal(s.states(p.id)['A-1'], 'unverified');
+});
+
+test('gate-timeout T6: このタスクの中で本当に落ちたあとに時間切れになった項目は、時間切れの証拠に前の失敗（出力つき）を残す。済にはならない', { timeout: 120_000 }, async t => {
+  const s = await setup(t, c => { c.tools.shell.timeoutSec = ROOMY; });
+  const FLAKY = 'node flaky.js';
+  const p = s.product('shop', [{ result: 'Tests pass', check: command(FLAKY) }]);
+  writeFileSync(join(p.root, 'flaky.js'), "const fs = require('fs'); if (!fs.existsSync('once')) { fs.writeFileSync('once', ''); console.log('1 test failed'); process.exit(1); } setTimeout(() => undefined, 120_000);");
+  const task = s.task(p.id, ['A-1']);
+  await s.run(task.id, [done(), done()]);
+  const texts = s.toolTexts(task.id).filter(m => m.text.startsWith('[task_complete]'));
+  assert.equal(texts.length, 2);
+  assert.equal(texts[0]!.isError, true, texts[0]!.text);
+  assert.match(texts[0]!.text, /A-1: its command failed \(it exited with an error\)/u);
+  assert.equal(texts[1]!.isError, false, texts[1]!.text);
+  assert.deepEqual(shellRuns(s), [FLAKY, FLAKY]);
+  const mark = s.app.acceptance.itemStates(p.id)['A-1']!;
+  const copy = mark.evidence[0] as { at: number; failedBefore?: { output: string; at: number } };
+  assert.match(copy.failedBefore?.output ?? '', /1 test failed/u, JSON.stringify(mark.evidence));
+  assert.deepEqual(mark.evidence, [{ tool: 'shell_run', command: FLAKY, timedOut: true, seconds: ROOMY, failedBefore: { output: copy.failedBefore!.output, at: copy.failedBefore!.at }, at: copy.at }]);
+  assert.ok(copy.failedBefore!.at <= copy.at);
+  assert.deepEqual([mark.state, mark.by, mark.taskId], ['unverified', 'gate', task.id]);
+  const after = s.app.tasks.get(task.id)!;
+  assert.deepEqual([after.status, after.check_state], ['done', 'awaiting']);
+  assert.equal(s.events(task.id, 'item_check_failed').length, 1, '前の失敗は失敗に数えたまま');
+});
+
+test('gate-timeout T7: 親のタスクで本当に落ちた項目が、それを受け持つ子のタスクで時間切れになっても、前の失敗を証拠に残す', { timeout: 120_000 }, async t => {
+  const s = await setup(t, c => { c.tools.shell.timeoutSec = ROOMY; });
+  const FLAKY = 'node flaky.js';
+  const p = s.product('shop', [{ result: 'Tests pass', check: command(FLAKY) }]);
+  writeFileSync(join(p.root, 'flaky.js'), "const fs = require('fs'); if (!fs.existsSync('once')) { fs.writeFileSync('once', ''); console.log('1 test failed'); process.exit(1); } setTimeout(() => undefined, 120_000);");
+  const parent = s.task(p.id, ['A-1']);
+  await s.run(parent.id, [done(), toolCall('task_create', { title: 'child', body: 'do A-1', items: ['A-1'] })]);
+  assert.equal(lastText(s.toolTexts(parent.id), 'task_complete').isError, true);
+  const failedMark = s.app.acceptance.itemStates(p.id)['A-1']!;
+  assert.deepEqual([failedMark.state, failedMark.taskId], ['open', parent.id]);
+  const child = s.app.db.prepare('SELECT id FROM tasks WHERE spawned_by = ?').get(parent.id) as { id: string };
+  await s.run(child.id, [done()]);
+  assert.equal(lastText(s.toolTexts(child.id), 'task_complete').isError, false);
+  assert.deepEqual(shellRuns(s), [FLAKY, FLAKY]);
+  const mark = s.app.acceptance.itemStates(p.id)['A-1']!;
+  assert.deepEqual([mark.state, mark.by, mark.taskId], ['unverified', 'gate', child.id]);
+  const copy = mark.evidence[0] as { timedOut?: boolean; failedBefore?: { output?: string } };
+  assert.equal(copy.timedOut, true);
+  assert.match(copy.failedBefore?.output ?? '', /1 test failed/u, JSON.stringify(mark.evidence));
 });
