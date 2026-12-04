@@ -24,7 +24,7 @@ test('PC の道具の確かめ: 入っていない道具は 3 秒以内に missi
   assert.equal(calls.length, 0);
 });
 
-test('PC の道具の確かめ: WindowsApps の別名（Store の python）はパスで見分けて alias とし、動かさない', async t => {
+test('PC の道具の確かめ: WindowsApps の別名（Store の python）は、動かしても Python の版が出なければ alias とする（本物かの判定は次の試験）', async t => {
   const root = tempDir(t);
   const apps = join(root, 'Microsoft', 'WindowsApps');
   mkdirSync(apps, { recursive: true });
@@ -33,7 +33,24 @@ test('PC の道具の確かめ: WindowsApps の別名（Store の python）は�
   const [python] = await checkToolchain(['python'], { platform: 'win32', env: { Path: apps, PATHEXT: '.COM;.EXE' }, run });
   assert.equal(python!.state, 'alias');
   assert.equal(python!.path, join(apps, 'python.exe'));
-  assert.equal(calls.length, 0);
+  assert.equal(calls.length, 1);
+});
+
+test('PC の道具の確かめ: WindowsApps の python は --version を動かし、Python の版が返れば本物の Store 版として installed、動かない・版が出ない（本物でない別名）なら alias。python 以外の別名は動かさない', async t => {
+  const dir = tempDir(t);
+  const apps = join(dir, 'Microsoft', 'WindowsApps');
+  mkdirSync(apps, { recursive: true });
+  for (const name of ['python', 'ruby']) writeFileSync(join(apps, `${name}.exe`), '');
+  const env = { Path: apps, PATHEXT: '.EXE' };
+  const calls: string[] = [];
+  const real: VersionRunner = async file => { calls.push(file); return 'Python 3.12.1'; };
+  const [python, ruby] = await checkToolchain(['python', 'ruby'], { platform: 'win32', env, run: real });
+  assert.deepEqual([python!.state, python!.version, ruby!.state], ['installed', 'Python 3.12.1', 'alias']);
+  assert.deepEqual(calls, [join(apps, 'python.exe')]);
+  const stub: VersionRunner = async () => { throw Object.assign(new Error('Python was not found'), { code: 49 }); };
+  assert.equal((await checkToolchain(['python'], { platform: 'win32', env, run: stub }))[0]!.state, 'alias');
+  const noise: VersionRunner = async () => 'Python was not found; run without arguments to install from the Microsoft Store';
+  assert.equal((await checkToolchain(['python'], { platform: 'win32', env, run: noise }))[0]!.state, 'alias');
 });
 
 test('PC の道具の確かめ: 見つけた .exe は シェルなし・3 秒・--version で動かし、最初の行を版にする。.cmd は動かさず found', async t => {
@@ -82,7 +99,7 @@ test('PC の道具の確かめ: 今のフォルダも相対のフォルダも探
   assert.equal(calls.length, 0);
 });
 
-test('PC の道具の確かめ: リンクの先が WindowsApps の下なら（8.3 の名前などでパスに出なくても）alias とし、動かさない。ほかの先のリンクは動かす', async t => {
+test('PC の道具の確かめ: リンクの先が WindowsApps の下なら（8.3 の名前などでパスに出なくても）alias とし（python は版を確かめに動かすが、版が出なければ alias のまま）、ほかの先のリンクは動かす', async t => {
   const dir = tempDir(t);
   writeFileSync(join(dir, 'python.exe'), '');
   writeFileSync(join(dir, 'ruby.exe'), '');
@@ -93,10 +110,10 @@ test('PC の道具の確かめ: リンクの先が WindowsApps の下なら（8.
   };
   const [python, ruby] = await checkToolchain(['python', 'ruby'], { platform: 'win32', env: { PATH: dir, PATHEXT: '.EXE' }, run, readlink: file => targets[file] ?? null });
   assert.deepEqual([python!.state, ruby!.state], ['alias', 'installed']);
-  assert.deepEqual(calls.map(c => c.file), [join(dir, 'ruby.exe')]);
+  assert.deepEqual(calls.map(c => c.file), [join(dir, 'python.exe'), join(dir, 'ruby.exe')]);
 });
 
-test('PC の道具の確かめ: リンクを 8 段までたどり（相対の先はリンクのフォルダから）、先が WindowsApps なら alias。くり返し・上限を超えるリンクも alias で、どれも動かさない', async t => {
+test('PC の道具の確かめ: リンクを 8 段までたどり（相対の先はリンクのフォルダから）、先が WindowsApps なら alias。くり返し・上限を超えるリンクも alias（python 以外は動かさない）', async t => {
   const dir = tempDir(t);
   for (const name of ['python', 'ruby', 'php', 'deno', 'bun']) writeFileSync(join(dir, `${name}.exe`), '');
   const apps = ['C:', 'Program Files', 'WindowsApps', 'Microsoft.DesktopAppInstaller_1.0_x64__8wekyb3d8bbwe', 'AppInstallerPythonRedirector.exe'].join(BS);
@@ -118,11 +135,11 @@ test('PC の道具の確かめ: リンクを 8 段までたどり（相対の先
   const { calls, run } = spy();
   const result = await checkToolchain(['python', 'ruby', 'php', 'deno', 'bun'], { platform: 'win32', env: { PATH: dir, PATHEXT: '.EXE' }, run, readlink: file => { if (/loop-/iu.test(file)) loopReads++; return lower.get(file.toLowerCase()) ?? null; } });
   assert.deepEqual(result.map(r => [r.name, r.state]), [['python', 'alias'], ['ruby', 'alias'], ['php', 'alias'], ['deno', 'installed'], ['bun', 'installed']]);
-  assert.deepEqual(calls.map(c => c.file), [join(dir, 'deno.exe'), join(dir, 'bun.exe')]);
+  assert.deepEqual(calls.map(c => c.file), [join(dir, 'python.exe'), join(dir, 'deno.exe'), join(dir, 'bun.exe')]);
   assert.ok(loopReads <= 2, `the loop is read ${loopReads} times`);
 });
 
-test('PC の道具の確かめ: 動かす前に本当のパス（realpath）を見て、WindowsApps の下か、見られないときは alias とし、動かさない', async t => {
+test('PC の道具の確かめ: 動かす前に本当のパス（realpath）を見て、WindowsApps の下か、見られないときは alias とする（python 以外は動かさない）', async t => {
   const dir = tempDir(t);
   for (const name of ['python', 'ruby', 'go']) writeFileSync(join(dir, `${name}.exe`), '');
   const apps = ['C:', 'Program Files', 'WindowsApps', 'Pkg_1.0_x64__abc', 'python.exe'].join(BS);
@@ -134,5 +151,5 @@ test('PC の道具の確かめ: 動かす前に本当のパス（realpath）を�
   };
   const result = await checkToolchain(['python', 'ruby', 'go'], { platform: 'win32', env: { PATH: dir, PATHEXT: '.EXE' }, run, readlink: () => null, realpath });
   assert.deepEqual(result.map(r => [r.name, r.state]), [['python', 'alias'], ['ruby', 'alias'], ['go', 'installed']]);
-  assert.deepEqual(calls.map(c => c.file), [join(dir, 'go.exe')]);
+  assert.deepEqual(calls.map(c => c.file), [join(dir, 'python.exe'), join(dir, 'go.exe')]);
 });
