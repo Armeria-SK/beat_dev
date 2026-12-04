@@ -69,6 +69,13 @@ test('発言を追加すると、会話の行が無くても同じトランザ�
   ]);
 });
 
+test('messages は上限を渡さなければ全件を返す', () => {
+  const conversations = new Conversations(openDatabase(':memory:', MIGRATIONS));
+  for (let i = 0; i < 501; i++) conversations.append('c1', { role: 'user', content: `m${i}` });
+  assert.equal(conversations.messages('c1').length, 501);
+  assert.equal(conversations.messages('c1', 2).length, 2);
+});
+
 test('発言は trigram で日本語の部分一致検索ができる', () => {
   const db = openDatabase(':memory:', MIGRATIONS);
   const conversations = new Conversations(db);

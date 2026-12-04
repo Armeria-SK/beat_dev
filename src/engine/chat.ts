@@ -2127,7 +2127,7 @@ export class ChatEngine {
     // 印・要約に元を読む口を書くのは、この実行で history_read に届くときだけ（タスクの実行では書かない。自分の会話を読むと「外から読んだ」が付くため）
     const readable = p.kind !== 'task' && this.#reachable(p.kind, p.forbid, p.started, mode, p.project !== undefined || p.memoryProject !== undefined, frozen).some(t => t.name === HISTORY_READ);
     // 要約の頭の行（外した発言の id の範囲・元を読む口）はコードが書く（TE-5）
-    // 範囲の頭は会話の最初の発言（messages は新しい 500 行だけなので、別に数える）
+    // 範囲の頭は会話の最初の発言
     const first = conversation?.summary ? (d.conversations.db.prepare('SELECT MIN(id) AS id FROM messages WHERE conversation_id = ?').get(p.conversationId) as { id: number | null } | undefined)?.id ?? 0 : 0;
     const summary = summarySection(conversation?.summary ?? '', language, { from: first, to: summaryUpto, read: readable ? p.conversationId : undefined });
     const list = readChecklist(d.kv, p.conversationId);
