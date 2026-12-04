@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { Type } from '@sinclair/typebox';
 import type { AppConfig } from '../src/config/schema.ts';
@@ -493,10 +493,19 @@ test('4-3a 順 4 の許可の一覧: 開発の実行役は、決まった害の�
   ];
   const leaked: string[] = [];
   const refused: string[] = [];
-  for (const command of judged) {
-    const outcome = await r.shell(command);
-    if (outcome.decidedBy === 'product-code') leaked.push(command);
-    if (outcome.decision === 'deny' && outcome.decidedBy === 'builtin') refused.push(command);
+  // この PC に入っている道具で結果が変わらないようにする（Ruby があると rake は rake.bat で、Windows の .bat の引数の見張りが先に断る）。どの道具も .exe が先に見つかる PATH で調べる
+  const shims = tempDir(t);
+  for (const name of new Set(judged.map(command => command.split(' ')[0]!))) writeFileSync(join(shims, `${name}.exe`), '');
+  const pathBefore = process.env.PATH;
+  process.env.PATH = `${shims}${delimiter}${pathBefore ?? ''}`;
+  try {
+    for (const command of judged) {
+      const outcome = await r.shell(command);
+      if (outcome.decidedBy === 'product-code') leaked.push(command);
+      if (outcome.decision === 'deny' && outcome.decidedBy === 'builtin') refused.push(command);
+    }
+  } finally {
+    process.env.PATH = pathBefore;
   }
   assert.deepEqual(leaked, [], '判定役を飛ばした形');
   const drive = process.platform === 'win32' && isInside(APP_ROOT, resolve('D:other'));
