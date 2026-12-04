@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { psMangled } from './allowlist-ps.ts';
 import { WRAPPED_VALUE_FLAGS } from './code-guard.ts';
 import { agentStart, OPAQUE_LAUNCHERS, sedRuns, straceStart } from './launch-wrappers.ts';
 import type { ShellKind, Word } from './shell-lex.ts';
@@ -47,7 +48,11 @@ function quote(w: Word | FactWord, ps: boolean): string {
   return ps ? `'${w.text.replaceAll("'", "''")}'` : `'${w.text.replaceAll("'", `'"'"'`)}'`;
 }
 
-export const joinWords = (words: readonly Word[], ps: boolean): string => words.map(w => quote(w, ps)).join(' ');
+// PowerShell では、頭が引用符の語（"$x"・'a b'）だと文字の式になるので、& を付けてコマンドとして動かす
+export const joinWords = (words: readonly Word[], ps: boolean): string => {
+  const text = words.map(w => quote(w, ps)).join(' ');
+  return ps && /^['"]/u.test(text) ? `& ${text}` : text;
+};
 const anyDynamic = (words: readonly Word[]): boolean => words.some(w => w.dynamic);
 
 const STDIN_SCRIPT = /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/u;
@@ -347,9 +352,11 @@ export function innerSource(program: string, words: readonly Word[], shell: Shel
   if (program === 'env') return envCommand(args, shell);
   if (['exec', 'time', 'setsid', 'nohup', 'command', 'unbuffer', 'chronic', 'winpty', '!', 'coproc', 'builtin'].includes(program) || (program === 'start' && !ps)) return prefixCommand(program, args, ps, shell);
   if (program === 'forfiles' || OPAQUE_LAUNCHERS.has(program)) return null;
-  if (program === 'strace') { const at = straceStart(args.map(w => w.text)); return at === null ? null : { text: joinWords(args.slice(at), ps), shell }; }
+  // 旗と中のコマンドの頭に、変数（空なら消える・旗にもなる）や PowerShell 5.1 が読みと違う並びで渡す語（-P: と値が分かれる・'' が消える）があれば、中のコマンドの位置が分からない
+  const inside = (at: number | null): InnerSource => (at === null || args.slice(0, at + 1).some(w => w.dynamic || (ps && psMangled(w))) ? null : { text: joinWords(args.slice(at), ps), shell });
+  if (program === 'strace') return inside(straceStart(args.map(w => w.text)));
   const agent = agentStart(program, args.map(w => w.text));
-  if (agent !== undefined) return agent === null ? null : { text: joinWords(args.slice(agent), ps), shell };
+  if (agent !== undefined) return inside(agent);
   if ((program === 'sed' || program === 'gsed') && sedRuns(args)) return null;
   if (['npm', 'pnpm', 'yarn', 'npx', 'pnpx'].includes(program)) return packageExec(program, args, shell);
   if (program === 'git') return gitInner(words);

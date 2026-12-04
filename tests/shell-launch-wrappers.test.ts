@@ -45,6 +45,17 @@ test('P6b: Git tools that run a command inside but cannot be read (chroot, mintt
   assert.deepEqual(wrong(shapes, c => kindOf(c) === 'send'), []);
 });
 
+// 審査の指摘: PowerShell 5.1 は -P: とその次の語を別々に渡し、'' を消す。ssh-agent・strace の旗の読みがずれて、中の git push を見落としていた。
+// 旗の位置の変数（空なら消える・旗にもなる）も同じ。中のコマンドの頭が引用符の語なら、PowerShell では & を付けて渡す（付けないと文字の式になる）
+test('P6b review: ssh-agent / strace flags that PowerShell 5.1 passes differently or that a variable fills are send; a quoted program inside is still read', t => {
+  const { statements, kindOf } = setup(t);
+  const ps = ['ssh-agent -P: git push origin main', "ssh-agent '' git push origin main", "$a='-t5'; ssh-agent $a git push origin main", 'strace -o: git push origin main', "strace '' git push origin main"];
+  assert.deepEqual(wrong(ps, c => kindOf(c, 'powershell') === 'send'), []);
+  assert.deepEqual(wrong(['ssh-agent -t $x foo git push origin main', 'strace -o $x foo git push origin main'], c => kindOf(c) === 'send'), []);
+  const git = `'C:\\Program Files\\Git\\cmd\\git.exe' push origin main`;
+  assert.deepEqual(wrong([`ssh-agent ${git}`, `strace ${git}`, `nohup ${git}`], c => pushesOf(statements(c, 'powershell')).length === 1), []);
+});
+
 test('P6b: GNU sed e (command and s///e flag) is send, in bash -c and bare; sed without e stays as it was', t => {
   const { kindOf } = setup(t);
   const sends = [
