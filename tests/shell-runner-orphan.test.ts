@@ -38,7 +38,7 @@ for (const probe of PROBES) {
   }
 }
 
-// PowerShell は混んだ機械では起動に 1.5 秒より長くかかる。決め打ちの 1.5 秒で切ると 'started' の前に止めてしまうので、abort は 'started' が出てから、timeout は 10 秒にする。
+// PowerShell は混んだ機械では起動に 1.5 秒より長くかかる。決め打ちの 1.5 秒で切ると 'started' の前に止めてしまうので、abort は 'started' が出てから行う（timeout も同じ kill() を通るので bash 側で足りる）。
 // 孫は出力の口を 60 秒持つ。口が閉じるのを待ってしまう作りなら、上限の 30 秒を大きく超えて返る。孫は自分の PID を書き、試験の片付けで止める（一時フォルダが消える前に読む）
 const GRANDCHILD = "require('fs').writeFileSync(process.argv[2], String(process.pid)); setTimeout(() => {}, 60_000);";
 const PS_PROBES: Array<{ name: string; script: (grand: string, pidFile: string) => string }> = [
@@ -47,29 +47,26 @@ const PS_PROBES: Array<{ name: string; script: (grand: string, pidFile: string) 
 ];
 
 for (const probe of PS_PROBES) {
-  for (const how of ['timeout', 'abort'] as const) {
-    test(`runProcess: a grandchild holding stdout does not keep it open past the ${how} (powershell: ${probe.name})`, { skip: !WINDOWS && 'Windows only', timeout: 120_000 }, async t => {
-      const dir = tempDir(t).replaceAll('\\', '/');
-      const grand = `${dir}/grand.js`;
-      const pidFile = `${dir}/grand.pid`;
-      writeFileSync(grand, GRANDCHILD);
-      let grandPid = 0;
-      t.after(() => { if (grandPid) try { process.kill(grandPid, 'SIGKILL'); } catch { } });
-      const spec = resolveShell('powershell');
-      const stop = new AbortController();
-      let stoppedAt = Date.now();
-      const result = await runProcess(spec.file, spec.args(probe.script(grand, pidFile)), {
-        cwd: process.cwd(), env: scrubEnv(), timeoutMs: how === 'timeout' ? 10_000 : 110_000, signal: stop.signal, maxBytes: 10_000,
-        onSpawn: child => child.stdout?.on('data', (chunk: Buffer) => { if (how === 'abort' && /started/u.test(chunk.toString())) { stoppedAt = Date.now(); stop.abort(); } }),
-      });
-      const took = Date.now() - stoppedAt;
-      for (let i = 0; i < 200 && !existsSync(pidFile); i++) await new Promise(r => setTimeout(r, 100));
-      grandPid = Number(readFileSync(pidFile, 'utf8'));
-      assert.ok(took < 30_000, `returned ${took} ms after the ${how === 'abort' ? 'abort' : 'start'}`);
-      assert.equal(how === 'timeout' ? result.timedOut : result.aborted, true);
-      assert.match(result.stdout, /started/u);
+  test(`runProcess: a grandchild holding stdout does not keep it open past the abort (powershell: ${probe.name})`, { skip: !WINDOWS && 'Windows only', timeout: 120_000 }, async t => {
+    const dir = tempDir(t).replaceAll('\\', '/');
+    const grand = `${dir}/grand.js`;
+    const pidFile = `${dir}/grand.pid`;
+    writeFileSync(grand, GRANDCHILD);
+    let grandPid = 0;
+    t.after(() => { if (grandPid) try { process.kill(grandPid, 'SIGKILL'); } catch { } });
+    const spec = resolveShell('powershell');
+    const stop = new AbortController();
+    let stoppedAt = Date.now();
+    const result = await runProcess(spec.file, spec.args(probe.script(grand, pidFile)), {
+      cwd: process.cwd(), env: scrubEnv(), timeoutMs: 110_000, signal: stop.signal, maxBytes: 10_000,
+      onSpawn: child => child.stdout?.on('data', (chunk: Buffer) => { if (/started/u.test(chunk.toString())) { stoppedAt = Date.now(); stop.abort(); } }),
     });
-  }
+    const took = Date.now() - stoppedAt;
+    for (let i = 0; i < 200 && !grandPid; i++) { grandPid = existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8')) : 0; if (!grandPid) await new Promise(r => setTimeout(r, 100)); }
+    assert.ok(took < 30_000, `returned ${took} ms after the abort`);
+    assert.equal(result.aborted, true);
+    assert.match(result.stdout, /started/u);
+  });
 }
 
 test('runProcess: tailBytes keeps the real end of output past the cap', async t => {

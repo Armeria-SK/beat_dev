@@ -227,7 +227,7 @@ class PosixRunJob implements RunJob {
 }
 
 // 入れ物を作る。Windows で作れなければ理由を返す（直す実行は始めない）
-export function openRunJob(): Promise<RunJob | { failed: string }> {
+export function openRunJob(readyMs = READY_MS): Promise<RunJob | { failed: string }> {
   if (process.platform !== 'win32') return Promise.resolve(new PosixRunJob());
   return new Promise(resolve => {
     let helper: ChildProcess;
@@ -247,7 +247,7 @@ export function openRunJob(): Promise<RunJob | { failed: string }> {
       if ('failed' in value) helper.kill();
       resolve(value);
     };
-    const timer = setTimeout(() => finish({ failed: 'the job helper did not start in time' }), READY_MS);
+    const timer = setTimeout(() => finish({ failed: 'the job helper did not start in time' }), readyMs);
     const onData = (chunk: Buffer): void => {
       seen += chunk.toString('utf8');
       if (/^ready\s*$/mu.test(seen)) finish(new WindowsRunJob(helper, exited));
