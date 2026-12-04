@@ -11,7 +11,7 @@ import type { ProjectStore } from '../projects/store.ts';
 import { ownedItems, settleAwaiting } from '../projects/gate.ts';
 import { OWNER_FIX, type Task, type TaskStore } from '../tasks/store.ts';
 
-export type QuestionKind = 'ai' | 'stuck' | 'check_failed' | 'submit_refused';
+export type QuestionKind = 'ai' | 'stuck' | 'check_failed' | 'submit_refused' | 'guarded';
 export type QuestionStatus = 'open' | 'answered';
 export type QuestionAnswerKind = 'kept' | 'changed';
 export type QuestionFix = 'queued' | 'running' | 'done' | 'failed';
@@ -279,10 +279,24 @@ export class QuestionStore {
     return copied;
   }
 
+  // 外の実行役の Build が守るファイルを beat の道具の外で変えた回のあと、持ち主が「続ける・止める」を決めるまでタスクを待たせる質問（AR-11b-2）。
+  // beat が立てる質問なので、タスクの質問の数の上限・同じ文の重なりの確かめは当てない（立てられないと、タスクが待たずに先へ進む）
+  addGuardedStop(input: { projectId: string | null; taskId: string; conversationId: string | null; question: string; commanded?: boolean }): QuestionRow {
+    const language = DEFAULT_LANGUAGE;
+    const row = this.#insert({
+      kind: 'guarded', category: 'security', projectId: input.projectId, taskId: input.taskId, conversationId: input.conversationId, question: input.question, why: questionText(language, input.commanded ? 'guarded_why_command' : 'guarded_why'),
+      options: [questionText(language, 'guarded_go'), questionText(language, 'guarded_stop')], chosen: null, blocking: true, tainted: true,
+    }, true);
+    this.options.onChange?.({ id: row.id, projectId: row.project_id, status: 'open' });
+    return row;
+  }
+
+  // 「止める」を選ぶとタスクを取り消す質問（前の形の待ちを写したもの・守りの変化の持ち主待ち）で、止めるが選ばれたか
   #legacyStop(row: QuestionRow, options: readonly string[], choice: number | null): boolean {
     const language = DEFAULT_LANGUAGE;
-    return row.kind === 'ai' && row.why === questionText(language, 'legacy_why') && options.length === 2
-      && options[0] === questionText(language, 'legacy_go') && options[1] === questionText(language, 'legacy_stop') && choice === 1;
+    if (options.length !== 2 || choice !== 1) return false;
+    if (row.kind === 'guarded') return true;
+    return row.kind === 'ai' && row.why === questionText(language, 'legacy_why') && options[0] === questionText(language, 'legacy_go') && options[1] === questionText(language, 'legacy_stop');
   }
 
   #waitedOn(taskId: string): number | undefined {
@@ -341,6 +355,7 @@ export class QuestionStore {
     const raw = answer.text?.trim() ?? '';
     let text: string | null = null;
     if (raw) {
+      if (row.kind === 'guarded') throw new QuestionError('guarded_pick');
       if (answer.choice !== null) throw new QuestionError('invalid_answer');
       text = this.#block(raw, ANSWER_MAX);
       if (!text) throw new QuestionError('invalid_answer');
@@ -389,6 +404,8 @@ export class QuestionStore {
           tasks.setReady(blockedTask.id, { actor: 'user' });
           resumedTaskId = blockedTask.id;
         }
+      } else if (row.kind === 'guarded') {
+        if (row.task_id && tasks.get(row.task_id)) tasks.event(row.task_id, 'answer', 'user', taskText(DEFAULT_LANGUAGE, 'event.answer', { id: row.id, question: row.question, text: answerText }));
       } else if (kind === 'changed' && REOPEN_KINDS.includes(row.kind)) {
         if (row.task_id) {
           tasks.reopen(row.task_id, 'user', questionText(DEFAULT_LANGUAGE, 'reopen_reason', { id, answer: answerText }));

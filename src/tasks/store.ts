@@ -4,6 +4,7 @@ import { transaction } from '../db/database.ts';
 import { DEFAULT_LANGUAGE, type Language } from '../config/schema.ts';
 import { LocalizedError, type MessageParams } from '../shared/messages/define.ts';
 import { taskText, type TaskErrorCode } from '../shared/messages/tasks.ts';
+import { RUNTIME_BUILD_KV } from '../shared/runtime-build.ts';
 import { DEEPENED_EVENT, OWNER_EDITED_SQL, proposalProblem, readProposal, type Proposal } from './proposal.ts';
 import { describeCron, nextRunAt } from './schedule.ts';
 import type { WaitReason } from './worker.ts';
@@ -134,7 +135,7 @@ export const TASK_SOFT_REFERENCES = [
 export const OWNER_RUN_KV = 'task-owner-run:';
 const OWNER_PICKABLE = `(origin IN ('user', 'schedule') OR EXISTS (SELECT 1 FROM kv WHERE kv.key = '${OWNER_RUN_KV}' || tasks.id))`;
 export const NOTICE_KV = 'task-notice:';
-export const TASK_KV_PREFIXES = ['task-split:', 'task-idle:', 'created:task:', OWNER_RUN_KV, NOTICE_KV] as const;
+export const TASK_KV_PREFIXES = ['task-split:', 'task-idle:', 'created:task:', OWNER_RUN_KV, NOTICE_KV, RUNTIME_BUILD_KV] as const;
 export const UNTRUSTED_RUN = 'untrusted-input';
 // message: 会話の AI が task_send で送った文（持ち主の言葉ではない）
 export const MESSAGE_EVENT = 'message';

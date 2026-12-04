@@ -16,7 +16,7 @@ import { OPENAI_URL } from '../onboarding-steps.ts';
 import { planKeyFor } from './commit.ts';
 import { CommitField, Group, NumberField, PermissionsLink, Row, SecretField, Seg, Select, Switch, useSet, type Option } from './controls.tsx';
 import { RuntimeModelPill, RuntimesGroup } from './runtimes.tsx';
-import { judgeBackups, judgeChoice, judgeIsOff, keyLine, lastChecked, modelReach, moveItem, providerReach, rolesOf, scoutBackups, scoutChoice, scoutEffort, setConversation, setFallback, setJudge, setJudgeOn, setScout, setScoutEffort, type ModelReach } from './view.ts';
+import { backgroundHead, backgroundHeadChoices, backgroundHeadKind, judgeBackups, judgeChoice, judgeIsOff, keyLine, lastChecked, modelReach, moveItem, providerReach, rolesOf, scoutBackups, scoutChoice, scoutEffort, setBackgroundHead, setBackgroundOrder, setConversation, setFallback, setJudge, setJudgeOn, setScout, setScoutEffort, type ModelReach } from './view.ts';
 
 type Json = Record<string, any>;
 type T = ReturnType<typeof useT>;
@@ -368,6 +368,7 @@ export function ModelsPanel() {
   const backups = judgeBackups(ctx.config);
   const scoutTail = scoutBackups(ctx.config);
   const modelName = (id: string): string => modelOptions.find(o => o.value === id)?.label ?? id;
+  const headChoices = backgroundHeadChoices(ctx.config);
   const scoutId = scoutChoice(ctx.config);
   const depths = ctx.models.find(m => m.id === scoutId)?.efforts ?? [];
   const depth = scoutEffort(ctx.config);
@@ -404,8 +405,10 @@ export function ModelsPanel() {
         </Row>
         <Row k="roles:fallback" title={t('ui.set.models.fallback')} desc={t('ui.set.models.fallbackDesc')}
           below={<OrderList k="fallback" ids={roles.fallback} label={t('ui.set.models.fallback')} models={models.filter(m => m.id !== roles.conversation && !isRuntimeEntry(m))} onChange={ids => void ctx.commit('roles:fallback', c => setFallback(c, ids))} />} />
-        <Row k="roles:background" title={t('ui.set.models.background')} desc={t('ui.set.models.backgroundDesc')}
-          below={<OrderList k="background" ids={roles.background} label={t('ui.set.models.background')} models={models.filter(m => !isRuntimeEntry(m))} onChange={ids => void ctx.commit('roles:background', c => ({ ...c, routing: { ...c.routing, background: ids } }))} />} />
+        <Row k="roles:background" title={t('ui.set.models.background')} desc={backgroundHead(ctx.config) === '' ? t('ui.set.models.backgroundDesc') : backgroundHeadKind(ctx.config) === 'claude-code' ? t('ui.set.models.backgroundRuntimeDesc', modelName(backgroundHead(ctx.config))) : t('ui.set.models.backgroundUnsupportedDesc', modelName(backgroundHead(ctx.config)))}
+          below={<OrderList k="background" ids={roles.background.filter(id => id !== backgroundHead(ctx.config))} label={t('ui.set.models.background')} models={models.filter(m => !isRuntimeEntry(m))} onChange={ids => void ctx.commit('roles:background', c => setBackgroundOrder(c, ids))} />}>
+          {headChoices.length > 0 && <Select value={backgroundHead(ctx.config)} options={[{ value: '', label: t('ui.set.models.backgroundHeadApi') }, ...headChoices.map(id => ({ value: id, label: modelName(id) }))]} label={t('ui.set.models.backgroundHead')} onChange={id => void ctx.commit('roles:background', c => setBackgroundHead(c, id))} />}
+        </Row>
         <Row k="roles:scout" title={t('ui.set.models.scout')} desc={t('ui.set.models.scoutDesc')}
           below={scoutTail.length > 0 && <span className="bt-meta">{t('ui.set.models.judgeBackups', scoutTail.map(modelName).join(', '))}</span>}>
           <Select value={scoutChoice(ctx.config)} options={[{ value: '', label: t('ui.set.models.scoutOff') }, ...providerOptions]} label={t('ui.set.models.scout')} onChange={id => void ctx.commit('roles:scout', c => setScout(c, id))} />

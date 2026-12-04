@@ -84,7 +84,9 @@ export interface ContextDetail {
 export type EngineResult =
   // truncated: 最後の返事が出力の上限で途中で切れた（成功扱いでも、最後まで書けていない）
   // split: 人のいない実行が区切りの回数に来た（max_iterations）か、タスクの実行のやり取りが長くなった（context）ので終わった。続きは次の実行
-  | { ok: true; runId: string; text: string; modelId: string; usage: Usage; stop: StopReason; workDone: number; changeDone: number; iterations: number; truncated?: true; split?: 'max_iterations' | 'context' }
+  // guarded: 外の実行役の Build の回のあとの見張りが、守りに当たる変化を見た（または見られなかった）。ワーカーはそのタスクを済みにせず持ち主待ちにする（AR-11b-2）
+  // completeRefused: 外の実行役の Build で、返事のあとに beat が動かした task_complete を関門か確かめのコマンドが断った（返事だけの回ではない）
+  | { ok: true; runId: string; text: string; modelId: string; usage: Usage; stop: StopReason; workDone: number; changeDone: number; iterations: number; truncated?: true; split?: 'max_iterations' | 'context'; guarded?: RunGuarded; completeRefused?: true }
   | {
     ok: false;
     runId: string;
@@ -95,7 +97,12 @@ export type EngineResult =
     errorParams?: MessageParams;
     retryable: boolean;
     detail?: ContextDetail;
+    guarded?: RunGuarded;
   };
+
+// 回のあとの見張りが見た、守りに当たる変化。paths: 印の付いたファイル（先頭から）、more: 書き切れなかった数、git: 変わった git の守る所（config・hooks など）、unseen: 返事のあとの状態を取れず、一覧が無い、
+// commanded: その回で beat の shell_run が動いた（変化はそのコマンドのせいかもしれない）、restarted: 回の途中で beat が起動し直した
+export interface RunGuarded { paths: string[]; more: number; git: string[]; unseen: boolean; commanded: boolean; restarted?: true }
 
 export type RunEvent =
   | { type: 'run.start'; runId: string; conversationId: string; modelId: string }

@@ -9,6 +9,7 @@ import { isEdgeExecutable } from '../shared/browser-path.ts';
 import { checkBaseUrl, isSafeOutboundUrl } from '../shared/url.ts';
 import { mcpToolName, MCP_NAME_MAX } from '../mcp/names.ts';
 import { isSecretEnvName, takenKeyEnvs } from '../shared/provider-key.ts';
+import { RUNTIME_BACKGROUND_HEAD_OPEN, runtimeModelPlaceable } from '../shared/runtime-build.ts';
 import { TOOL_NAME_PATTERN } from '../tools/tool-policy.ts';
 import { DEFAULT_PROTECT_FILES } from '../tools/hooks/protect-files.ts';
 import { friendlyIssue } from './friendly.ts';
@@ -112,7 +113,7 @@ function findings(config: AppConfig): Finding[] {
   for (const route of ['chat', 'background', 'judge', 'scout', 'research'] as const) {
     (config.routing[route] ?? []).forEach((id, index) => {
       if (!modelIds.has(id)) add(`routing.${route}`, `Model "${id}" does not exist`);
-      else if (runtimeModelIds.has(id) && !(route === 'chat' && index === 0)) add(`routing.${route}`, `Model "${id}" runs through a runtime. A runtime model can only be the first model of routing.chat (the conversation)`);
+      else if (runtimeModelIds.has(id) && !runtimeModelPlaceable(route, index)) add(`routing.${route}`, `Model "${id}" runs through a runtime. A runtime model can only be the first model of routing.chat (the conversation)${RUNTIME_BACKGROUND_HEAD_OPEN ? ' or of routing.background (Builds)' : ''}`);
     });
   }
   for (const problem of ruleErrors(config.tools.permissions)) add('tools.permissions', problem);

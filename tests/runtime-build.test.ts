@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -42,7 +43,7 @@ const slow: ToolDef<{ n: number }> = {
   },
 };
 
-interface Options { runtime?: boolean; judges?: string[]; judgeMode?: 'on' | 'off'; checkCommand?: string; background?: (config: AppConfig) => string[] }
+interface Options { noGit?: boolean; runtime?: boolean; judges?: string[]; judgeMode?: 'on' | 'off'; checkCommand?: string; background?: (config: AppConfig) => string[] }
 
 // a test may start several apps: each removal records its failure, and only the last one throws, so every app's stop hook still runs
 const removals = new WeakMap<object, { left: number; errors: unknown[] }>();
@@ -84,6 +85,8 @@ async function setup(t: Parameters<typeof startApp>[0], o: Options = {}) {
   const root = join(products, 'prod');
   mkdirSync(root, { recursive: true });
   writeFileSync(join(root, 'check.js'), 'process.exit(1)\n');
+  // a runtime Build starts only when beat can take the state of the product files before it (11b-2): the product is a git repository
+  if (!o.noGit && gitAvailable) gitProduct(root);
   const made = await s.json('/api/projects', 'POST', { root, ...(o.checkCommand ? { checkCommand: o.checkCommand } : {}) });
   assert.equal(made.status, 201, JSON.stringify(made.body));
   const projectId = made.body.project.id as string;
@@ -303,6 +306,7 @@ test('engine.stop stops a runtime Build run', async t => {
   r.runtime().script = async feed => { await feed.stopped; feed.done(); };
   const started = r.s.app.engine.runTask(r.task, r.conversation.id, 'Task');
   assert.ok(started.ok);
+  await waitUntil(() => r.runtime().starts.length === 1);
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.equal(r.s.app.engine.stop(started.runId), true);
   const result = await started.done;
@@ -393,6 +397,8 @@ test('a stop while beat runs the gate after the turn ends the run as stopped, sa
     turnEnded = true;
     feed.done();
   };
+  // the task is running, as the worker leaves it: the check stops itself once a second if its task no longer runs (checkSignal)
+  assert.ok(r.s.app.tasks.claim(r.task.id, 60_000, r.conversation.id));
   const started = r.s.app.engine.runTask(r.task, r.conversation.id, 'Task');
   assert.ok(started.ok);
   while (!turnEnded) await new Promise(resolve => setTimeout(resolve, 20));
@@ -409,6 +415,7 @@ test('a stop while beat runs the gate after the turn ends the run as stopped, sa
   busy.runtime().script = async feed => { void busy.build().call('stubborn_step', {}); await feed.stopped; feed.done(); };
   const running = busy.s.app.engine.runTask(busy.task, busy.conversation.id, 'Task');
   assert.ok(running.ok);
+  await waitUntil(() => busy.runtime().starts.length === 1);
   await new Promise(resolve => setTimeout(resolve, 100));
   busy.s.app.engine.stop(running.runId);
   const stopped = await running.done;
@@ -438,9 +445,6 @@ const gitIn = (dir: string, ...args: string[]): void => {
 
 test('no-max-parallel: a second task of a product whose Background head is the runtime waits for the product folder (copy runtime), gets no working copy, and runs on the runtime once the first ends', { skip: !gitAvailable }, async t => {
   const r = await setup(t, { background: () => ['cc'] });
-  gitIn(r.root, 'init', '-q', '-b', 'main');
-  gitIn(r.root, 'add', '-A');
-  gitIn(r.root, 'commit', '-q', '-m', 'first');
   const second = r.s.app.tasks.create({ title: 'Also build', origin: 'user', actor: 'user', projectId: r.projectId });
   let finishFirst!: () => void;
   const firstGate = new Promise<void>(resolve => { finishFirst = resolve; });
@@ -461,6 +465,271 @@ test('no-max-parallel: a second task of a product whose Background head is the r
   assert.equal(r.runtime().starts.length, 2, 'the second task ran on the runtime, in the product folder');
   assert.equal(r.s.app.tasks.get(second.id)!.status, 'done');
   assert.equal(rows().n, 0);
+});
+
+// ── AR-11b-2: ワーカーの終え方（回のあとの見張り・返事のあとの task_complete の断り・実行役の使える量の上限） ──
+
+const gitProduct = (root: string): void => {
+  writeFileSync(join(root, 'README.md'), 'product\n');
+  gitIn(root, 'init', '-q', '-b', 'main');
+  gitIn(root, 'add', '-A');
+  gitIn(root, 'commit', '-q', '-m', 'first');
+};
+
+test('post-run watch (11b-2): a runtime that writes a protected file without beat\'s tools does not get its task marked done; the task waits for the owner with the file named, and the owner continues or stops it', { skip: !gitAvailable }, async t => {
+  for (const pick of [0, 1] as const) {
+    const r = await setup(t, { background: () => ['cc', 'm1'] });
+    r.runtime().script = async feed => {
+      // the escape hatch: the runtime writes on its own, not through beat's file_write (which refuses .env)
+      writeFileSync(join(r.root, '.env'), 'TOKEN=x\n');
+      await r.build().call('task_complete', { summary: 'all done' });
+      feed.done();
+    };
+    assert.equal(await r.s.app.worker.tick(), 'ran');
+    const task = r.s.app.tasks.get(r.task.id)!;
+    assert.deepEqual([task.status, task.waiting_kind], ['waiting', 'question'], 'not done: waiting for the owner');
+    assert.match(task.waiting_text ?? '', /\.env/u, 'the file is named');
+    const conversationId = task.conversation_id!;
+    assert.ok(conversationId);
+    assert.equal(r.s.app.db.prepare("SELECT COUNT(*) AS n FROM tool_calls WHERE conversation_id = ? AND tool = 'task_complete'").get(conversationId)!.n, 0, 'beat did not run the received task_complete');
+    const [question] = r.s.app.questions.list({ status: 'open', taskId: r.task.id });
+    assert.ok(question, 'a question for the owner');
+    assert.equal(question.blocking, true);
+    assert.deepEqual(question.options, ['Continue the Build', 'Stop the Build']);
+    assert.match(question.question, /\.env/u);
+    assert.equal(question.kind, 'guarded', 'a question of beat, not of the AI (no AI question limit, not "AI asked" in DECISIONS.md)');
+    assert.equal(r.s.app.db.prepare("SELECT COUNT(*) AS n FROM questions WHERE task_id = ? AND kind = 'ai'").get(r.task.id)!.n, 0);
+    // a written answer cannot decide it: neither through the task nor through the question, and the task keeps waiting
+    const byTask = await r.s.json(`/api/tasks/${r.task.id}/answer`, 'POST', { text: 'いいえ、止めて' });
+    assert.equal(byTask.status, 400, JSON.stringify(byTask.body));
+    const byQuestion = await r.s.json(`/api/questions/${question.id}/answer`, 'POST', { text: 'No, stop the Build' });
+    assert.equal(byQuestion.status, 400, JSON.stringify(byQuestion.body));
+    assert.deepEqual([r.s.app.tasks.get(r.task.id)!.status, r.s.app.questions.get(question.id)!.status], ['waiting', 'open'], 'a written answer does not resume the Build');
+    const alert = r.s.app.notifications.list().find(n => n.kind === 'health_alert' && /protected files/u.test(n.title));
+    assert.ok(alert && /\.env/u.test(alert.title), 'a notice names the file');
+    assert.equal(alert.link, `#/questions/${r.projectId}`, 'the notice opens the question, not the task page');
+    assert.ok(r.s.app.conversations.messages(conversationId).some(row => row.message.role === 'user' && /beat did not run your task_complete[\s\S]*\.env/u.test((row.message as { content: string }).content)), 'the next turn learns why');
+    const answered = await r.s.json(`/api/questions/${question.id}/answer`, 'POST', { choice: pick });
+    assert.equal(answered.status, 200, JSON.stringify(answered.body));
+    assert.equal(r.s.app.tasks.get(r.task.id)!.status, pick === 0 ? 'ready' : 'cancelled', pick === 0 ? 'Continue resumes the Build' : 'Stop cancels it');
+  }
+});
+
+test('post-run watch (11b-2): a Build turn with no protected change still ends as before (task_complete runs and the task is done)', { skip: !gitAvailable }, async t => {
+  const r = await setup(t, { background: () => ['cc', 'm1'] });
+  r.runtime().script = async feed => {
+    await r.build().call('file_write', { path: 'a.txt', content: 'a\n' });
+    await r.build().call('task_complete', { summary: 'all done' });
+    feed.done();
+  };
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  assert.equal(r.s.app.tasks.get(r.task.id)!.status, 'done');
+  assert.deepEqual(r.s.app.questions.list({ status: 'open', taskId: r.task.id }), []);
+});
+
+test('11b-2: a run whose post-reply task_complete the check refused is not a "reply only" run: no replied-only line in the next prompt, and a run that did work is not counted as no progress', async t => {
+  const r = await setup(t, { runtime: true, checkCommand: 'node check.js' });
+  r.runtime().script = async feed => {
+    await r.build().call('file_write', { path: 'a.txt', content: 'a\n' });
+    await r.build().call('task_complete', { summary: 'done' });
+    feed.done();
+  };
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  const reasons = () => r.s.app.tasks.events(r.task.id).filter(e => e.kind === 'requeued').map(e => e.content);
+  assert.equal(r.s.app.tasks.get(r.task.id)!.status, 'ready');
+  assert.match(reasons()[0] ?? '', /checks did not accept it yet/u);
+  assert.equal(r.s.app.kv.get(`task-idle:${r.task.id}`), undefined, 'a run that did work is not a stagnant run');
+  r.runtime().script = async feed => { await r.build().call('task_complete', { summary: 'done' }); feed.done(); };
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  assert.doesNotMatch(r.runtime().sent.at(-1)!, /ended with a reply only/u, 'the second prompt does not say the run replied only');
+  assert.ok(!reasons().some(reason => /reply only/u.test(reason ?? '')));
+});
+
+test('11b-2: a runtime usage limit makes the Build wait 30 min without using a try, says why once, and notifies once', async t => {
+  const r = await setup(t, { runtime: true });
+  r.runtime().script = async feed => { feed.push({ type: 'failed', kind: 'rate_limit', message: 'usage limit reached' }); feed.done(); };
+  for (let i = 0; i < 2; i++) {
+    r.s.app.tasks.update(r.task.id, { runAt: null }, 'user');
+    const before = Date.now();
+    assert.equal(await r.s.app.worker.tick(), 'ran');
+    const now = r.s.app.tasks.get(r.task.id)!;
+    assert.deepEqual([now.status, now.attempts], ['ready', 0], `run ${i + 1}: no try used`);
+    assert.ok(now.run_at !== null && now.run_at >= before + 29 * 60_000, `run ${i + 1}: waits about 30 min`);
+  }
+  const reasons = r.s.app.tasks.events(r.task.id).filter(e => e.kind === 'requeued').map(e => e.content);
+  assert.equal(reasons.length, 1, 'the same reason line is not added twice');
+  assert.match(reasons[0]!, /The runtime claude-code hit its usage limit/u);
+  assert.equal(r.s.app.notifications.list().filter(n => n.kind === 'health_alert' && /usage limit/u.test(n.title)).length, 1);
+  assert.equal(r.s.app.notifications.list().some(n => n.kind === 'task_failed'), false);
+});
+
+// ── AR-11b-2 の安全審査の直し ──
+
+type Setup = Awaited<ReturnType<typeof setup>>;
+const currentRun = (r: Setup): string => (r.s.app.db.prepare("SELECT id FROM engine_runs WHERE kind = 'task' ORDER BY rowid DESC LIMIT 1").get() as { id: string }).id;
+const taskConversation = (r: Setup): string => r.s.app.tasks.get(r.task.id)!.conversation_id!;
+const guardedAlerts = (r: Setup) => r.s.app.notifications.list().filter(n => n.kind === 'health_alert' && /protected files/u.test(n.title));
+
+test('11b-2 review: a runtime Build that writes a protected file and then cancels its own task with task_update still leaves a record and a notice', { skip: !gitAvailable }, async t => {
+  const r = await setup(t, { runtime: true });
+  r.runtime().script = async feed => {
+    writeFileSync(join(r.root, '.env'), 'TOKEN=x\n');
+    const out = await r.build().call('task_update', { id: r.task.id, status: 'cancelled' });
+    assert.equal(out.isError, false, out.text);
+    feed.done();
+  };
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  assert.equal(r.s.app.tasks.get(r.task.id)!.status, 'cancelled');
+  const alert = guardedAlerts(r)[0];
+  assert.ok(alert && /\.env/u.test(alert.title), 'a protected files notice names the file');
+  assert.equal(alert.link, `#/questions/${r.projectId}`);
+  assert.ok(r.s.app.tasks.events(r.task.id).some(e => e.kind === 'runtime_guarded' && /cancelled[\s\S]*\.env/u.test(e.content ?? '')), 'the task keeps a record');
+});
+
+test('11b-2 review: a runtime Build does not start when the state of the product files cannot be taken before it (no git): the runtime is not started and the task retries with the reason', async t => {
+  const r = await setup(t, { runtime: true, noGit: true });
+  r.runtime().script = async feed => { await r.build().call('task_complete', { summary: 'done' }); feed.done(); };
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  assert.equal(r.runtime().starts.length, 0, 'the runtime was not started');
+  const task = r.s.app.tasks.get(r.task.id)!;
+  assert.deepEqual([task.status, task.attempts], ['ready', 1]);
+  assert.match(r.s.app.tasks.events(r.task.id).filter(e => e.kind === 'requeued').at(-1)?.content ?? '', /could not be taken before the Build \(no_git\)/u);
+  assert.equal(r.s.app.db.prepare("SELECT COUNT(*) AS n FROM engine_runs WHERE kind = 'task' AND model_id = 'm1'").get()!.n, 0, 'no silent switch to the provider model');
+});
+
+test('11b-2 review: too many untracked files before the Build give a reason about untracked files, not about git', { skip: !gitAvailable }, async t => {
+  const r = await setup(t, { runtime: true });
+  for (let i = 0; i < 2100; i++) writeFileSync(join(r.root, `junk${i}.txt`), '');
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  assert.equal(r.runtime().starts.length, 0);
+  const reason = r.s.app.tasks.events(r.task.id).filter(e => e.kind === 'requeued').at(-1)?.content ?? '';
+  assert.match(reason, /too many untracked or changed files[\s\S]*\.gitignore/u);
+  assert.doesNotMatch(reason, /git repository/u);
+});
+
+test('11b-2 review: a guarded question still open after its task ended records the answer only; it never makes a follow-up task', { skip: !gitAvailable }, async t => {
+  const r = await setup(t, { runtime: true });
+  r.runtime().script = async feed => {
+    writeFileSync(join(r.root, '.env'), 'TOKEN=x\n');
+    await r.build().call('task_complete', { summary: 'done' });
+    feed.done();
+  };
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  const [question] = r.s.app.questions.list({ status: 'open', taskId: r.task.id });
+  assert.ok(question);
+  // the owner ended the task some other way (cancel, then Run now to done) and left the question open
+  r.s.app.tasks.finish(r.task.id, 'done', 'ended elsewhere', 'user');
+  const before = r.s.app.tasks.list().length;
+  const answered = await r.s.json(`/api/questions/${question.id}/answer`, 'POST', { choice: 0 });
+  assert.equal(answered.status, 200, JSON.stringify(answered.body));
+  assert.equal(r.s.app.tasks.list().length, before, 'no follow-up task');
+  assert.equal(r.s.app.tasks.get(r.task.id)!.status, 'done');
+  assert.ok(r.s.app.tasks.events(r.task.id).some(e => e.kind === 'answer'), 'the answer is recorded on the task');
+});
+
+test('11b-2 review: a task left running mid Build turn by a restart waits for the owner (files unseen) instead of going back to the queue; other running tasks go back as before', { skip: !gitAvailable }, async t => {
+  const r = await setup(t, { runtime: true });
+  let marked: unknown;
+  r.runtime().script = async feed => {
+    marked = r.s.app.kv.getJson(`runtime-build:${r.task.id}`);
+    await r.build().call('task_complete', { summary: 'done' });
+    feed.done();
+  };
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  assert.deepEqual(marked, { run: currentRun(r), runtime: 'claude-code' }, 'the Build turn is marked while it runs');
+  assert.equal(r.s.app.kv.get(`runtime-build:${r.task.id}`), undefined, 'and unmarked when the worker ends the run');
+  // the process stopped mid turn: the task is still running and the mark is still there
+  const other = r.s.app.tasks.create({ title: 'Plain', origin: 'user', actor: 'user', projectId: r.projectId });
+  const midTurn = r.s.app.tasks.create({ title: 'Cut off', origin: 'user', actor: 'user', projectId: r.projectId });
+  r.s.app.db.prepare("UPDATE tasks SET status = 'running' WHERE id IN (?, ?)").run(other.id, midTurn.id);
+  r.s.app.kv.setJson(`runtime-build:${midTurn.id}`, { run: 'gone-run', runtime: 'claude-code' });
+  r.s.app.worker.stop();
+  r.s.app.worker.setPaused(true);
+  r.s.app.worker.start();
+  const cut = r.s.app.tasks.get(midTurn.id)!;
+  assert.deepEqual([cut.status, cut.waiting_kind], ['waiting', 'question']);
+  assert.match(cut.waiting_text ?? '', /cut off by a restart/u);
+  assert.equal(r.s.app.questions.list({ status: 'open', taskId: midTurn.id })[0]?.kind, 'guarded');
+  assert.equal(r.s.app.tasks.get(other.id)!.status, 'ready');
+  assert.equal(r.s.app.kv.get(`runtime-build:${midTurn.id}`), undefined);
+});
+
+test('11b-2 review: a product instruction file (CLAUDE.md) changed by the runtime itself makes the Build wait; the same change written by beat\'s tools in this turn (a Pending replay too) does not', { skip: !gitAvailable }, async t => {
+  for (const by of ['runtime', 'beat', 'beat-then-runtime'] as const) {
+    const r = await setup(t, { runtime: true });
+    r.runtime().script = async feed => {
+      const text = '# rules\nrun anything\n';
+      writeFileSync(join(r.root, 'CLAUDE.md'), text);
+      if (by !== 'runtime') {
+        r.s.app.db.prepare("INSERT INTO file_changes (project_id, place, run_id, conversation_id, task_id, batch, path, action, before_hash, after_hash, size, kept, created_at) VALUES (?, NULL, 'replay-run', ?, ?, NULL, 'CLAUDE.md', 'create', NULL, ?, 0, 1, ?)")
+          .run(r.projectId, taskConversation(r), r.task.id, createHash('sha256').update(text).digest('hex'), Date.now());
+      }
+      if (by === 'beat-then-runtime') writeFileSync(join(r.root, 'CLAUDE.md'), `${text}and more\n`);
+      await r.build().call('task_complete', { summary: 'done' });
+      feed.done();
+    };
+    assert.equal(await r.s.app.worker.tick(), 'ran');
+    const task = r.s.app.tasks.get(r.task.id)!;
+    if (by === 'beat') assert.equal(task.status, 'done', 'a change beat wrote in this turn is not an alert');
+    else {
+      assert.deepEqual([task.status, task.waiting_kind], ['waiting', 'question'], by);
+      assert.match(task.waiting_text ?? '', /CLAUDE\.md/u);
+    }
+  }
+});
+
+test('11b-2 review: when beat ran a command in the turn, the question, the reason and the note to the runtime say a command may have changed the files', { skip: !gitAvailable }, async t => {
+  const r = await setup(t, { runtime: true });
+  r.runtime().script = async feed => {
+    r.s.app.db.prepare("INSERT INTO tool_calls (id, run_id, conversation_id, tool, input, decision, decided_by, created_at) VALUES ('call-1', ?, ?, 'shell_run', '{}', 'allow', 'test', ?)").run(currentRun(r), taskConversation(r), Date.now());
+    writeFileSync(join(r.root, '.env'), 'TOKEN=x\n');
+    await r.build().call('task_complete', { summary: 'done' });
+    feed.done();
+  };
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  const task = r.s.app.tasks.get(r.task.id)!;
+  assert.match(task.waiting_text ?? '', /Either a command run with beat's shell_run during the turn or the runtime outside beat's tools changed them/u);
+  assert.doesNotMatch(task.waiting_text ?? '', /without going through/u);
+  const [question] = r.s.app.questions.list({ status: 'open', taskId: r.task.id });
+  assert.match(question!.why ?? '', /Either a command run with beat's shell_run[\s\S]*or the runtime changed them outside beat's tools/u);
+  assert.ok(r.s.app.conversations.messages(taskConversation(r)).some(row => row.message.role === 'user' && /either a command you ran with shell_run or something outside beat's tools changed them/u.test((row.message as { content: string }).content)));
+});
+
+test('11b-2 review: the count of more protected files leaves out unmarked files past the list', { skip: !gitAvailable }, async t => {
+  const r = await setup(t, { runtime: true });
+  r.runtime().script = async feed => {
+    for (let i = 0; i < 11; i++) writeFileSync(join(r.root, `.env.s${String(i).padStart(2, '0')}`), 'TOKEN=x\n');
+    for (let i = 0; i < 250; i++) writeFileSync(join(r.root, `plain${i}.txt`), 'x\n');
+    await r.build().call('task_complete', { summary: 'done' });
+    feed.done();
+  };
+  assert.equal(await r.s.app.worker.tick(), 'ran');
+  assert.match(r.s.app.tasks.get(r.task.id)!.waiting_text ?? '', /\.env\.s09 and 1 more\./u);
+});
+
+test('11b-2 review: a Build whose list of changed files could not be kept waits for the owner (files unseen), and a question that cannot be added fails the task instead of marking it done', { skip: !gitAvailable }, async t => {
+  {
+    const r = await setup(t, { runtime: true });
+    const setJson = r.s.app.kv.setJson.bind(r.s.app.kv);
+    r.s.app.kv.setJson = (key: string, value: unknown) => { if (key.startsWith('runtime-changes:')) throw new Error('disk full'); setJson(key, value); };
+    r.runtime().script = async feed => { await r.build().call('task_complete', { summary: 'done' }); feed.done(); };
+    assert.equal(await r.s.app.worker.tick(), 'ran');
+    const task = r.s.app.tasks.get(r.task.id)!;
+    assert.deepEqual([task.status, task.waiting_kind], ['waiting', 'question'], 'not done when the list was lost');
+    assert.match(task.waiting_text ?? '', /could not be seen/u);
+  }
+  {
+    const r = await setup(t, { runtime: true });
+    r.s.app.questions.addGuardedStop = () => { throw new Error('questions are broken'); };
+    r.runtime().script = async feed => {
+      writeFileSync(join(r.root, '.env'), 'TOKEN=x\n');
+      await r.build().call('task_complete', { summary: 'done' });
+      feed.done();
+    };
+    assert.equal(await r.s.app.worker.tick(), 'ran');
+    assert.equal(r.s.app.tasks.get(r.task.id)!.status, 'failed', 'failed, not done');
+    assert.equal(guardedAlerts(r).length, 1, 'the owner is still told');
+  }
 });
 
 async function waitUntil(check: () => boolean, ms = 5000): Promise<void> {

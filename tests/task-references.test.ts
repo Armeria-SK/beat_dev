@@ -20,7 +20,7 @@ const CUT_ALWAYS = ['file_changes.task_id'];
 // タスクの ID を持つのに名前に task が入らない列（下の名前の見張りでは拾えないので、ここに書く）
 const UNNAMED = ['worktrees.proposal_id'];
 // kv の鍵: remove が一緒に消す
-const KV = ['created:task:', 'task-idle:', 'task-notice:', 'task-owner-run:', 'task-split:'];
+const KV = ['created:task:', 'runtime-build:', 'task-idle:', 'task-notice:', 'task-owner-run:', 'task-split:'];
 // 文字として残すもの（結び付きだけ切れる）: notifications.link の `#/tasks/<ID>` と notifications.dedup_key（approval: / waiting: / stuck: / failed: / split: に ID が入る）
 
 function tablesOf(db: DatabaseSync): string[] {
@@ -68,7 +68,7 @@ test('やわらかい参照の一覧は、DELETE の守りが見る表と同じ�
   assert.deepEqual(taskIdColumns(app.db), [...expected, 'zz_probe.origin_task_id', 'zz_probe.owningTask', 'zz_probe.task_ref']);
 });
 
-test('タスクごとの kv の鍵は task-split: と task-idle: と task-owner-run:（持ち主が頼んだ印）と task-notice:（作った会話へ知らせた印）と created:task:（この作業で作ったものの控え）だけで、DELETE が消す鍵と同じ', () => {
+test('タスクごとの kv の鍵は task-split: と task-idle: と task-owner-run:（持ち主が頼んだ印）と task-notice:（作った会話へ知らせた印）と created:task:（この作業で作ったものの控え）と runtime-build:（実行役の Build の回が動いている印）だけで、DELETE が消す鍵と同じ', () => {
   assert.deepEqual([...TASK_KV_PREFIXES].sort(), KV);
   const root = join(import.meta.dirname, '..', 'src');
   const found = new Set<string>();

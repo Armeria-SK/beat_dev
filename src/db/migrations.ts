@@ -749,4 +749,34 @@ export const MIGRATIONS: readonly Migration[] = [
   CREATE INDEX ix_pending_actions_status ON pending_actions (status, created_at DESC);
   CREATE INDEX ix_pending_actions_project ON pending_actions (project_id, status);
   `,
+  `
+  CREATE TABLE questions_next (
+    id INTEGER PRIMARY KEY,
+    project_id TEXT,
+    task_id TEXT,
+    conversation_id TEXT,
+    kind TEXT NOT NULL DEFAULT 'ai' CHECK (kind IN ('ai', 'stuck', 'check_failed', 'submit_refused', 'guarded')),
+    question TEXT NOT NULL,
+    why TEXT,
+    options TEXT NOT NULL DEFAULT '[]',
+    chosen INTEGER,
+    blocking INTEGER NOT NULL DEFAULT 0 CHECK (blocking IN (0, 1)),
+    acceptance_item TEXT,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'answered')),
+    answer TEXT,
+    answer_kind TEXT CHECK (answer_kind IN ('kept', 'changed')),
+    fix_task_id TEXT,
+    tainted INTEGER NOT NULL DEFAULT 0 CHECK (tainted IN (0, 1)),
+    created_at INTEGER NOT NULL,
+    answered_at INTEGER,
+    category TEXT NOT NULL DEFAULT 'other'
+  ) STRICT;
+  INSERT INTO questions_next (id, project_id, task_id, conversation_id, kind, question, why, options, chosen, blocking, acceptance_item, status, answer, answer_kind, fix_task_id, tainted, created_at, answered_at, category)
+  SELECT id, project_id, task_id, conversation_id, kind, question, why, options, chosen, blocking, acceptance_item, status, answer, answer_kind, fix_task_id, tainted, created_at, answered_at, category FROM questions;
+  DROP TABLE questions;
+  ALTER TABLE questions_next RENAME TO questions;
+  CREATE INDEX ix_questions_status ON questions (status, created_at DESC);
+  CREATE INDEX ix_questions_project ON questions (project_id, status);
+  CREATE INDEX ix_questions_task ON questions (task_id);
+  `,
 ];
