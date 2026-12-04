@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -11,7 +11,7 @@ import { Runs, type RunRow } from '../src/db/runs.ts';
 import type { Usage } from '../src/engine/types.ts';
 import { tempDir } from './helpers.ts';
 
-const BACKUP = /^beat-v\d+-.+\.db$/;
+const BACKUP = /^beat-v\d+-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z\.db$/;
 
 test('マイグレーションは新規でも再オープンでも同じ状態になる', t => {
   const path = join(tempDir(t), 'beat.db');
@@ -38,22 +38,35 @@ test('未適用のマイグレーションがあれば、適用前にバック�
   assert.equal(readdirSync(join(dir, 'backups')).length, 1);
 });
 
-test('バックアップは新しい 3 個だけ残し、形の違うファイルは触らない', t => {
+test('バックアップは新しい 3 個だけ残す（今書いたものは必ず残り、手で付けた名前には触らない）', t => {
   const dir = tempDir(t);
   const backups = join(dir, 'backups');
-  const migrate = (name: string) => {
-    openDatabase(join(dir, name), MIGRATIONS.slice(0, 1)).close();
-    openDatabase(join(dir, name), MIGRATIONS, { backupDir: backups }).close();
-  };
-  migrate('a.db');
-  const [first] = readdirSync(backups);
-  for (const name of ['beat-v1-2020-01-01T00-00-00-000Z.db', 'beat-v1-2020-01-02T00-00-00-000Z.db', 'beat-v2-2020-01-03T00-00-00-000Z.db', 'beat-v2-2020-01-04T00-00-00-000Z.db', 'notes.txt', 'beat-vX.db']) writeFileSync(join(backups, name), '');
-  migrate('b.db');
+  mkdirSync(backups);
+  const future = [1, 2, 3].map(n => `beat-v1-299${n}-01-01T00-00-00-000Z.db`);
+  const old = ['beat-v1-2020-01-01T00-00-00-000Z.db', 'beat-v2-2020-01-04T00-00-00-000Z.db'];
+  const manual = ['beat-v1-manual.db', 'beat-v3-2020-01-01T00-00-00-000Z - Copy.db', 'notes.txt'];
+  for (const name of [...future, ...old, ...manual]) writeFileSync(join(backups, name), '');
+  openDatabase(join(dir, 'a.db'), MIGRATIONS.slice(0, 1)).close();
+  openDatabase(join(dir, 'a.db'), MIGRATIONS, { backupDir: backups }).close();
   const all = readdirSync(backups);
   const kept = all.filter(n => BACKUP.test(n));
   assert.equal(kept.length, 3);
-  assert.ok(kept.includes(first!) && kept.includes('beat-v2-2020-01-04T00-00-00-000Z.db'));
-  assert.ok(all.includes('notes.txt') && all.includes('beat-vX.db'));
+  assert.ok(kept.some(n => !future.includes(n) && !old.includes(n)), '今書いた控えは残る');
+  assert.ok(kept.includes(future[2]!) && !kept.includes(future[0]!));
+  for (const name of manual) assert.ok(all.includes(name));
+});
+
+test('古い控えが消せなくても、起動とマイグレーションは止まらない', t => {
+  const dir = tempDir(t);
+  const backups = join(dir, 'backups');
+  const stuck = join(backups, 'beat-v1-2020-01-01T00-00-00-000Z.db');
+  mkdirSync(stuck, { recursive: true });
+  writeFileSync(join(stuck, 'x'), '');
+  for (const n of [1, 2, 3]) writeFileSync(join(backups, `beat-v1-299${n}-01-01T00-00-00-000Z.db`), '');
+  openDatabase(join(dir, 'a.db'), MIGRATIONS.slice(0, 1)).close();
+  const db = openDatabase(join(dir, 'a.db'), MIGRATIONS, { backupDir: backups });
+  assert.equal((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, MIGRATIONS.length);
+  db.close();
 });
 
 test('発言を追加すると、会話の行が無くても同じトランザクションで作る', () => {
