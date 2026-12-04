@@ -103,14 +103,16 @@ test('要件の聞き取りの文: ファイルを書くのは Build で、計�
   const gitRoot = tempDir(t);
   mkdirSync(join(gitRoot, '.git'));
   const plainRoot = tempDir(t);
-  const at = new Date('2026-01-01T00:00:00Z');
   for (const raw of [requirementsText(paths, 100_000), requirementsText(paths, 12_672)]) {
-    const git = buildDynamic('UTC', 'en', at, 'plan', { name: 'p', root: gitRoot }, raw);
-    const plain = buildDynamic('UTC', 'en', at, 'plan', { name: 'p', root: plainRoot }, raw);
+    const git = buildDynamic('en', 'plan', { name: 'p', root: gitRoot }, raw);
+    const plain = buildDynamic('en', 'plan', { name: 'p', root: plainRoot }, raw);
     assert.match(git, /"Build with this plan" button in the Plan pane/u);
     assert.doesNotMatch(git, /Start with this plan|\{build_button\}/u, 'git の製品の指示には、画面に出ない名前を書かない');
     assert.match(plain, /"Start with this plan" button in the Plan pane/u);
     assert.doesNotMatch(plain, /Build with this plan|\{build_button\}/u, 'git でない製品の指示には、画面に出ない名前を書かない');
+    assert.match(git, /"Approve changes and Build"/u, '承認待ちのときのボタンの名前も、省略せず本物のまま');
+    assert.match(plain, /"Approve changes and Start"/u);
+    assert.doesNotMatch(git + plain, /Approve changes and \.\.\.|\{approve_button\}/u);
     assert.match(git, /in English/u, '日本語で書くときも、ボタンの名前は画面と同じ英語のまま');
   }
   for (const text of [requirementsText(paths, 100_000), requirementsText(paths, 12_672)]) {
@@ -146,17 +148,16 @@ test('self-fix S5 計画の大きさ: plan_write の説明が、書く前に件�
 });
 
 test('3-2-s 毎回の system（関数）: 製品の計画モードで聞き取りの文があれば、汎用の計画の 1 行と plan_write の 1 行の代わりに入る。製品に属さない計画モード・製品の自動承認のモードは今のまま', () => {
-  const at = new Date('2026-11-12T00:00:00Z');
   const product = { name: 'Shop', root: 'C:/shop' };
   const text = '# Requirements interview\nAsk.';
-  const planned = buildDynamic('UTC', 'en', at, 'plan', product, text);
+  const planned = buildDynamic('en', 'plan', product, text);
   assert.ok(planned.endsWith(`\n${text}`), planned);
   assert.doesNotMatch(planned, /numbered list of steps|Write the plan with plan_write/u);
-  assert.match(buildDynamic('UTC', 'en', at, 'plan', undefined, text), /numbered list of steps/u, '製品に属さない会話には入れない');
-  assert.doesNotMatch(buildDynamic('UTC', 'en', at, 'plan', undefined, text), /Requirements interview/u);
-  assert.doesNotMatch(buildDynamic('UTC', 'en', at, 'auto', product, text), /Requirements interview|numbered list/u);
-  assert.match(buildDynamic('UTC', 'en', at, 'plan', product), /numbered list of steps/u, '文が無い（子の担当）ときは汎用の 1 行');
-  assert.doesNotMatch(buildDynamic('UTC', 'en', at, 'plan', product), /Requirements interview/u);
+  assert.match(buildDynamic('en', 'plan', undefined, text), /numbered list of steps/u, '製品に属さない会話には入れない');
+  assert.doesNotMatch(buildDynamic('en', 'plan', undefined, text), /Requirements interview/u);
+  assert.doesNotMatch(buildDynamic('en', 'auto', product, text), /Requirements interview|numbered list/u);
+  assert.match(buildDynamic('en', 'plan', product), /numbered list of steps/u, '文が無い（子の担当）ときは汎用の 1 行');
+  assert.doesNotMatch(buildDynamic('en', 'plan', product), /Requirements interview/u);
 });
 
 test('3-2-s 毎回の system（本物の App）: 製品の計画モードの会話に聞き取りの文、自動承認のモード・製品に属さない計画モードには無い。使える量が 32,000 より小さいモデルでは小さい形', async t => {

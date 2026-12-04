@@ -210,7 +210,7 @@ test('F3 エンジン: 考える部分を返事と一緒に保存し、同じ実
   await new Promise<void>(resolve => web.server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${(web.server.address() as AddressInfo).port}`;
   web.setOrigins([origin]);
-  t.after(async () => { web.server.closeAllConnections(); await new Promise(r => web.server.close(r)); app.close(); });
+  t.after(async () => { web.server.closeAllConnections(); await new Promise(r => web.server.close(r)); await app.shutdown(); });
   mkdirSync(paths.workspace, { recursive: true });
   const think: ThinkingBlock = { type: 'thinking', thinking: '', signature: 'SIG-ENGINE', at: 0, lead: true };
   const thinkThenList: Script = async function* (req) {
@@ -251,7 +251,7 @@ async function engineApp(t: { after: (fn: () => void) => void }, contextLength =
   await app.status.probeAll(app.config());
   const events: RunEvent[] = [];
   app.bus.subscribe(e => events.push(e.event));
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   mkdirSync(paths.workspace, { recursive: true });
   const run = async (conversationId: string, text: string) => {
     const outcome = app.engine.send(conversationId, text);

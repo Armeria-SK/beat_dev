@@ -53,7 +53,7 @@ async function setup(t: { after: (fn: () => void | Promise<void>) => void }) {
   await new Promise<void>(resolve => web.server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${(web.server.address() as AddressInfo).port}`;
   web.setOrigins([origin]);
-  t.after(async () => { web.server.closeAllConnections(); await new Promise(r => web.server.close(r)); s.app.close(); });
+  t.after(async () => { web.server.closeAllConnections(); await new Promise(r => web.server.close(r)); await s.app.shutdown(); });
   const json = async (path: string, method: string, body?: unknown) => {
     const res = await fetch(`${origin}${path}`, { method, headers: { Origin: origin, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
     return { status: res.status, body: await res.json().catch(() => ({})) as any };
@@ -271,5 +271,5 @@ test('起動の時点で（settleStaleNotifications）、答えようのない�
     assert.equal(readAt(ids.elsewhere), null, 'タスク 1 件を指さない通知（一覧へのリンク）は触らない');
     assert.deepEqual(second.app.notifications.list().filter(n => n.read_at === null).map(n => n.id), [ids.elsewhere, ids.failed, ids.waiting], '先頭に残るのも、その 3 件だけ');
     assert.ok(second.app.notifications.notify({ kind: 'task_failed', title: 'again', link: `#/tasks/${retriedEarlier.id}`, dedupKey: 'failed:2' }), '掃除で既読にした分は、同じ dedupKey の次の通知を止めない');
-  } finally { second.app.close(); }
+  } finally { await second.app.shutdown(); }
 });

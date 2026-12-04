@@ -20,7 +20,7 @@ async function start(t: { after: (fn: () => void) => void }, routing: Partial<Ap
   config.routing = { chat: [], background: [], ...routing, retriesPerModel: 0 };
   writeFileSync(paths.config, JSON.stringify(config));
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, workerTimers: false, adapterOverride: p => new FakeAdapter(p) });
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   await app.status.probeAll(app.config());
   const reroute = (next: Partial<AppConfig['routing']>, bgContext?: number) => {
     const current = app.config();

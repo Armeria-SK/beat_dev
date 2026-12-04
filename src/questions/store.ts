@@ -314,7 +314,15 @@ export class QuestionStore {
     const tasks = this.options.tasks;
     if (!tasks || task.status !== 'waiting' || task.waiting_kind !== 'question') return false;
     const id = this.#waitedOn(task.id);
-    if (id === undefined || this.get(id)?.status !== 'answered') return false;
+    const row = id === undefined ? undefined : this.get(id);
+    if (!row || row.status !== 'answered') return false;
+    // 「止める」で取り消したタスクを戻したら、同じ質問を立て直して返事待ちのままにする
+    const options = optionsOf(row.options);
+    if (this.#legacyStop(row, options, row.answer === options[1] ? 1 : null)) {
+      const again = this.#insert({ kind: row.kind, category: row.category, projectId: row.project_id, taskId: row.task_id, conversationId: row.conversation_id, question: row.question, why: row.why, options, chosen: null, blocking: true, tainted: row.tainted === 1 }, true);
+      this.options.onChange?.({ id: again.id, projectId: again.project_id, status: 'open' });
+      return false;
+    }
     tasks.setReady(task.id, { actor: 'user' });
     return true;
   }

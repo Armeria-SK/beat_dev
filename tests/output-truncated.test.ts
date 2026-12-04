@@ -52,7 +52,7 @@ async function setup(t: { after: (fn: () => void) => void }, model?: ModelConfig
   await app.status.probeAll(app.config());
   const events: RunEvent[] = [];
   app.bus.subscribe(e => events.push(e.event));
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   mkdirSync(paths.workspace, { recursive: true });
   const run = async (text: string) => {
     const outcome = app.engine.send('c1', text);

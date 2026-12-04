@@ -649,13 +649,13 @@ test('PowerShell の引数: 文字コードの設定のあと、コマンドの�
 const autoShell = resolveShell('auto');
 const powershellAuto = process.platform === 'win32' && /^(?:powershell|pwsh)$/u.test(autoShell.name);
 
-test('PowerShell の前置き: npm・pnpm・yarn の .ps1 の shim には、ガードと同じ探し方で見つけた .cmd への別名を固定の文で置く', { skip: process.platform !== 'win32' && 'Windows の PATHEXT の探し方' }, t => {
+test('PowerShell の前置き: npm・npx・pnpm・yarn の .ps1 の shim には、ガードと同じ探し方で見つけた .cmd への別名を固定の文で置く', { skip: process.platform !== 'win32' && 'Windows の PATHEXT の探し方' }, t => {
   const root = tempDir(t);
   const both = join(root, "it's ‘q’‚r‛");
   const ps1Only = join(root, 'ps1-only');
   mkdirSync(both, { recursive: true });
   mkdirSync(ps1Only, { recursive: true });
-  for (const name of ['pnpm.cmd', 'pnpm.ps1', 'yarn.cmd']) writeFileSync(join(both, name), '');
+  for (const name of ['pnpm.cmd', 'pnpm.ps1', 'yarn.cmd', 'npx.cmd', 'npx.ps1']) writeFileSync(join(both, name), '');
   writeFileSync(join(ps1Only, 'npm.ps1'), '');
   writeFileSync(join(both, 'npm.cmd'), '');
   writeFileSync(join(both, 'npm.ps1'), '');
@@ -665,6 +665,7 @@ test('PowerShell の前置き: npm・pnpm・yarn の .ps1 の shim には、ガ�
   const script = resolveShell('powershell').args('x')[3]!;
   const quoted = join(both, 'pnpm.cmd').replace(/['‘’‚‛]/gu, '$&$&');
   assert.ok(script.includes(`Set-Alias pnpm '${quoted}' -Scope Global;`), script);
+  assert.ok(script.includes(`Set-Alias npx '${join(both, 'npx.cmd').replace(/['‘’‚‛]/gu, '$&$&')}' -Scope Global;`), 'npx も同じ（.ps1 は実行ポリシーで止まる）');
   assert.equal(findExecutable('pnpm', scrubEnv(), root, { powershell: true }), join(both, 'pnpm.cmd'), 'ガードが見るファイルと同じ');
   assert.ok(!/Set-Alias npm /u.test(script), '先に .ps1 だけのフォルダがあれば別名を置かない（PowerShell も先にそれを選ぶ）');
   assert.ok(!/Set-Alias yarn /u.test(script), '.ps1 の無い .cmd には別名は要らない');

@@ -25,7 +25,7 @@ async function setup(t: { after: (fn: () => void) => void }, edit: (c: AppConfig
   let adapter!: FakeAdapter;
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, workerTimers: false, adapterOverride: p => (adapter = new FakeAdapter(p)) });
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const root = join(dir, 'product');
   mkdirSync(root);
   const real = realpathSync.native(root);
@@ -64,13 +64,12 @@ test('plan-mode memory line: with memory review off, the model does not promise 
 });
 
 test('plan-mode memory line: buildDynamic adds it only with a product in plan mode, before the plan instruction, and leaves other output unchanged', () => {
-  const at = new Date('2026-11-12T00:00:00Z');
   const product = { name: 'Shop', root: 'C:/shop' };
-  const plan = buildDynamic('UTC', 'en', at, 'plan', { ...product, memory: 'review' }, 'Write the plan with plan_write.');
+  const plan = buildDynamic('en', 'plan', { ...product, memory: 'review' }, 'Write the plan with plan_write.');
   assert.match(plan, LATER);
   assert.ok(plan.endsWith('\nWrite the plan with plan_write.'), plan);
-  assert.match(buildDynamic('UTC', 'en', at, 'plan', { ...product, memory: 'off' }), OFF);
-  assert.equal(buildDynamic('UTC', 'en', at, 'auto', { ...product, memory: 'review' }), buildDynamic('UTC', 'en', at, 'auto', product));
-  assert.equal(buildDynamic('UTC', 'en', at, 'plan', product), buildDynamic('UTC', 'en', at, 'plan', { ...product, memory: undefined }));
-  assert.doesNotMatch(buildDynamic('UTC', 'en', at, 'plan', product), /cannot save to it/u, 'without the memory flag (e.g. a child run) nothing is added');
+  assert.match(buildDynamic('en', 'plan', { ...product, memory: 'off' }), OFF);
+  assert.equal(buildDynamic('en', 'auto', { ...product, memory: 'review' }), buildDynamic('en', 'auto', product));
+  assert.equal(buildDynamic('en', 'plan', product), buildDynamic('en', 'plan', { ...product, memory: undefined }));
+  assert.doesNotMatch(buildDynamic('en', 'plan', product), /cannot save to it/u, 'without the memory flag (e.g. a child run) nothing is added');
 });

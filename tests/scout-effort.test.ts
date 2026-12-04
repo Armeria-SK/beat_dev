@@ -31,7 +31,7 @@ async function setup(t: { after: (fn: () => void) => void }, edit: (c: AppConfig
     adapterOverride: p => { adapter ??= new FakeAdapter(p); return adapter; },
   });
   await app.status.probeAll(app.config());
-  t.after(() => { app.worker.stop(); app.engine.stopAll(); app.close(); });
+  t.after(() => app.shutdown());
   const root = join(dir, 'shop');
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'src', 'a.ts'), 'export const a = 1;\n');

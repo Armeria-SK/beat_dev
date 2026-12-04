@@ -68,7 +68,7 @@ async function sandbox(t: { after: (fn: () => void) => void }, options: Options)
   };
   let adapter!: ClassifierAdapter;
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, workerTimers: false, botMemory: true, webNetwork: network, adapterOverride: p => { adapter = new ClassifierAdapter(p); adapter.answer = options.answer ?? ALLOW; return adapter; } });
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   await app.status.probeAll(app.config());
   const ws = paths.workspace;
   mkdirSync(join(ws, 'project'), { recursive: true });

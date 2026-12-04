@@ -29,7 +29,7 @@ async function setup(t: { after: (fn: () => void) => void }) {
     adapterOverride: p => { const a = new FakeAdapter(p); adapters.set(p.id, a); return a; },
   });
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const send = async (cid: string) => {
     const outcome = app.engine.send(cid, 'こんにちは');
     assert.ok(outcome.ok);

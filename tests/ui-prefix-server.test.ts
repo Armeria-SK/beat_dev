@@ -65,7 +65,7 @@ async function realPrefix(t: { after: (fn: () => void | Promise<void>) => void }
   await new Promise<void>(resolve => web.server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${(web.server.address() as AddressInfo).port}`;
   web.setOrigins([origin]);
-  t.after(async () => { app.worker.stop(); app.engine.stopAll(); web.server.closeAllConnections(); await new Promise(r => web.server.close(r)); app.close(); });
+  t.after(async () => { web.server.closeAllConnections(); await new Promise(r => web.server.close(r)); await app.shutdown(); });
 
   const product = join(dir, 'product');
   mkdirSync(product, { recursive: true });

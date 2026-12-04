@@ -24,7 +24,7 @@ const place = (workspace: string, name: string, description = `${name} の説明
 const open: App[] = [];
 async function boot(t: { after: (fn: () => void) => void }, options: { root?: string; before?: (workspace: string) => void; log?: (line: string) => void } = {}) {
   // Windows では開いたままの DB のフォルダを消せないので、App を閉じる処理を、フォルダを消す処理より先に登録する
-  if (!options.root) t.after(() => { for (const a of open.splice(0)) { try { a.close(); } catch { /* 閉じ済み */ } } });
+  if (!options.root) t.after(async () => { for (const a of open.splice(0)) await a.shutdown(); });
   const root = options.root ?? tempDir(t);
   const paths = resolvePaths(root);
   mkdirSync(paths.workspace, { recursive: true });

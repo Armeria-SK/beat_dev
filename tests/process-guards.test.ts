@@ -25,16 +25,16 @@ interface Rig {
   readonly lines: string[];
   readonly calls: string[];
   readonly exits: number[];
-  /** 外の MCP サーバーを閉じる待ちを終わらせる */
-  finishMcp(): void;
+  /** 動いている仕事を止める待ち（drain）を終わらせる */
+  finishDrain(): void;
 }
 
 interface RigOptions {
-  mcpWaitMs?: number;
+  drainWaitMs?: number;
   /** closeApp が投げる中身（Error の文） */
   closeAppError?: string;
   closeWebThrows?: boolean;
-  stopMcpThrows?: boolean;
+  drainThrows?: boolean;
   secrets?: string[];
   /** 設定の鍵を読む関数が投げる */
   secretsThrow?: boolean;
@@ -47,7 +47,7 @@ function rig(options: RigOptions = {}): Rig {
   const lines: string[] = [];
   const calls: string[] = [];
   const exits: number[] = [];
-  let finishMcp = (): void => undefined;
+  let finishDrain = (): void => undefined;
   const secretsOf = (): string[] => {
     if (options.secretsThrow) throw new Error('registry is not ready');
     return options.secrets ?? [];
@@ -62,21 +62,21 @@ function rig(options: RigOptions = {}): Rig {
       calls.push('web');
       if (options.closeWebThrows) throw new Error('server was never listening');
     },
-    stopMcp: () => {
-      calls.push('mcp');
-      if (options.stopMcpThrows) throw new Error('mcp manager is gone');
-      return new Promise<void>(resolve => { finishMcp = resolve; });
+    drain: () => {
+      calls.push('drain');
+      if (options.drainThrows) throw new Error('the app is gone');
+      return new Promise<void>(resolve => { finishDrain = resolve; });
     },
     closeApp: () => {
       calls.push('app');
       if (options.closeAppError !== undefined) throw new Error(options.closeAppError);
     },
     exit: code => { exits.push(code); },
-    mcpWaitMs: options.mcpWaitMs ?? 60_000,
+    drainWaitMs: options.drainWaitMs ?? 60_000,
     secrets: secretsOf,
   });
   installProcessGuards({ proc, log, shutdown, secrets: secretsOf });
-  return { proc, lines, calls, exits, finishMcp: () => finishMcp() };
+  return { proc, lines, calls, exits, finishDrain: () => finishDrain() };
 }
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -110,7 +110,7 @@ test('A1: 記録に出るスタックから秘密が伏せられる（形で見�
   assert.doesNotMatch(text, /sk-ant-test-0000000000000000/u);
   assert.doesNotMatch(text, /hunter2-exact-secret/u);
   assert.match(text, /call failed with key/u);
-  r.finishMcp(); // 待ちの時計を残さない
+  r.finishDrain(); // 待ちの時計を残さない
   await tick();
 });
 
@@ -118,60 +118,60 @@ test('A1: 捕まえていない例外は [ERROR] を出し、いまの止め方�
   const r = rig();
   r.proc.emit('uncaughtException', new Error('thrown from a timer'));
   assert.match(r.lines[0]!, /^\[ERROR\] .*thrown from a timer/u);
-  assert.match(r.lines.join('\n'), /Shutting down/u, '止め方の 1 行が出る');
-  assert.deepEqual(r.calls, ['web', 'mcp'], '先に画面側と MCP を閉じにいく');
-  assert.deepEqual(r.exits, [], 'MCP を閉じ終わるまでは終わらない');
-  r.finishMcp();
+  assert.match(r.lines.join('\n'), /Shutting down….*Ctrl\+C again/u, '止め方の 1 行が出て、もう 1 回押せばすぐ止まると言う');
+  assert.deepEqual(r.calls, ['web', 'drain'], '先に画面側を閉じ、動いている仕事を止めにいく');
+  assert.deepEqual(r.exits, [], '止め終わるまでは終わらない');
+  r.finishDrain();
   await tick();
-  assert.deepEqual(r.calls, ['web', 'mcp', 'app']);
+  assert.deepEqual(r.calls, ['web', 'drain', 'app']);
   assert.deepEqual(r.exits, [1]);
 });
 
-test('A1: 止めている途中でまた例外が出ても、MCP の待ちを飛ばさない（記録だけ増える）', async () => {
+test('A1: 止めている途中でまた例外が出ても、止める待ちを飛ばさない（記録だけ増える）', async () => {
   const r = rig();
   r.proc.emit('uncaughtException', new Error('first'));
   r.proc.emit('uncaughtException', new Error('second'));
   assert.equal(r.lines.filter(line => line.startsWith('[ERROR]')).length, 2);
-  assert.deepEqual(r.calls, ['web', 'mcp']);
+  assert.deepEqual(r.calls, ['web', 'drain']);
   assert.deepEqual(r.exits, []);
-  r.finishMcp();
+  r.finishDrain();
   await tick();
   assert.deepEqual(r.exits, [1]);
 });
 
-test('A2: 1 回目の SIGINT は今までどおり（Shutting down… → MCP を閉じる → app.close() → 終了コード 0）', async () => {
+test('A2: 1 回目の SIGINT は今までどおり（Shutting down… → 動いている仕事を止める → app.close() → 終了コード 0）', async () => {
   const r = rig();
   r.proc.emit('SIGINT');
   assert.match(r.lines.join('\n'), /Shutting down/u);
-  assert.deepEqual(r.calls, ['web', 'mcp']);
+  assert.deepEqual(r.calls, ['web', 'drain']);
   assert.deepEqual(r.exits, []);
-  r.finishMcp();
+  r.finishDrain();
   await tick();
-  assert.deepEqual(r.calls, ['web', 'mcp', 'app']);
+  assert.deepEqual(r.calls, ['web', 'drain', 'app']);
   assert.deepEqual(r.exits, [0]);
 });
 
 test('A2: SIGTERM も SIGINT と同じ止め方になる', async () => {
   const r = rig();
   r.proc.emit('SIGTERM');
-  r.finishMcp();
+  r.finishDrain();
   await tick();
-  assert.deepEqual(r.calls, ['web', 'mcp', 'app']);
+  assert.deepEqual(r.calls, ['web', 'drain', 'app']);
   assert.deepEqual(r.exits, [0]);
 });
 
-test('A2: MCP を閉じる待ちの間の 2 回目の SIGINT は、待ちを飛ばして app.close() を 1 回だけ呼んでから終わる', async () => {
+test('A2: 止める待ちの間の 2 回目の SIGINT は、待ちを飛ばして app.close() を 1 回だけ呼んでから終わる', async () => {
   const r = rig();
   r.proc.emit('SIGINT');
   assert.deepEqual(r.exits, []);
   r.proc.emit('SIGINT');
-  assert.deepEqual(r.calls, ['web', 'mcp', 'app'], 'MCP が閉じ終わっていなくても app.close() を通る');
+  assert.deepEqual(r.calls, ['web', 'drain', 'app'], '止め終わっていなくても app.close() を通る');
   assert.deepEqual(r.exits, [0]);
-  // 3 回目と、遅れて閉じ終わった MCP の待ちは、何も足さない
+  // 3 回目と、遅れて閉じ終わった 止める待ちは、何も足さない
   r.proc.emit('SIGINT');
-  r.finishMcp();
+  r.finishDrain();
   await tick();
-  assert.deepEqual(r.calls, ['web', 'mcp', 'app']);
+  assert.deepEqual(r.calls, ['web', 'drain', 'app']);
   assert.deepEqual(r.exits, [0]);
 });
 
@@ -179,51 +179,51 @@ test('A2: SIGINT のあとの SIGTERM（種類がちがっても 2 回目）も�
   const r = rig();
   r.proc.emit('SIGINT');
   r.proc.emit('SIGTERM');
-  assert.deepEqual(r.calls, ['web', 'mcp', 'app']);
+  assert.deepEqual(r.calls, ['web', 'drain', 'app']);
   assert.deepEqual(r.exits, [0]);
 });
 
-test('A2: 2 回目が来なくても、MCP の待ちは決めた時間で切れて終わる', async () => {
-  const r = rig({ mcpWaitMs: 15 });
+test('A2: 2 回目が来なくても、止める待ちは決めた時間で切れて終わる', async () => {
+  const r = rig({ drainWaitMs: 15 });
   r.proc.emit('SIGINT');
   await new Promise(resolve => setTimeout(resolve, 80));
-  assert.deepEqual(r.calls, ['web', 'mcp', 'app']);
+  assert.deepEqual(r.calls, ['web', 'drain', 'app']);
   assert.deepEqual(r.exits, [0]);
 });
 
 test('app.close() が投げても、終了は止まらない（受け口を付けたあとは、投げっぱなしだと動き続けてしまう）', async () => {
   const r = rig({ closeAppError: 'db is already closed' });
   r.proc.emit('SIGINT');
-  r.finishMcp();
+  r.finishDrain();
   await tick();
   assert.deepEqual(r.exits, [0]);
   assert.ok(r.lines.some(line => line.startsWith('[ERROR]') && line.includes('db is already closed')));
 });
 
 // ── レビューの指摘（1〜4）──
-test('指摘1: closeWeb が投げても、MCP を閉じて app.close() を通り、終了コード 0 で終わる（止めかけのまま動き続けない）', async () => {
-  const r = rig({ closeWebThrows: true, mcpWaitMs: 15 });
+test('指摘1: closeWeb が投げても、動いている仕事を止めて app.close() を通り、終了コード 0 で終わる（止めかけのまま動き続けない）', async () => {
+  const r = rig({ closeWebThrows: true, drainWaitMs: 15 });
   r.proc.emit('SIGINT');
   await new Promise(resolve => setTimeout(resolve, 80));
-  assert.deepEqual(r.calls, ['web', 'mcp', 'app']);
+  assert.deepEqual(r.calls, ['web', 'drain', 'app']);
   assert.deepEqual(r.exits, [0]);
   assert.ok(r.lines.some(line => line.startsWith('[ERROR]') && line.includes('server was never listening')), '失敗は記録に出る');
 });
 
 test('指摘1: 捕まえていない例外の止め方で closeWeb が投げても、終了コード 1 で終わる', async () => {
-  const r = rig({ closeWebThrows: true, mcpWaitMs: 15 });
+  const r = rig({ closeWebThrows: true, drainWaitMs: 15 });
   r.proc.emit('uncaughtException', new Error('first'));
   await new Promise(resolve => setTimeout(resolve, 80));
-  assert.deepEqual(r.calls, ['web', 'mcp', 'app']);
+  assert.deepEqual(r.calls, ['web', 'drain', 'app']);
   assert.deepEqual(r.exits, [1]);
 });
 
-test('指摘1: stopMcp が同期で投げても、待ちを待たずに app.close() を通って終わる', async () => {
-  const r = rig({ stopMcpThrows: true });
+test('指摘1: drain が同期で投げても、待ちを待たずに app.close() を通って終わる', async () => {
+  const r = rig({ drainThrows: true });
   r.proc.emit('SIGINT');
   await tick();
   await tick();
-  assert.deepEqual(r.calls, ['web', 'mcp', 'app'], 'mcpWaitMs（60 秒）を待たない');
+  assert.deepEqual(r.calls, ['web', 'drain', 'app'], 'drainWaitMs（60 秒）を待たない');
   assert.deepEqual(r.exits, [0]);
 });
 
@@ -250,8 +250,8 @@ test('指摘2: 受け口の中で何かが投げても、記録の行は必ず 1
   Object.setPrototypeOf(hostile, Error.prototype);
   assert.doesNotThrow(() => { r.proc.emit('uncaughtException', hostile); });
   assert.match(r.lines[0]!, /^\[ERROR\] Uncaught exception: /u);
-  assert.deepEqual(r.calls, ['web', 'mcp'], '止め方には進む');
-  r.finishMcp();
+  assert.deepEqual(r.calls, ['web', 'drain'], '止め方には進む');
+  r.finishDrain();
   await tick();
   assert.deepEqual(r.exits, [1]);
 });
@@ -270,7 +270,7 @@ test('指摘2: 素の object の中の鍵も伏せる（形で見つかる鍵・
 test('指摘3: app.close() の失敗の行からも秘密が伏せられる', async () => {
   const r = rig({ closeAppError: 'close failed with sk-ant-test-0000000000000000 and hunter2-exact-secret', secrets: ['hunter2-exact-secret'] });
   r.proc.emit('SIGINT');
-  r.finishMcp();
+  r.finishDrain();
   await tick();
   assert.deepEqual(r.exits, [0]);
   const failure = r.lines.filter(line => line.startsWith('[ERROR]'));
@@ -285,7 +285,7 @@ test('指摘4: 設定の鍵を読む関数が投げても、記録は出て、�
     r.proc.emit('unhandledRejection', new Error('boom with sk-ant-test-0000000000000000'));
     r.proc.emit('uncaughtException', new Error('again with sk-ant-test-0000000000000000'));
   });
-  r.finishMcp();
+  r.finishDrain();
   await tick();
   assert.equal(r.lines.filter(line => line.startsWith('[ERROR]')).length, 2);
   const text = r.lines.join('\n');
@@ -298,7 +298,7 @@ test('指摘4: 設定の鍵を読む関数が投げても、記録は出て、�
 test('指摘3 と 4: 鍵を読む関数が投げているときの app.close() の失敗の行も、形で見つかる鍵は伏せられる', async () => {
   const r = rig({ secretsThrow: true, closeAppError: 'close failed with sk-ant-test-0000000000000000' });
   r.proc.emit('SIGINT');
-  r.finishMcp();
+  r.finishDrain();
   await tick();
   assert.deepEqual(r.exits, [0]);
   const failure = r.lines.filter(line => line.startsWith('[ERROR]'));
@@ -326,7 +326,7 @@ test('B5: 鍵が 2 万個ある object を渡しても、記録は 1 行・20,00
   const long = rig();
   long.proc.emit('uncaughtException', new Error(`m${'m'.repeat(100_000)}`));
   assert.ok(long.lines[0]!.length <= '[ERROR] Uncaught exception: '.length + LIMIT, 'uncaughtException も同じ上限');
-  long.finishMcp();
+  long.finishDrain();
   await tick();
 });
 
@@ -406,8 +406,8 @@ test('B5: unhandledRejection の記録の出口が投げても、受け口は投
   assert.deepEqual(flaky.lines, []);
   // uncaughtException は、記録の出口が投げても止め方に進む（今までどおり）
   flaky.proc.emit('uncaughtException', new Error('second'));
-  assert.deepEqual(flaky.calls, ['web', 'mcp']);
-  flaky.finishMcp();
+  assert.deepEqual(flaky.calls, ['web', 'drain']);
+  flaky.finishDrain();
   await tick();
   assert.deepEqual(flaky.exits, [1]);
 });

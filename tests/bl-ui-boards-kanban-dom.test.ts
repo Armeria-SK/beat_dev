@@ -206,7 +206,8 @@ ${'The backup finished. '.repeat(12)}
   const bad: Task = { ...done('bad', 'pa', 11), status: 'failed', result_summary: 'Disk was full.' };
   const born: Task = { ...done('born', 'pa', 12), result_summary: long, created_in_conversation: SOURCE };
   const bornBad: Task = { ...done('bornbad', 'pa', 13), status: 'failed', result_summary: 'x', created_in_conversation: SOURCE };
-  serveBoard([], [ok, bad, born, bornBad]);
+  const awaiting: Task = { ...done('wait', 'pa', 14), result_summary: 'Needs a look.', check_state: 'awaiting', items: { owned: 1, met: 0, remaining: ['A-1'] } };
+  serveBoard([], [ok, bad, born, bornBad, awaiting]);
   const { container } = await render(createElement(Kanban, props([project('pa')])));
   await settle();
   const card = (id: string) => container.querySelector<HTMLElement>(`[data-task="${id}"]`)!;
@@ -221,6 +222,7 @@ ${'The backup finished. '.repeat(12)}
   assert.equal(card('bad').querySelector('[data-result="short"]')!.textContent, 'Disk was full.');
   assert.equal(card('bad').querySelector('[data-result-toggle]'), null, '短い結果に開くボタンは要らない');
   assert.equal(card('born').querySelector('[data-result]'), null);
+  assert.equal(card('wait').querySelector('[data-result="short"]')?.textContent, 'Needs a look.', '確認待ちのカードにも結果を出す');
   assert.equal(card('bornbad').querySelector('[data-retry]'), null);
   await click(card('bad').querySelector<HTMLElement>('[data-retry]')!);
   await settle();

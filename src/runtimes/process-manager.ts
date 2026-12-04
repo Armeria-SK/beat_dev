@@ -298,7 +298,7 @@ export interface ProcessManagerOptions {
   log?: (line: string) => void;
   // 子の環境の元（既定は process.env）
   env?: NodeJS.ProcessEnv;
-  openJob?: () => Promise<RunJob | { failed: string }>;
+  openJob?: (readyMs: number) => Promise<RunJob | { failed: string }>;
 }
 
 // 1 回の返事の入れ物。起こしたプロセスと、Windows のジョブ（孫まで止めるため）を持つ
@@ -397,6 +397,9 @@ export class ProcessScope {
   }
 }
 
+// A runtime reply falls back to running without the job, so it waits less for the helper than a fix run does.
+const RUNTIME_JOB_READY_MS = 15_000;
+
 export class ProcessManager {
   readonly #options: ProcessManagerOptions;
   readonly #scopes = new Set<ProcessScope>();
@@ -405,7 +408,7 @@ export class ProcessManager {
 
   // ジョブを先に作る（Windows で 0.4 秒ほど）。作れなければ、孫を止められないと記録して続ける
   async open(): Promise<ProcessScope> {
-    const opened = await (this.#options.openJob ?? openRunJob)().catch((error: unknown) => ({ failed: (error as Error).message }));
+    const opened = await (this.#options.openJob ?? openRunJob)(RUNTIME_JOB_READY_MS).catch((error: unknown) => ({ failed: (error as Error).message }));
     const failed = 'failed' in opened ? redactSecrets(opened.failed) : undefined;
     if (failed !== undefined) this.#options.log?.(`[WARN] runtime process job could not be made (${failed}); child processes of a runtime may stay running`);
     const scope: ProcessScope = new ProcessScope(this.#options, 'failed' in opened ? undefined : opened, failed, () => { this.#scopes.delete(scope); });

@@ -183,7 +183,7 @@ async function webApp(t: { after: (fn: () => void) => void }, options: { judgeLi
   let adapter!: FakeAdapter;
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, workerTimers: false, pendingWaitMs: 0, botMemory: true, webNetwork: network, adapterOverride: p => (adapter = new FakeAdapter(p)), ...(options.judgeLimits ? { judgeLimits: options.judgeLimits } : {}) });
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   mkdirSync(paths.workspace, { recursive: true });
   const outsidePath = join(paths.data, 'outside.txt');
   writeFileSync(outsidePath, '外のメモの中身');

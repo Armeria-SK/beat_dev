@@ -32,7 +32,7 @@ async function setup(t: { after: (fn: () => void) => void }, edit: (c: ReturnTyp
   let adapter!: FakeAdapter;
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, now: () => clock.now, workerTimers: false, adapterOverride: p => (adapter = new FakeAdapter(p)) });
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const linkOf = (kind: string) => app.notifications.list().find(n => n.kind === kind)?.link;
   return { app, adapter: () => adapter, clock, linkOf };
 }

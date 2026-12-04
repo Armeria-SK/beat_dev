@@ -334,6 +334,8 @@ interface Job extends JobOwner {
   rootExit: Deferred;
   done: Deferred;
   halting?: Promise<void>;
+  // 入れ物の手伝いを作り終わる（作れなかった・止めたあとなら閉じ終わる）まで
+  opened?: Promise<void>;
   finishedOrder: number;
   onExit: (() => void) | undefined;
   // 出力に出たループバックの URL のポート（ブラウザの「その実行の開発サーバー」。9-1b の R-8）
@@ -406,9 +408,9 @@ export class BackgroundJobs {
     } catch { job.log = undefined; }
     const opening = this.#openJob().catch((error: unknown) => ({ failed: (error as Error).message }));
     if (WINDOWS) {
-      void opening.then(made => {
+      job.opened = opening.then(made => {
         const runJob = 'failed' in made ? undefined : made;
-        if (job.state !== 'running') { void runJob?.close(); return; }
+        if (job.state !== 'running') return runJob?.close();
         if ('failed' in made) this.#uncontained(job, made.failed);
         else this.#attach(job, made);
         this.#spawn(job, input);
@@ -417,11 +419,11 @@ export class BackgroundJobs {
       return { id: job.id };
     }
     if (!this.#spawn(job, input)) return { id: job.id };
-    void opening.then(made => {
+    job.opened = opening.then(made => {
       if ('failed' in made) { this.#uncontained(job, made.failed); return; }
       this.#attach(job, made);
       if (job.child) made.add(job.child, reason => this.#uncontained(job, reason));
-      if (job.state !== 'running') void this.#closeJob(job);
+      if (job.state !== 'running') return this.#closeJob(job);
     });
     this.#emit(job);
     return { id: job.id };
@@ -572,6 +574,12 @@ export class BackgroundJobs {
     return true;
   }
 
+  // beat を止める: 新しいコマンドを断り、動いているものを止めて、入れ物の手伝いが閉じ終わるまで待つ（closeAll は待たずにその場で止める）
+  async stopAll(): Promise<void> {
+    this.#closed = true;
+    await Promise.allSettled([...this.#jobs.values()].map(async job => { await this.#halt(job, 'system'); await job.opened; await job.runJob?.close(); }));
+  }
+
   closeAll(): void {
     this.#closed = true;
     for (const job of [...this.#jobs.values()]) {
@@ -658,7 +666,9 @@ export class BackgroundJobs {
     stopTree(job.child, this.#limits.termGraceMs);
     job.halting = (async () => {
       await within(job.rootExit.promise, this.#limits.termGraceMs + 1000);
-      if (WINDOWS && job.runJob) await within(this.#closeJob(job), this.#limits.stopWaitMs);
+      // 入れ物を閉じ終わる（手伝いが TerminateJobObject のあと終わる）のを待つ。決め打ちの 5 秒で切ると、混んだ機械では中の孫がまだ生きている間に
+      // 出力の口を待ち始め、止められる孫を「残った」と言ってしまう。close は手伝いが終わらなければ run-job の CLOSE_MS で手伝いを止める（それでも入れ物は閉じる）ので、ここで上限は要らない
+      if (WINDOWS && job.runJob) await this.#closeJob(job);
       await within(job.done.promise, this.#limits.stopWaitMs);
       if (job.state !== 'running') return;
       if (job.child) {

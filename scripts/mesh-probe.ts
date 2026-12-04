@@ -324,7 +324,7 @@ export async function runProbe(options: ProbeOptions): Promise<ProbeRun> {
       const meshTools = set === 'a' ? 0 : env.request.meshSpecTokens;
       request.parts[set] = { index, meshTools };
       request.added[set] = total;
-      const dynamic = [buildDynamic(TIMEZONE, 'en', NOW, 'auto', { name: PRODUCT_NAME, root: env.root }), env.meshIndex, summarySection(summary, 'en')].filter(Boolean).join('\n\n');
+      const dynamic = [buildDynamic('en', 'auto', { name: PRODUCT_NAME, root: env.root }), env.meshIndex, summarySection(summary, 'en')].filter(Boolean).join('\n\n');
       for (const question of questions) {
         const row = await ask(env, question, { frozen: env.frozen, dynamic }, specs, options);
         rows.push(row);

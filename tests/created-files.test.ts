@@ -313,7 +313,7 @@ test('作ったもの（H1）: 控えの書き終わりを待っているあい�
   let adapter!: FakeAdapter;
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, workerTimers: false, adapterOverride: p => (adapter = new FakeAdapter(p)) });
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const created = app.engine.created;
   const realEnd = created.end.bind(created);
   created.end = async (runId: string) => { await sleep(400); await realEnd(runId); };

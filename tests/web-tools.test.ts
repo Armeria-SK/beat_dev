@@ -222,7 +222,7 @@ async function setupApp(t: { after: (fn: () => void) => void }, network: PageNet
   await app.status.probeAll(app.config());
   const events: RunEvent[] = [];
   app.bus.subscribe(e => events.push(e.event));
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   return { app, adapter: () => adapter, events };
 }
 

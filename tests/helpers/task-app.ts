@@ -48,7 +48,7 @@ export async function taskApp(t: { after: (fn: () => void) => void }, edit: (con
   await new Promise<void>(resolve => web.server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${(web.server.address() as AddressInfo).port}`;
   web.setOrigins([origin]);
-  t.after(() => { web.server.closeAllConnections(); web.server.close(); app.close(); });
+  t.after(async () => { web.server.closeAllConnections(); web.server.close(); await app.shutdown(); });
   const api = async (path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') => {
     const res = await fetch(`${origin}${path}`, { method, headers: { Origin: origin, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
     return { status: res.status, body: await res.json() as any };

@@ -23,7 +23,7 @@ async function startApp(t: { after: (fn: () => void | Promise<void>) => void }, 
   let adapter!: FakeAdapter;
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, workerTimers: false, adapterOverride: provider => (adapter = new FakeAdapter(provider)) });
   if (options.probe) await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   return { app, adapter: () => adapter };
 }
 

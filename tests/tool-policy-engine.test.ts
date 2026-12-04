@@ -32,7 +32,7 @@ async function setup(t: { after: (fn: () => void) => void }, policies: Record<st
   await app.status.probeAll(app.config());
   const events: RunEvent[] = [];
   app.bus.subscribe(e => events.push(e.event));
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const send = async (text: string, conversation = 'c1') => {
     const outcome = app.engine.send(conversation, text);
     assert.ok(outcome.ok, JSON.stringify(outcome));

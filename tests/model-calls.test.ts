@@ -31,7 +31,7 @@ async function setup(t: { after: (fn: () => void) => void }, model: ModelConfig 
   const app = new App({ paths, databasePath: ':memory:', log: line => { logs.push(line); }, now: () => clock.now, workerTimers: false, adapterOverride: p => (adapter = new FakeAdapter(p)) });
   adapter.probeResult = probe;
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   mkdirSync(paths.workspace, { recursive: true });
   writeFileSync(join(paths.workspace, 'notes.txt'), 'line of the notes file\n'.repeat(120));
   const run = async (text: string) => {

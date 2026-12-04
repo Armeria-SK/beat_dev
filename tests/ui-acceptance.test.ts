@@ -182,6 +182,7 @@ test('ui/acceptance (gate-timeout): 時間切れの証拠は「失敗」でな�
     setExplainLanguage('ja');
     assert.deepEqual(evidenceLines([afterFailure]), [{ text: 'node slow.js · 上限の 120 秒で止められ、時間内に確かめられませんでした · その前に失敗しています', output: '1 test failed' }]);
     assert.deepEqual(evidenceLines([{ tool: 'shell_run', command: 'node slow.js', timedOut: true, at: 1 }]), [{ text: 'node slow.js · 上限の時間で止められ、時間内に確かめられませんでした' }]);
+    assert.deepEqual(evidenceLines([{ command: 'x', ok: true }, { command: 'x', ok: false }, { command: 'x', held: 'pending' }]).map(l => l.text), ['x · 通りました', 'x · 失敗しました', 'x · Pending で待っています'], '通った・失敗・保留も日本語');
     assert.deepEqual(evidenceLines([timedOut]), [{ text: 'node slow.js · 上限の 120 秒で止められ、時間内に確かめられませんでした' }]);
   } finally {
     setExplainLanguage('en');

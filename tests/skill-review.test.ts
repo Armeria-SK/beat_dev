@@ -50,7 +50,7 @@ async function setup(t: { after: (fn: () => void) => void }, options: { botMemor
   });
   await app.status.probeAll(app.config());
   t.after(() => { app.worker.stop(); app.engine.stopAll(); });
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const chat = async (id: string, text: string, scripts: Script[] = []) => {
     adapter.scripts.push(...scripts, reply('ok'));
     const outcome = app.engine.send(id, text);

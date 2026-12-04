@@ -41,7 +41,7 @@ async function setup(t: { after: (fn: () => void) => void }) {
   await app.status.probeAll(app.config());
   const changes: unknown[] = [];
   app.bus.subscribe(e => { if (e.event.type === 'question.changed') changes.push(e.event); });
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const project = (name: string, checkCommand: string | null = null) => {
     const root = join(dir, name);
     mkdirSync(root, { recursive: true });
@@ -853,7 +853,7 @@ function appWithProviderKey(t: { after: (fn: () => void) => void }, value: strin
   config.routing = { chat: ['m'], background: ['m'], retriesPerModel: 0 };
   writeFileSync(paths.config, JSON.stringify(config));
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, workerTimers: false, env: { HELD_PROVIDER_KEY: value }, adapterOverride: p => new FakeAdapter(p) });
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   return app;
 }
 

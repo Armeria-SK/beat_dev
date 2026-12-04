@@ -69,12 +69,32 @@ test('30 回の呼び出しで、道具の並び・固定の system・実行の�
     assert.equal(JSON.stringify(req.tools), JSON.stringify(first!.tools));
     assert.equal(req.system.frozen, first!.system.frozen);
     assert.equal(req.system.dynamic, first!.system.dynamic);
-    assert.doesNotMatch(req.system.dynamic, /Current time/u);
+    assert.doesNotMatch(req.system.dynamic, /Current (time|date)/u);
     assert.match(req.system.tail, /^<<BEAT-STATUS-[0-9a-f]{16}>>\nbeat status; [^\n]*\nCurrent time: [^]*\n<<END-BEAT-STATUS-[0-9a-f]{16}>>$/u);
     assert.equal(req.system.tail.split('\n')[1], STATUS_LINE, '印の意味は印の中の 2 行目');
     assert.ok(!req.system.dynamic.includes(STATUS_LINE) && !req.system.dynamic.includes('BEAT-STATUS'), '印の説明は dynamic に無い');
   }
-  assert.match(first!.system.dynamic, /^Current date: /u);
+});
+
+// P6: 本物の Build で、実行の途中で 0 時をまたいで dynamic の日付が変わり、会話の全部（13.7 万）を書き直した。日を決めて持つと、すぐ次の実行の頭で書き直す。日付は tail だけが伝える
+test('実行の途中で 0 時をまたぎ、すぐ次の実行が同じ会話で始まっても、dynamic は 2 つの実行でバイト単位で同じ。0 時を過ぎた最初の呼び出しで新しい日付が届き、どの呼び出しにも時刻が届く', async t => {
+  const s = await taskApp(t);
+  s.clock.now = Date.parse('2026-11-04T14:55:00Z');
+  mkdirSync(s.app.paths.workspace, { recursive: true });
+  writeFileSync(join(s.app.paths.workspace, 'notes.txt'), 'line of the notes file\n');
+  const step = (run: ReturnType<typeof reply>) => async function* (req: ModelRequest) { s.clock.now += MIN; yield* run(req); };
+  s.adapter().scripts = [...Array.from({ length: 7 }, () => step(toolCall('file_read', { path: 'notes.txt' }))), step(reply('done')), step(reply('again'))];
+  await s.chat('start the build', C);
+  await s.chat('go on', C);
+  const requests = s.adapter().calls;
+  assert.equal(requests.length, 9, '前提: 1 回目の実行で 8 回、2 回目の実行で 1 回呼んだ');
+  requests.forEach((req, k) => {
+    assert.equal(req.system.dynamic, requests[0]!.system.dynamic, `呼び出し ${k + 1} で dynamic が変わった`);
+    assertTailReached(req, `呼び出し ${k + 1}`);
+  });
+  assert.doesNotMatch(requests[0]!.system.dynamic, /Current (time|date)|Nov/u, '日付は dynamic に無い');
+  assert.match(tailOf(requests[0]!) ?? '', /Current time: Wed, Nov 4, 2026, 23:55 \(Asia\/Tokyo\)/u, '前提: 0 時の前に始まる');
+  assert.match(tailOf(requests[5]!) ?? '', /Current time: Thu, Nov 5, 2026, 00:00 \(Asia\/Tokyo\)/u, '0 時を過ぎた最初の呼び出しで新しい日付を送る（10 分を待たない）');
 });
 
 test('Anthropic の真似: 2〜30 回目の読みの割合は 90% 以上。各回の書き込みは、前の回から増えた発言と前の回の tail の分（× 1.1）まで', async t => {
