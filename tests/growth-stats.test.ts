@@ -177,6 +177,8 @@ test('G-1: スキルを使ったタスクの成否は、実行の会話でタス
   const used = s.app.db.prepare("SELECT conversation_id FROM tool_calls WHERE tool = 'skill_view'").all() as Array<{ conversation_id: string }>;
   assert.equal(used.length, 2);
   assert.equal(used[0]!.conversation_id, s.app.tasks.get(done.id)!.conversation_id);
+  // 本物の実行の行は今の時刻で入る。下で数える月（2026-11）に置く（置かないと、この試験は 2026 年 11 月の間しか通らない）
+  s.app.db.prepare("UPDATE tool_calls SET created_at = ? WHERE tool = 'skill_view'").run(NOV);
 
   const failed = s.app.tasks.create({ title: 'Fails', origin: 'user', actor: 'user', projectId: shop.id });
   s.app.db.prepare("UPDATE tasks SET conversation_id = 'conv-failed', status = 'failed' WHERE id = ?").run(failed.id);

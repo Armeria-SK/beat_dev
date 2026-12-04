@@ -8,7 +8,7 @@ import type { Task } from '../tasks/store.ts';
 import { inspectRepo } from '../tools/hooks/git-repo.ts';
 import { isInside, isSecretPath } from '../tools/hooks/scope.ts';
 import { gitSupportsConfigOverride, prepareGitRun } from '../tools/shell/git-env.ts';
-import { findExecutable, scrubEnv } from '../tools/shell/runner.ts';
+import { findExecutable, killTree, scrubEnv } from '../tools/shell/runner.ts';
 
 export const SNAPSHOT_REF = 'refs/beat/snapshots/';
 export const SNAPSHOT_EVENT = 'snapshot';
@@ -132,10 +132,13 @@ export function openGitSession(real: string, gitDir: string, dataDir: string, de
   const git: Git = (args, input, extra) => new Promise(done => {
     const left = deadline - Date.now();
     if (left <= 0) { timedOut = true; done(null); return; }
-    const child = execFile(exe, args, { cwd: real, env: extra ? { ...childEnv, ...extra } : childEnv, encoding: 'utf8', timeout: left, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
-      if (error && (error.killed || Date.now() >= deadline)) timedOut = true;
+    const child = execFile(exe, args, { cwd: real, env: extra ? { ...childEnv, ...extra } : childEnv, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
+      clearTimeout(timer);
+      if (error && (killed || Date.now() >= deadline)) timedOut = true;
       done(error ? null : stdout);
     });
+    let killed = false;
+    const timer = setTimeout(() => { killed = true; killTree(child); }, left);
     child.stdin?.on('error', () => undefined);
     child.stdin?.end(input ?? '');
   });

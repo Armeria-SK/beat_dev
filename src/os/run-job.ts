@@ -28,7 +28,7 @@ const HELPER_GONE = 'the job helper stopped';
 type Waiter = { child: ChildProcess; onFail: ((reason: string) => void) | undefined };
 const refuse = (waiter: Waiter, reason: string): void => { if (waiter.onFail) waiter.onFail(reason); else killTree(waiter.child); };
 
-const READY_MS = 15_000;
+export const READY_MS = 15_000;
 const CLOSE_MS = 10_000;
 const LISTEN_MS = 4000;
 // PROCESS_SET_QUOTA | PROCESS_TERMINATE

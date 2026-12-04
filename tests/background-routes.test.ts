@@ -3,6 +3,7 @@ import { mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { READY_MS } from '../src/os/run-job.ts';
 import { startApp, uuid, waitFor } from './app-setup.ts';
 import { trackedTempDir } from './helpers.ts';
 
@@ -10,6 +11,8 @@ import { trackedTempDir } from './helpers.ts';
 
 const KEY = `sk-ant-${'B'.repeat(32)}`;
 const ESC = String.fromCharCode(27);
+// Windows では、コマンドはジョブの手伝い（PowerShell）の用意ができてから動き出す。用意の上限は製品の READY_MS。始めたあとの最初の出力は、その上限と出力の分だけ待つ
+const STARTED_MS = READY_MS + 3000;
 
 async function setup(t: Parameters<typeof startApp>[0]) {
   const products = realpathSync.native(trackedTempDir());
@@ -45,7 +48,7 @@ test('6-4: 一覧は製品ごと。始めた会話の題・ポート・状態が
   s.app.conversations.create({ id: uuid(2), title: 'Other', projectId: blog.id });
   const id = s.start(uuid(1), shop.id, shop.dir, "console.log('  Local:   http://localhost:5173/'); setInterval(() => {}, 1000);");
   s.start(uuid(2), blog.id, blog.dir, 'setInterval(() => {}, 1000);');
-  await waitFor(() => (s.app.background.peek(id, 0)?.text ?? '').includes('5173'), 'output');
+  await waitFor(() => (s.app.background.peek(id, 0)?.text ?? '').includes('5173'), 'output', STARTED_MS);
   const res = await s.json(`/api/background?projectId=${shop.id}`, 'GET');
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.items.length, 1);
@@ -67,7 +70,7 @@ test('6-4: 続きを読むと位置が進み、色のコードは消え、鍵ら
   s.app.conversations.create({ id: uuid(1), projectId: shop.id });
   const script = `console.log('${ESC}[32mready${ESC}[0m'); console.log('key=${KEY}'); setTimeout(() => console.log('later'), 600); setInterval(() => {}, 1000);`;
   const id = s.start(uuid(1), shop.id, shop.dir, script);
-  await waitFor(() => (s.app.background.peek(id, 0)?.text ?? '').includes('key='), 'first lines');
+  await waitFor(() => (s.app.background.peek(id, 0)?.text ?? '').includes('key='), 'first lines', STARTED_MS);
   const first = await s.json(`/api/background/${id}/output?projectId=${shop.id}`, 'GET');
   assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.match(first.body.text, /^ready\n/u, '色のコードが消える');
