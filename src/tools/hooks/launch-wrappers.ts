@@ -1,5 +1,8 @@
 // Git for Windows が bash の中で見せる、中でコマンドを動かす道具（shell-facts.ts の innerSource と code-guard.ts の両方が使う）
 
+import { psMangled } from './allowlist-ps.ts';
+import type { Word } from './shell-lex.ts';
+
 // 中のコマンドを読めない起動役。chroot は根と作業フォルダを変える、mintty は別の窓で動かす、vim の仲間は -c・+・スクリプトの `!` で動かす
 export const OPAQUE_LAUNCHERS: ReadonlySet<string> = new Set([
   'chroot', 'mintty', 'vim', 'vi', 'view', 'ex', 'rvim', 'rview', 'vimdiff', 'gvim', 'gview', 'gvimdiff', 'evim', 'eview', 'nvim', 'vimx',
@@ -138,7 +141,7 @@ export function sedScriptRuns(script: string): boolean {
   }
 }
 
-type SedWord = { text: string; dynamic?: boolean | undefined; vars?: ReadonlyArray<readonly [number, number]> | undefined };
+type SedWord = Partial<Pick<Word, 'dynamic' | 'glob' | 'kind' | 'split' | 'loose'>> & { text: string; vars?: ReadonlyArray<readonly [number, number]> | undefined };
 // 変数の語の $NAME・${NAME} を \0 に置く。置けない展開（$( )・`・$1 など）が残れば null。
 // 字句解析が本物の展開の位置（vars）を残した語は、そこだけを置く（'$d' の $ は sed の字のまま読む）。位置の無い語は $ の形で見分ける
 const VARIABLE = /\$\{[^}]*\}|\$(?:env:)?[A-Za-z_][A-Za-z0-9_]*/u;
@@ -156,10 +159,14 @@ const neutral = (w: SedWord): string | null => {
   return text;
 };
 // 語の from から後ろ（-e… の値）。展開の位置もずらす
-const after = (w: SedWord, from: number): SedWord => ({ text: w.text.slice(from), dynamic: w.dynamic, vars: w.vars?.map(([s, e]) => [s - from, e - from] as const) });
+const after = (w: SedWord, from: number): SedWord => ({ ...w, text: w.text.slice(from), vars: w.vars?.map(([s, e]) => [s - from, e - from] as const) });
+// 語の [from, to) で始まる展開があるか（旗の名前の位置の変数）。位置の無い語は $ の字で見分ける
+const expands = (w: SedWord, from: number, to: number): boolean => w.dynamic !== false && (w.vars ? w.vars.some(([s]) => s >= from && s < to) : w.text.slice(from, to).includes('$'));
 
-// sed の呼び出しがコマンドを動かしうるか。-e の分は GNU と同じに改行でつないで読む。-f のスクリプト（ファイルの中身は読めない）と、置けない展開の残る変数の語は動かしうる扱い
-export function sedRuns(args: readonly SedWord[]): boolean {
+// sed の呼び出しがコマンドを動かしうるか。-e の分は GNU と同じに改行でつないで読む。-f のスクリプト（ファイルの中身は読めない）と、置けない展開の残る変数の語は動かしうる扱い。
+// ワイルドカード・{ , } の語（別の語に化け、GNU sed は後ろの -e… も旗と読む）・旗の名前の位置の変数・PowerShell 5.1 が読みと違う並びで渡す語（'' が消える）も動かしうる扱い
+export function sedRuns(args: readonly SedWord[], ps = false): boolean {
+  if (args.some(w => w.glob === true || (ps && psMangled(w)))) return true;
   const scripts: SedWord[] = [];
   let first: SedWord | undefined;
   for (let i = 0; i < args.length; i++) {
@@ -169,6 +176,7 @@ export function sedRuns(args: readonly SedWord[]): boolean {
     if (!t.startsWith('-') || t === '-') { first ??= w; continue; }
     if (t.startsWith('--')) {
       const name = t.slice(2).split('=')[0]!;
+      if (expands(w, 2, name.length + 2)) return true;
       const value = t.includes('=') ? after(w, t.indexOf('=') + 1) : undefined;
       if (name.length > 0 && 'file'.startsWith(name)) return true;
       if (name.length > 0 && 'expression'.startsWith(name)) { const v = value ?? args[++i]; if (!v) return true; scripts.push(v); continue; }
@@ -177,6 +185,7 @@ export function sedRuns(args: readonly SedWord[]): boolean {
     }
     for (let k = 1; k < t.length; k++) {
       const ch = t[k]!;
+      if (expands(w, k, k + 1)) return true;
       if (ch === 'i') break;
       if (ch === 'f') return true;
       if (ch === 'e' || ch === 'l') {

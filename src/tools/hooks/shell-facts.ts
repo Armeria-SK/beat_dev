@@ -357,7 +357,7 @@ export function innerSource(program: string, words: readonly Word[], shell: Shel
   if (program === 'strace') return inside(straceStart(args.map(w => w.text)));
   const agent = agentStart(program, args.map(w => w.text));
   if (agent !== undefined) return inside(agent);
-  if ((program === 'sed' || program === 'gsed') && sedRuns(args)) return null;
+  if ((program === 'sed' || program === 'gsed') && sedRuns(args, ps)) return null;
   if (['npm', 'pnpm', 'yarn', 'npx', 'pnpx'].includes(program)) return packageExec(program, args, shell);
   if (program === 'git') return gitInner(words);
   if (START_PROCESS.has(program) && (ps || program !== 'start')) return startProcess(args);

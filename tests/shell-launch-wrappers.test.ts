@@ -104,6 +104,21 @@ test('P6b: code-guard reads the command strace runs and flags the opaque launche
   assert.ok(!keys(`sed 's/a/b/' a.txt`).includes('code.launcher'));
 });
 
+// 審査の指摘: sed の旗の名前の位置の変数（-$X・--expression$X=1e）、ワイルドカード・{ , } の語（{b,-e1e} は sed b -e1e になり、GNU sed は後ろの -e も旗と読む）、
+// PowerShell 5.1 が消す ''（sed '' '1e id' は sed '1e id'）は、スクリプトの読みを変える。値の中の変数（-e"s/a/$X/"）は今どおり
+test('P6b review: sed with a variable in option position, a glob or brace word, or a PowerShell argument 5.1 passes differently is send and code.launcher', t => {
+  const { kindOf } = setup(t);
+  const bash = ['sed -$X a.txt', 'sed -n$X a.txt', 'sed --expression$X=1e a.txt', 'sed {b,-e1e} a.txt', `sed 's/a/b/' *.txt`, `sed -- {'1e id',x} a.txt`];
+  assert.deepEqual(wrong(bash, c => kindOf(c) === 'send'), []);
+  assert.equal(kindOf(`sed '' '1e id' a.txt`, 'powershell'), 'send');
+  assert.deepEqual(wrong([`sed -e"s/a/$X/" a.txt`, `sed --expression="s/a/$X/" a.txt`, `sed '' a.txt`], c => kindOf(c) === undefined), []);
+  assert.equal(kindOf(`sed 's/a/b/' a.txt`, 'powershell'), undefined);
+  const keys = (c: string, ps = false): string[] => segments(c).flatMap(seg => codeFindings(seg, { language: 'en', cwd: process.cwd(), selfHosts: [], ps }).map(f => f.key));
+  for (const c of ['sed -$X a.txt', 'sed --expression$X=1e a.txt', 'sed {b,-e1e} a.txt']) assert.ok(keys(c).includes('code.launcher'), c);
+  assert.ok(keys(`sed '' '1e id' a.txt`, true).includes('code.launcher'));
+  for (const c of [`sed '' a.txt`, `sed 's/a*/b/' a.txt`]) assert.ok(!keys(c).includes('code.launcher'), c);
+});
+
 test('P6b: straceStart and sedRuns', () => {
   assert.equal(straceStart(['-f', '-o', 'x', 'git', 'push']), 3);
   assert.equal(straceStart(['-ox', 'git']), 1);

@@ -27,6 +27,8 @@ export interface CodeContext {
   selfHosts: readonly string[];
   // Git Bash（msys）のパス（/c/… は C:/…）
   msys?: boolean;
+  // PowerShell の文（外のプログラムへ渡る並びが読んだ語と違いうる）
+  ps?: boolean;
   prev?: Segment | undefined;
   depth?: number;
 }
@@ -397,7 +399,7 @@ function spawnFindings(seg: Segment, ctx: CodeContext): CodeFinding[] {
     return [finding(lang, 'code.powershell', { cmd: seg.cmd }, false, at >= 0 && seg.args[at + 1] ? resolveAll([seg.args[at + 1]!], ctx) : [])];
   }
   if (LAUNCHERS.has(seg.cmd) || OPAQUE_LAUNCHERS.has(seg.cmd) || (seg.cmd === 'certutil' && seg.args.some(a => /^-urlcache$/iu.test(a)))
-    || ((seg.cmd === 'sed' || seg.cmd === 'gsed') && sedRuns(seg.args.map(text => ({ text }))))) return [finding(lang, 'code.launcher', { cmd: seg.cmd }, false)];
+    || ((seg.cmd === 'sed' || seg.cmd === 'gsed') && sedRuns(seg.args.map((text, i) => ({ text, kind: 'plain', glob: /^[^'"]*[*?[{]/u.test(seg.rawArgs[i] ?? '') })), ctx.ps))) return [finding(lang, 'code.launcher', { cmd: seg.cmd }, false)];
   const inner = wrappedCommand(seg);
   if (inner === undefined) return [];
   if (inner === null) return seg.cmd === 'xargs' || seg.cmd === 'find' ? [] : [finding(lang, 'code.wrapped_unknown', { cmd: seg.cmd }, false)];
