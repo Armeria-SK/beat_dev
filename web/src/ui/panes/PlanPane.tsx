@@ -20,7 +20,7 @@ import { useNow } from '../hooks.ts';
 import { latestOnly } from '../latest.ts';
 import { Button, Icon, Notice, Pill } from '../parts.tsx';
 import {
-  apiDetail, canEdit, canSave, editedBy, followDoc, keptDraft, PLAN_EDITS, planChoices, planDirty, planDrafts, planState, rebase, reviewButton, reviewClick, reviewSeen, saveOutcome, startDraft, typed, type PlanDraft, type ReviewSeen, type SaveOutcome,
+  apiDetail, canEdit, canSave, editedBy, followDoc, keptDraft, PLAN_EDITS, planCard, planChoices, planDirty, planDrafts, planState, rebase, reviewButton, reviewClick, reviewSeen, saveOutcome, startDraft, typed, type PlanCard, type PlanDraft, type ReviewSeen, type SaveOutcome,
 } from '../plan.ts';
 import { RowConfirm } from '../RowConfirm.tsx';
 import { ResearchSection } from './ResearchSection.tsx';
@@ -500,6 +500,36 @@ function EarlierPlan({ doc, onOpenTask }: { doc: PlanDoc; onOpenTask?: ((taskId:
   );
 }
 
+function PlanCards({ cards, onOpen }: { cards: PlanCard[]; onOpen: (card: PlanCard) => void }) {
+  const t = useT();
+  const now = useNow(60_000);
+  return (
+    <ul className="ui-plan__cards" aria-label={t('ui.plan.cards')}>
+      {cards.map(card => {
+        const tone = card.status ? taskTone({ status: card.status, check_state: null }) : undefined;
+        return (
+          <li key={card.n}>
+            <button type="button" className="bt-card ui-plan__card" data-plan={card.n} aria-current={card.shown ? 'true' : undefined} onClick={() => onOpen(card)}>
+              <span className="bt-card__head">
+                <span className="bt-card__kind bt-label">{t('ui.plan.number', card.n)}</span>
+                <span className="bt-card__kind">
+                  {card.status && <Pill {...(tone ? { tone } : {})}>{t(STATUS_KEY[card.status])}</Pill>}
+                  {card.current && <Pill>{t('ui.plan.current')}</Pill>}
+                </span>
+              </span>
+              <span className="bt-card__title">{card.title ?? t('ui.plan.untitled')}</span>
+              <span className="bt-card__meta">
+                {card.updated_at !== null && <span>{t('ui.plan.edited', formatRelative(card.updated_at, now))}</span>}
+                {card.awaiting && <span data-awaiting-approval>{t('ui.plan.awaiting')}</span>}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export interface PlanPaneProps {
   productId: string; conversationId?: string | undefined; revision: string; taskRevision?: string; isGit: boolean; reveal?: boolean; onRevealed?: () => void; waits?: Record<string, WaitReason> | undefined;
   onOpenTask?: ((taskId: string) => void) | undefined;
@@ -510,6 +540,9 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
   const [plans, setPlans] = useState<PlanEntry[] | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
   const [earlier, setEarlier] = useState<PlanDoc | 'failed' | null>(null);
+  const [listing, setListing] = useState(false);
+  const focusNext = useRef<'card' | 'button' | null>(null);
+  useEffect(() => { if (reveal) { setListing(false); setPicked(null); } }, [reveal]);
   useEffect(() => {
     if (conversationId === undefined) { setPlans(null); return undefined; }
     let live = true;
@@ -636,12 +669,19 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
   const shown = beforeBuildShown({ mode, acc, coverage, action });
   const step = revealStep({ reveal, accLoaded: acc !== null, accFailed, state, shown });
 
+  const away = listing || viewing !== null;
   useEffect(() => {
-    if (step === 'none' || step === 'wait') return;
+    const want = focusNext.current;
+    if (want === null || (want === 'card') !== listing) return;
+    focusNext.current = null;
+    rootRef.current?.querySelector<HTMLElement>(want === 'card' ? '.ui-plan__card[aria-current="true"]' : '[data-plans]')?.focus();
+  }, [listing, viewing?.n]);
+  useEffect(() => {
+    if (step === 'none' || step === 'wait' || away) return;
     const section = coverageRef.current;
     if (step === 'scroll' && section) revealSection(rootRef.current, section);
     onRevealed?.();
-  }, [step, onRevealed]);
+  }, [step, onRevealed, away]);
 
   useEffect(() => {
     if (action?.kind !== 'building' || !focusRunning.current) return;
@@ -776,15 +816,27 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
     ? { hint: editHint(acc, change), busy: accBusy, locked: access === 'locked', base: editBase(acc), onEdit: changeItems }
     : undefined;
 
+  const onScreen = viewing ?? choices.find(p => p.current) ?? null;
   const picker = choices.length > 0 && (
-    <select className="bt-select" aria-label={t('ui.plan.pick')} value={viewing?.n ?? choices[0]!.n} onChange={e => { const n = Number(e.target.value); setPicked(choices.find(p => p.n === n)?.current ? null : n); }}>
-      {choices.map(p => (
-        <option key={p.n} value={p.n}>
-          {p.current ? t('ui.plan.numberNow', p.n) : [t('ui.plan.number', p.n), ...(p.build_task_id ? [t('ui.plan.built')] : []), ...(p.build_status ? [t(STATUS_KEY[p.build_status])] : [])].join(' · ')}
-        </option>
-      ))}
-    </select>
+    <>
+      {onScreen && <span className="bt-label" data-plan-shown>{t('ui.plan.number', onScreen.n)}</span>}
+      <Button variant="ghost" small data-plans aria-expanded={false} onClick={() => { focusNext.current = 'card'; setListing(true); }}>{t('ui.plan.all', choices.length)}</Button>
+    </>
   );
+
+  if (listing && choices.length > 0) {
+    const awaiting = !planless && buildAction({ state, mode: 'read', acc, task, isGit, pending: building, noProvider, change })?.kind === 'build';
+    const leave = () => { focusNext.current = 'button'; setListing(false); };
+    return (
+      <div ref={rootRef} className="ui-plan" onKeyDown={e => { if (e.key === 'Escape') leave(); }}>
+        <div className="bt-pane__bar">
+          <span className="bt-label">{t('ui.plan.all', choices.length)}</span>
+          <Button variant="ghost" small data-plans-close onClick={leave}>{t('ui.close')}</Button>
+        </div>
+        <PlanCards cards={choices.map(p => planCard(p, viewing?.n ?? null, awaiting))} onOpen={card => { setPicked(card.current ? null : card.n); leave(); }} />
+      </div>
+    );
+  }
 
   if (viewing) {
     return (

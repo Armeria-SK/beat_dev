@@ -13,6 +13,7 @@ import type { StopReason, ToolCall } from '../src/engine/types.ts';
 import { buildDynamic, ensureWorkspace, readTemplate, WORKSPACE_FILES } from '../src/engine/workspace.ts';
 import { resolvePaths } from '../src/paths.ts';
 import { systemLocale } from '../src/tools/browser/driver.ts';
+import { ownerLanguageTag, systemFirstTag, systemLanguage } from '../src/shared/language.ts';
 import { attachmentBlock, LEGACY_ATTACHMENT_FRAMES, stripAttachments, type Upload } from '../src/uploads/store.ts';
 import { CONVERSATION, settled, startApp } from './app-setup.ts';
 import { tempDir, testConfig, type Script, withLoad } from './helpers.ts';
@@ -101,6 +102,28 @@ test('説明の言語: ja・en にすると、タスクの実行の動的な部�
     const gap = `${REPLY_DIRECTIVE}\n\n`;
     assert.equal(dynamics.get(choice), base.replace(gap, `${gap}${sentence}\n\n`), `${choice}: auto の文に、文を 1 つ足しただけ`);
   }
+});
+
+test('持ち主が読む言語の札: ja・en はそれ、auto は製品の文書の言語（無ければ決めない）。この PC の言語は地域を外した主な部分', () => {
+  const config = (explainLanguage: 'auto' | 'en' | 'ja') => ({ ...testConfig(), ui: { explainLanguage } });
+  assert.equal(ownerLanguageTag(config('ja'), 'en'), 'ja');
+  assert.equal(ownerLanguageTag(config('en'), 'ja'), 'en');
+  assert.equal(ownerLanguageTag(config('auto'), 'ja'), 'ja');
+  assert.equal(ownerLanguageTag(config('auto'), null), undefined);
+  assert.equal(ownerLanguageTag(config('auto'), undefined), undefined);
+  assert.equal(systemLanguage(() => 'ja-JP'), 'ja');
+  assert.equal(systemLanguage(() => 'zh-Hant-TW'), 'zh');
+  assert.equal(systemLanguage(() => 'not a locale!'), 'en');
+});
+
+test('考える役・調べる頼みの言語の札: 説明の言語（auto 以外）→ 持ち主が選んだ文書の言語 → この PC の言語。見つけただけの文書の言語は使わない', () => {
+  const config = (explainLanguage: 'auto' | 'en' | 'ja') => ({ ...testConfig(), ui: { explainLanguage } });
+  const french = () => 'fr';
+  assert.equal(systemFirstTag(config('ja'), { doc_language: 'de', doc_language_pinned: 1 }, french), 'ja');
+  assert.equal(systemFirstTag(config('auto'), { doc_language: 'de', doc_language_pinned: 1 }, french), 'de');
+  assert.equal(systemFirstTag(config('auto'), { doc_language: 'de', doc_language_pinned: 0 }, french), 'fr');
+  assert.equal(systemFirstTag(config('auto'), { doc_language: null, doc_language_pinned: 0 }, french), 'fr');
+  assert.equal(systemFirstTag(config('auto'), undefined, french), 'fr');
 });
 
 test('説明の言語: 調べる実行には、ja・en でも持ち主が読む言語の指示が付かず、auto と同じ動的な部分になる', async t => {

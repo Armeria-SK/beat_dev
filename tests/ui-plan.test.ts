@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Conversation, PlanDoc } from '../web/src/api.ts';
-import { apiDetail, canEdit, canSave, editedBy, followDoc, keptDraft, PLAN_EDITS, planDirty, planState, planStays, rebase, reviewButton, reviewClick, reviewSeen, runningIn, saveOutcome, startDraft, typed } from '../web/src/ui/plan.ts';
+import type { Conversation, PlanDoc, PlanEntry } from '../web/src/api.ts';
+import { apiDetail, canEdit, canSave, editedBy, followDoc, keptDraft, PLAN_EDITS, planCard, planChoices, planDirty, planState, planStays, rebase, reviewButton, reviewClick, reviewSeen, runningIn, saveOutcome, startDraft, typed } from '../web/src/ui/plan.ts';
 import { hasUnsavedEdits, SCREEN_EDITS, setUnsaved } from '../web/src/ui/unsaved.ts';
 
 // Plan の欄（beat 3-1a-u）。画面を持たない決まり: 状態の決め方・書きかけ・保存の結果（web/src/ui/plan.ts）。
@@ -149,4 +149,22 @@ test('ui/plan: 「読み直して」が出ているあいだの 1 回目の押�
   assert.deepEqual(reviewClick({ hash: 'h1', changed: false }, 'h2'), { send: null, seen: { hash: 'h2', changed: true } }, '覚えた版と今の版がずれていれば（印が立つ 1 描画前の押し）、送らずに「読み直して」を立てる');
   assert.deepEqual(reviewClick({ hash: null, changed: false }, 'h2'), { send: null, seen: { hash: 'h2', changed: false } }, 'まだ版を覚えていなければ、覚えるだけ');
   assert.deepEqual(reviewClick({ hash: null, changed: false }, null).send, null);
+});
+
+const entry = (n: number, over: Partial<PlanEntry> = {}): PlanEntry => ({ n, title: `Plan ${n}`, current: false, updated_at: n * 10, build_task_id: `b${n}`, build_status: 'done', ...over });
+
+test('ui/plan（plan-cards）: 一覧は計画が 2 つ以上のときだけ、新しい計画が上', () => {
+  assert.deepEqual(planChoices(null), []);
+  assert.deepEqual(planChoices([entry(1, { current: true })]), []);
+  assert.deepEqual(planChoices([entry(1), entry(3, { current: true }), entry(2)]).map(p => p.n), [3, 2, 1]);
+});
+
+test('ui/plan（plan-cards）: カードは Build の状態・今の計画か・承認待ち・今見ている計画かを持つ', () => {
+  const now = entry(2, { current: true, build_task_id: null, build_status: null, title: '  ' });
+  assert.deepEqual(planCard(entry(1), null, true), { n: 1, title: 'Plan 1', current: false, status: 'done', updated_at: 10, awaiting: false, shown: false });
+  assert.deepEqual(planCard(now, null, true), { n: 2, title: null, current: true, status: null, updated_at: 20, awaiting: true, shown: true });
+  assert.equal(planCard(now, null, false).awaiting, false);
+  assert.equal(planCard(entry(1), 1, true).shown, true);
+  assert.equal(planCard(now, 1, true).shown, false);
+  assert.equal(planCard(entry(2, { current: true, build_status: 'running' }), null, false).status, 'running');
 });

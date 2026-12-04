@@ -60,7 +60,7 @@ export interface ResearchItemRow {
   answer_kind: 'kept' | 'changed' | null;
 }
 
-export interface FeatureEvidence { similar: number; url: string; quote: string }
+export interface FeatureEvidence { similar: number; url: string; quote: string; term?: string | undefined }
 
 export interface SourceItem {
   kind: 'similar' | 'library';
@@ -73,7 +73,7 @@ export interface SourceItem {
   evidence: Record<string, string>;
 }
 
-export interface FeatureItem { label: string; detail?: string | null | undefined; evidence: readonly FeatureEvidence[] }
+export interface FeatureItem { label: string; term?: string | undefined; detail?: string | null | undefined; evidence: readonly FeatureEvidence[] }
 
 export interface ChoiceItem { label: string; detail?: string | null | undefined; options: readonly string[]; recommended?: number | null | undefined; what?: 'language' | 'load' | 'delivery' | undefined }
 
@@ -294,16 +294,17 @@ export class ResearchStore {
   addFeature(researchId: string, item: FeatureItem): { row: ResearchItemRow; merged: boolean } {
     return transaction(this.#db, () => {
       const label = checkLabel('feature', item.label);
+      const term = item.term === undefined ? undefined : checkLabel('feature', item.term);
       const items = this.#open(researchId, 'feature', normalizeQuote(label));
       const similar = new Map(items.filter(i => i.kind === 'similar').map(i => [i.id, i]));
       const fresh = item.evidence.filter(e => {
         const source = similar.get(e.similar);
         return source !== undefined && source.url === normalizeUrl(e.url);
-      });
+      }).map(e => (term === undefined || term === label ? e : { ...e, term }));
       const existing = items.find(i => i.kind === 'feature' && normalizeQuote(i.name_or_label) === normalizeQuote(label));
       const evidence = [...(existing ? JSON.parse(existing.evidence) as FeatureEvidence[] : []), ...fresh];
       const products = [...new Set(evidence.map(e => e.similar))].sort((a, b) => a - b);
-      const urls = new Set(evidence.filter(e => quoteHasName(e.quote, label)).map(e => sourceKey(similar.get(e.similar)?.url ?? '')).filter(u => u !== null));
+      const urls = new Set(evidence.filter(e => quoteHasName(e.quote, e.term ?? label)).map(e => sourceKey(similar.get(e.similar)?.url ?? '')).filter(u => u !== null));
       const standard = urls.size >= STANDARD_PRODUCTS;
       if (existing) {
         this.#db.prepare("UPDATE research_items SET evidence = ?, products = ?, default_checked = ?, default_reason = ? WHERE id = ?")
