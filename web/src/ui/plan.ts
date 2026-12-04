@@ -1,4 +1,4 @@
-import type { Conversation, PlanDoc, PlanEntry } from '../api.ts';
+import type { Conversation, PlanDoc, PlanEntry, TaskStatus } from '../api.ts';
 import type { Route } from './routes.ts';
 import { SCREEN_EDITS } from './unsaved.ts';
 
@@ -32,6 +32,13 @@ export function reviewClick(seen: ReviewSeen, hash: string | null): { send: stri
 }
 
 export const planChoices = (plans: readonly PlanEntry[] | null): PlanEntry[] => (plans && plans.length > 1 ? [...plans].sort((a, b) => b.n - a.n) : []);
+
+export interface PlanCard { n: number; title: string | null; current: boolean; status: TaskStatus | null; updated_at: number | null; awaiting: boolean; shown: boolean }
+
+export const planCard = (entry: PlanEntry, viewing: number | null, awaiting: boolean): PlanCard => ({
+  n: entry.n, title: entry.title.trim() || null, current: entry.current, status: entry.build_status, updated_at: entry.updated_at,
+  awaiting: entry.current && awaiting, shown: viewing === null ? entry.current : entry.n === viewing,
+});
 
 export const canEdit = (state: PlanState): boolean => state === 'ready' || state === 'empty';
 
