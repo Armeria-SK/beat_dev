@@ -582,7 +582,7 @@ test('11b-2 review: a runtime Build that writes a protected file and then cancel
   assert.equal(r.s.app.tasks.get(r.task.id)!.status, 'cancelled');
   const alert = guardedAlerts(r)[0];
   assert.ok(alert && /\.env/u.test(alert.title), 'a protected files notice names the file');
-  assert.equal(alert.link, `#/questions/${r.projectId}`);
+  assert.equal(alert.link, `#/tasks/${r.task.id}`);
   assert.ok(r.s.app.tasks.events(r.task.id).some(e => e.kind === 'runtime_guarded' && /cancelled[\s\S]*\.env/u.test(e.content ?? '')), 'the task keeps a record');
 });
 
