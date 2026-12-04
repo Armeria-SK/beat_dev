@@ -39,7 +39,7 @@ for (const probe of PROBES) {
 }
 
 // PowerShell は混んだ機械では起動に 1.5 秒より長くかかる。決め打ちの 1.5 秒で切ると 'started' の前に止めてしまうので、abort は 'started' が出てから、timeout は 10 秒にする。
-// 孫は出力の口を 60 秒持つ。口が閉じるのを待ってしまう作りなら、上限の 30 秒を大きく超えて返る。孫は自分の PID を書き、試験の片付けで止める
+// 孫は出力の口を 60 秒持つ。口が閉じるのを待ってしまう作りなら、上限の 30 秒を大きく超えて返る。孫は自分の PID を書き、試験の片付けで止める（一時フォルダが消える前に読む）
 const GRANDCHILD = "require('fs').writeFileSync(process.argv[2], String(process.pid)); setTimeout(() => {}, 60_000);";
 const PS_PROBES: Array<{ name: string; script: (grand: string, pidFile: string) => string }> = [
   { name: 'Start-Process -NoNewWindow keeps stdout', script: (grand, pidFile) => `Start-Process -NoNewWindow node -ArgumentList '${grand}','${pidFile}'; 'started'` },
@@ -53,7 +53,8 @@ for (const probe of PS_PROBES) {
       const grand = `${dir}/grand.js`;
       const pidFile = `${dir}/grand.pid`;
       writeFileSync(grand, GRANDCHILD);
-      t.after(() => { try { process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL'); } catch { } });
+      let grandPid = 0;
+      t.after(() => { if (grandPid) try { process.kill(grandPid, 'SIGKILL'); } catch { } });
       const spec = resolveShell('powershell');
       const stop = new AbortController();
       let stoppedAt = Date.now();
@@ -62,6 +63,8 @@ for (const probe of PS_PROBES) {
         onSpawn: child => child.stdout?.on('data', (chunk: Buffer) => { if (how === 'abort' && /started/u.test(chunk.toString())) { stoppedAt = Date.now(); stop.abort(); } }),
       });
       const took = Date.now() - stoppedAt;
+      for (let i = 0; i < 200 && !existsSync(pidFile); i++) await new Promise(r => setTimeout(r, 100));
+      grandPid = Number(readFileSync(pidFile, 'utf8'));
       assert.ok(took < 30_000, `returned ${took} ms after the ${how === 'abort' ? 'abort' : 'start'}`);
       assert.equal(how === 'timeout' ? result.timedOut : result.aborted, true);
       assert.match(result.stdout, /started/u);
