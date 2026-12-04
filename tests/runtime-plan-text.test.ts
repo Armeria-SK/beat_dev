@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { planBlocksOf, unreadPlanBlocks } from '../src/engine/runtime-plan-blocks.ts';
+import { hidePlanBlocks, planBlocksOf, unreadPlanBlocks } from '../src/engine/runtime-plan-blocks.ts';
 import { PLAN_BUTTON, runtimeRequirementsText } from '../src/engine/workspace.ts';
 import type { AppPaths } from '../src/paths.ts';
 import { tempDir } from './helpers.ts';
@@ -134,4 +134,9 @@ test('持ち主向けの文書の言語が決まっていれば先頭の 1 行�
   assert.match(said, /^Owner-facing documents of this product \(plan, acceptance items, deviation notes\) are written in ja\.\n\n# Plan mode/u);
   for (const none of [undefined, null, '']) assert.match(runtimeRequirementsText(paths, git, 'tools', none), /^# Plan mode/u);
   assert.equal(runtimeRequirementsText({ templates: join(tempDir(t), 'nothing-here') } as AppPaths, git, 'tools', 'ja'), '');
+});
+
+test('hidePlanBlocks: 別の塊の中にある塊は、外の塊と一緒に 1 行にし、そのあとの文を落とさない', () => {
+  const nested = '<beat-plan>\n# P\n<beat-acceptance>\n{"items":[]}\n</beat-acceptance>\n</beat-plan>\nTail';
+  assert.equal(hidePlanBlocks(nested, tool => `[${tool}]`), '[plan_write]\nTail');
 });

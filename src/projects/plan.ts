@@ -73,6 +73,9 @@ interface MarkNode {
   depth?: number;
 }
 const MARKDOWN = unified().use(remarkParse).use(remarkGfm);
+// 行の頭の入れ子（引用の >・リストの印・字下げ）が深い計画書は、解析に数秒〜数十秒と数百 MB かかり、深すぎると投げる（> 64,000 個で 5.5 秒・490 MB、「1. 」21,000 個で 30 秒）。
+// 行の頭の >・リストの印・空白が 256 個を超える行があれば、解析せずに要点を空にする（256 個までなら、64,000 文字をその行で埋めても、> は 0.2 秒以下、「1. 」は 0.7 秒、「- 」は 1.7 秒ほど）
+const DEEP_NESTING = /^(?:[ \t>]|(?:[-*+]|\d{1,9}[.)])(?=[ \t])){257}/mu;
 const SHOWN_AS_WRITTEN = new Set(['text', 'inlineCode']);
 const NEVER_SHOWN = new Set(['html', 'definition']);
 const GAP_LETTERS = /\[[xX]\]|\p{L}+/gu;
@@ -136,7 +139,7 @@ function shownToOwner(source: string): string {
 }
 
 export function planGist(content: string, roomChars: number, roomTokens: number): string {
-  if (content.length > PLAN_MAX_CHARS) return '';
+  if (content.length > PLAN_MAX_CHARS || DEEP_NESTING.test(content)) return '';
   try {
     const text = redactSecrets(shownToOwner(content)).split(/\r\n|\n|\r/u).map(line => line.trimEnd()).join('\n').replace(/\n{3,}/gu, '\n\n').trim();
     const fits = (value: string): boolean => value.length <= roomChars && estimateTextTokens(value) <= roomTokens;

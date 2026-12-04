@@ -84,10 +84,9 @@ test('計画モード（パイプライン）: 始めたときと今のモード
 });
 
 test('計画モード: 英語の指示。毎回組み立てる system に入り、自動承認のモードでは何も足さない', () => {
-  const now = new Date('2026-11-04T20:00:00Z');
-  const plain = buildDynamic('Asia/Tokyo', 'en', now);
-  assert.equal(buildDynamic('Asia/Tokyo', 'en', now, 'auto'), plain);
-  const en = buildDynamic('Asia/Tokyo', 'en', now, 'plan');
+  const plain = buildDynamic('en');
+  assert.equal(buildDynamic('en', 'auto'), plain);
+  const en = buildDynamic('en', 'plan');
   assert.ok(en.startsWith(plain));
   assert.match(en, /plan mode/iu);
   assert.match(en, /numbered list/u);

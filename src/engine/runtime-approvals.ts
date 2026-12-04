@@ -13,7 +13,7 @@ export interface ApprovalWaiter {
   sessionId: string;
   requestId: string;
   runId: string;
-  // 実行役が「この返事が終わるまで聞かない」を持ち、beat も出してよいと決めたか
+  // 実行役が「今回だけ通す」（この返事が終わるまで聞かない）を持ち、beat も出してよいと決めたか
   reply: boolean;
   // 時間切れで、答えを返したあとに呼ぶ
   onTimeout?: (() => void) | undefined;
@@ -43,7 +43,7 @@ export class RuntimeApprovals {
 
   has(pendingId: number): boolean { return this.#waiting.has(pendingId); }
 
-  // 「この返事が終わるまで聞かない」を持ち主に出してよい待ちか（行の側の印とは別に、いま待っている実行役が持っているか）
+  // 「今回だけ通す」（この返事が終わるまで聞かない）を持ち主に出してよい待ちか（行の側の印とは別に、いま待っている実行役が持っているか）
   offersReply(pendingId: number): boolean { return this.#waiting.get(pendingId)?.waiter.reply === true; }
 
   register(waiter: ApprovalWaiter): void {

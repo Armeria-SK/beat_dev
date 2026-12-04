@@ -38,7 +38,7 @@ export interface Card { title: string; body: string | null; cwd: string | null; 
 
 export type Mapped =
   | { decision: 'refuse'; code: RefusalCode; detail: string }
-  // checked: beat が守りを当てた（写せた）か。reply: 「この返事が終わるまで聞かない」を持ち主に出してよい形か（実行役がそれを持っているかは、呼ぶ側が別に確かめる）
+  // checked: beat が守りを当てた（写せた）か。reply: 「今回だけ通す」（この返事が終わるまで聞かない）を持ち主に出してよい形か（実行役がそれを持っているかは、呼ぶ側が別に確かめる）
   | { decision: 'ask'; card: Card; checks: string[]; checked: boolean; reply: boolean };
 
 export const BODY_MAX = 8000;
