@@ -598,7 +598,7 @@ export class App {
     };
     const tools = Math.max(...this.#rolesOf(model?.id, config).map(toolTokens));
     return estimateTextTokens(buildSnapshot(this.paths, { skills: this.skills?.index(language) ?? '' }, language).text) + tools
-      + estimateTextTokens(buildDynamic(config.timezone, language)) + estimateTextTokens(fenceTail(buildTail(config.timezone, language), PLACEHOLDER_NONCE)) + 64;
+      + estimateTextTokens(buildDynamic(language)) + estimateTextTokens(fenceTail(buildTail(config.timezone, language), PLACEHOLDER_NONCE)) + 64;
   }
 
   #rolesOf(modelId: string | undefined, config: AppConfig): Array<'chat' | 'task'> {

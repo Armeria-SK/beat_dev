@@ -287,7 +287,7 @@ export function createWebServer(app: App): WebServer {
     const active = app.engine.activeRuns().find(r => r.conversationId === id);
     sendJson(res, 200, {
       conversation: meta,
-      messages: app.conversations.messages(id).map(m => ({
+      messages: app.conversations.messages(id, 500).map(m => ({
         id: m.id, role: m.role, runId: m.run_id, createdAt: m.created_at,
         text: m.message.role === 'user' ? stripAttachments(m.message.content) : m.message.content,
         ...(m.message.role === 'user' && m.message.attachments?.length ? { attachments: m.message.attachments } : {}),

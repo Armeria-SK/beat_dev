@@ -2138,7 +2138,7 @@ export class ChatEngine {
     // 印・要約に元を読む口を書くのは、この実行で history_read に届くときだけ（タスクの実行では書かない。自分の会話を読むと「外から読んだ」が付くため）
     const readable = p.kind !== 'task' && this.#reachable(p.kind, p.forbid, p.started, mode, p.project !== undefined || p.memoryProject !== undefined, frozen).some(t => t.name === HISTORY_READ);
     // 要約の頭の行（外した発言の id の範囲・元を読む口）はコードが書く（TE-5）
-    // 範囲の頭は会話の最初の発言（messages は新しい 500 行だけなので、別に数える）
+    // 範囲の頭は会話の最初の発言
     const first = conversation?.summary ? (d.conversations.db.prepare('SELECT MIN(id) AS id FROM messages WHERE conversation_id = ?').get(p.conversationId) as { id: number | null } | undefined)?.id ?? 0 : 0;
     const summary = summarySection(conversation?.summary ?? '', language, { from: first, to: summaryUpto, read: readable ? p.conversationId : undefined });
     const list = readChecklist(d.kv, p.conversationId);
@@ -2159,12 +2159,12 @@ export class ChatEngine {
     const product = row && p.project?.root ? { name: row.name, root: p.project.root, docLanguage: row.doc_language, memory: planMemory, worktree } : undefined;
     const { index: mesh, status: productStatus } = bare ? { index: '', status: '' } : this.#meshIndex(p.runId, p.project, available, p.conversationId);
     const requirements = p.kind === 'chat' && product && mode === 'plan' ? requirementsText(d.paths, available) : '';
-    // dynamic は実行のあいだ変わらない部分だけ（日付まで）。時刻・Checklist・裏のコマンドは tail へ（S1。dynamic が変わると後ろの履歴が全部書き直しになる）
+    // dynamic は実行のあいだも実行をまたいでも変わらない部分だけ。日付と時刻・Checklist・裏のコマンドは tail へ（S1・P6。dynamic が変わると後ろの履歴が全部書き直しになる）
     const now = d.now?.() ?? new Date();
     const fence = this.#fence(p.runId, p.conversationId);
     const ownerTag = p.forbid instanceof ScoutAllow ? systemFirstTag(config, row, this.systemLanguage) : ownerLanguageTag(config, product?.docLanguage);
     const owner = p.kind === 'task' && !bare && ownerTag ? engineText(language, 'run.owner_language', { language: languageName(ownerTag) }) : '';
-    const dynamic = [buildDynamic(config.timezone, language, now, mode, product, requirements), owner, deferred, mesh, p.runId ? fence.clean(summary) : summary].filter(Boolean).join('\n\n');
+    const dynamic = [buildDynamic(language, mode, product, requirements), owner, deferred, mesh, p.runId ? fence.clean(summary) : summary].filter(Boolean).join('\n\n');
     // 開いているタスクの一覧（R-5）。Build は上の節が伝えるので入れない
     const buildIds = new Set(builds.map(task => task.id));
     const tasks = p.kind === 'chat' ? tasksSection(this.#openTaskLines(p.conversationId).filter(line => !buildIds.has(line.id)), d.registry.secrets()) : '';

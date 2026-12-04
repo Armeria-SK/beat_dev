@@ -177,14 +177,13 @@ test('3-1a 守り: ふつうのファイルの道具とシェルからは plan.m
   assertProjectFileGuarded(t, { project: PROJECT, name: 'plan.md', body: 'secret plan\n', leak: /secret plan/u, request: 'read the plan' }));
 
 test('3-1a 毎回の system: 製品の計画モードの会話にだけ plan_write の指示が入る（3-2-s で要件の聞き取りの文に置き換わった）', () => {
-  const at = new Date('2026-11-12T00:00:00Z');
   const product = { name: 'Shop', root: 'C:/shop' };
   const line = 'Write the plan with plan_write.';
-  assert.match(buildDynamic('UTC', 'en', at, 'plan', product, line), /\nWrite the plan with plan_write\.$/u);
-  assert.doesNotMatch(buildDynamic('UTC', 'en', at, 'plan', undefined, line), /plan_write/u);
-  assert.doesNotMatch(buildDynamic('UTC', 'en', at, 'auto', product, line), /plan_write/u);
-  assert.doesNotMatch(buildDynamic('UTC', 'en', at, 'plan', product), /plan_write/u, '子の担当（plan_write が無い）には入れない');
-  assert.equal(buildDynamic('UTC', 'en', at, 'plan', undefined), buildDynamic('UTC', 'en', at, 'plan', undefined, line), '製品に属さない会話の計画モードは今のまま');
+  assert.match(buildDynamic('en', 'plan', product, line), /\nWrite the plan with plan_write\.$/u);
+  assert.doesNotMatch(buildDynamic('en', 'plan', undefined, line), /plan_write/u);
+  assert.doesNotMatch(buildDynamic('en', 'auto', product, line), /plan_write/u);
+  assert.doesNotMatch(buildDynamic('en', 'plan', product), /plan_write/u, '子の担当（plan_write が無い）には入れない');
+  assert.equal(buildDynamic('en', 'plan', undefined), buildDynamic('en', 'plan', undefined, line), '製品に属さない会話の計画モードは今のまま');
 });
 
 async function setup(t: Parameters<typeof startApp>[0], options: Options = {}) {
