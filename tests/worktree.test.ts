@@ -863,6 +863,8 @@ test('worktree: 置き場がリンクなら作らず、リンクの先には何�
   assert.deepEqual(mainState(s.product), before);
 });
 
+const BIN_DIR = /node_modules[\\/]\.bin$/u;
+
 test('worktree: 作った worktree の中から、置き場の上の node_modules に Node も npm run も届かない', { skip: !gitAvailable }, async t => {
   const base = realpathSync.native(tempDir(t));
   const app = join(base, 'app');
@@ -877,10 +879,10 @@ test('worktree: 作った worktree の中から、置き場の上の node_module
   assert.equal(createRequire(join(app, 'data', 'x.js')).resolve('beat-only-dep'), join(app, 'node_modules', 'beat-only-dep', 'index.js'), '試験の力: データのフォルダからは届く');
   // started under `npm run`, this process's own PATH already holds the product's node_modules/.bin: leave it out so only what npm adds for the worktree is seen
   const pathKey = Object.keys(process.env).find(k => k.toLowerCase() === 'path')!;
-  const env = { ...process.env, [pathKey]: process.env[pathKey]!.split(delimiter).filter(p => !/node_modules[\\/]\.bin$/u.test(p)).join(delimiter) };
+  const env = { ...process.env, [pathKey]: process.env[pathKey]!.split(delimiter).filter(p => !BIN_DIR.test(p)).join(delimiter) };
   const npm = spawnSync(WINDOWS ? 'npm.cmd' : 'npm', ['run', '--silent', 'path'], { cwd: row.path!, encoding: 'utf8', shell: WINDOWS, env });
   assert.equal(npm.status, 0, npm.stderr);
-  const bins = npm.stdout.trim().split(delimiter).filter(p => /node_modules[\\/]\.bin$/u.test(p));
+  const bins = npm.stdout.trim().split(delimiter).filter(p => BIN_DIR.test(p));
   assert.ok(bins.length > 0);
   assert.deepEqual(bins.filter(p => existsSync(p) && !p.includes(`${join('node_modules', 'npm')}`)), [], 'npm run が足す .bin のうち、ある所が無い');
 });

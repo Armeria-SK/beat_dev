@@ -171,6 +171,8 @@ Overview の「Pause」で、裏の作業をまとめて一時停止できます
 | `npm test` | 速い組のテスト（本物のプロセス・アプリ全体・git・ポートを使わないもの。ふだんの手元用） |
 | `npm run test:heavy` | 重い組のテスト（`tests/tiers.json` の一覧。`-- 1/8` のように分けて流せる） |
 | `npm run test:all` | 全部のテスト |
+| `node scripts/test-tiers.ts` | 速い組・重い組の一覧（`tests/tiers.json`）を、全部のテストを実際に流して作り直す（プロセスを起こす・ポートを開く・アプリ全体を作るファイルが重い組） |
+| `node scripts/test-shards.ts timings <junit ファイル>…` | CI が残した junit の結果から `tests/timings.json`（重い組の分け方に使う、ファイルごとの秒数）を更新する |
 | `npm run typecheck` | 型チェック（サーバーと画面） |
 | `npm run check` | 型チェック＋全部のテスト＋画面のビルド |
 

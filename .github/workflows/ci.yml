@@ -66,8 +66,8 @@ jobs:
       - run: npm ci
       - name: tests
         run: npm run ${{ matrix.script }} -- ${{ matrix.slice }} --junit test-results/junit.xml
-      - name: junit results (per-file times)
-        if: failure()
+      - name: junit results (per-file times; scripts/test-shards.ts timings rebuilds tests/timings.json from them)
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: junit-${{ strategy.job-index }}
