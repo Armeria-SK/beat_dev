@@ -12,8 +12,6 @@ export interface Segment {
   envAssign?: string[];
   // 標準入力の出どころ: 前のコマンドのパイプ・< のリダイレクト・ヒアドキュメントか here-string
   stdin?: 'pipe' | 'redirect' | 'heredoc';
-  // 出力がそのまま | で次のコマンドへ流れる（{ …; } の中の文には付かない）
-  pipeOut?: true;
   // bash -c '…'・pwsh -c '…'・cmd /c '…' の中の語なら、その一番内側のシェル（パスの読み方が外と違いうる）
   shell?: 'bash' | 'powershell' | 'cmd';
 }
@@ -216,7 +214,7 @@ function braceBodies(seg: string): string[] {
   return out;
 }
 
-function normalizeSegment(seg: string, depth: number, backticks: boolean, from: { piped: boolean; call: boolean; pipeOut?: boolean | undefined } = { piped: false, call: false }): Segment[] {
+function normalizeSegment(seg: string, depth: number, backticks: boolean, from: { piped: boolean; call: boolean } = { piped: false, call: false }): Segment[] {
   const rawTokens = tokenize(seg);
   const tokens = rawTokens.map(unquoteToken);
   if (!tokens.length) return [];
@@ -260,7 +258,6 @@ function normalizeSegment(seg: string, depth: number, backticks: boolean, from: 
     cmd, args: tokens.slice(idx), rawArgs: rest, raw: seg.trim(), rawCmd,
     ...(kind ? { invoke: kind } : {}),
     ...(stdin ? { stdin } : {}),
-    ...(from.pipeOut ? { pipeOut: true as const } : {}),
     ...(envAssign.length ? { envAssign } : {}),
   };
   if (depth >= 4) return [entry];
@@ -279,8 +276,7 @@ function normalizeSegment(seg: string, depth: number, backticks: boolean, from: 
 }
 
 function parseSegments(command: string, depth: number, backticks: boolean): Segment[] {
-  const parts = splitCommandParts(stripHeredocs(command));
-  const own = parts.flatMap((part, i) => normalizeSegment(part.text, depth, backticks, { ...part, pipeOut: parts[i + 1]?.piped }));
+  const own = splitCommandParts(stripHeredocs(command)).flatMap(part => normalizeSegment(part.text, depth, backticks, part));
   const substituted = depth >= 4 ? [] : substitutionBodies(command, backticks).flatMap(body => parseSegments(body, depth + 1, backticks));
   return [...own, ...substituted];
 }

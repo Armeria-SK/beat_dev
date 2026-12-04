@@ -192,16 +192,3 @@ export function sedRuns(args: readonly SedWord[], ps = false): boolean {
   if (scripts.length === 0) { if (!first) return false; scripts.push(first); }
   return scripts.some(s => s.dynamic === true) || sedScriptRuns(scripts.map(s => s.text).join('\n'));
 }
-
-type PlainWord = { text: string; dynamic?: boolean; glob?: boolean };
-// find の始まり（-H・-L・-P・-D x・-O… のあと、式の最初の語の前。無ければ .）がすべて字のままか。そうなら出す名前には始まりが頭に付き、- で始まらない
-export function findStartsPlain(args: readonly PlainWord[]): boolean {
-  let i = 0;
-  while (/^-(?:[HLPD]|O\d*)$/u.test(args[i]?.text ?? '')) i += args[i]!.text === '-D' ? 2 : 1;
-  for (; i < args.length && !/^[-(!]/u.test(args[i]!.text); i++) if (args[i]!.dynamic || args[i]!.glob) return false;
-  return true;
-}
-// パイプの前の find -print0 から、ファイルを読まない xargs -0 が受け取る名前（始まりがすべて字のままなら - で始まらない）
-export const findNulNames = (find: readonly PlainWord[], xargs: readonly PlainWord[]): boolean => find[0]?.text === 'find' && findStartsPlain(find.slice(1))
-  && find.some(w => w.text === '-print0') && !find.some(w => /^-(?:f?printf?|f?ls|exec(?:dir)?|ok(?:dir)?|fprint0)$/u.test(w.text))
-  && xargs.some(w => /^(?:-0|--null)$/u.test(w.text)) && !xargs.some(w => /^(?:-a|--arg-file)/u.test(w.text));

@@ -4,7 +4,7 @@ import type { Language } from '../../config/schema.ts';
 import { guardText, type GuardMessageKey } from '../../shared/messages/guard.ts';
 import { CODE_ENV } from './decision-order.ts';
 import { segments, STATEMENT_WORDS, stripQuotedContent, type Segment } from './parse-cmd.ts';
-import { agentStart, findNulNames, findStartsPlain, OPAQUE_LAUNCHERS, sedRuns, straceStart } from './launch-wrappers.ts';
+import { agentStart, OPAQUE_LAUNCHERS, sedRuns, straceStart } from './launch-wrappers.ts';
 import { expandPath } from './scope.ts';
 import { loopbackHost, selfPortsOf, selfTarget, type SelfServer } from './self-port.ts';
 
@@ -360,23 +360,15 @@ export const WRAPPED_VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
 };
 
 // xargs / timeout / nice / find -exec などが起こす先のコマンドの文字。起こす先が引数を受け取るもの（xargs・parallel）は、受け取る分として {} を足す。取り出せなければ null
-// 語の読み（引用符の外のワイルドカード・'…' の外の $ と `）
-const plainWords = (seg: Segment): Array<{ text: string; kind: 'plain'; glob: boolean; dynamic: boolean }> => seg.args.map((text, i) => {
-  const raw = seg.rawArgs[i] ?? '';
-  return { text, kind: 'plain', glob: /^[^'"]*[*?[{]/u.test(raw), dynamic: /[$`]/u.test(raw.replace(/'[^']*'/gu, '')) };
-});
-
-// prev: パイプの前のコマンド（xargs が受け取る名前の出どころ）。find の出す名前（- で始まらない）は ./{} にする
-function wrappedCommand(seg: Segment, prev?: Segment): string[] | null | undefined {
+function wrappedCommand(seg: Segment): string[] | null | undefined {
   if (seg.cmd === 'find') {
     const at = seg.args.findIndex(a => /^-(?:exec|execdir|ok|okdir)$/u.test(a));
     if (at < 0) return undefined;
     const tokens: string[] = [];
-    const name = findStartsPlain(plainWords(seg)) ? './{}' : '{}';
     for (let i = at + 1; i < seg.rawArgs.length; i++) {
       const token = seg.args[i]!;
       if (token === ';' || token === '\\;' || token === '+') break;
-      tokens.push(token === '{}' ? name : seg.rawArgs[i]!);
+      tokens.push(seg.rawArgs[i]!);
     }
     return tokens.length ? tokens : null;
   }
@@ -396,10 +388,8 @@ function wrappedCommand(seg: Segment, prev?: Segment): string[] | null | undefin
   const tokens = seg.rawArgs.slice(i);
   if (seg.cmd === 'parallel') { const stop = tokens.indexOf(':::'); if (stop >= 0) tokens.length = stop; }
   if (!tokens.length) return null;
-  if (seg.cmd !== 'xargs' && seg.cmd !== 'parallel') return tokens;
-  const name = seg.cmd === 'xargs' && prev?.pipeOut && findNulNames([{ text: prev.cmd }, ...plainWords(prev)], plainWords(seg)) ? './{}' : '{}';
-  if (!tokens.includes('{}')) tokens.push('{}');
-  return tokens.map(t => (t === '{}' ? name : t));
+  if ((seg.cmd === 'xargs' || seg.cmd === 'parallel') && !tokens.includes('{}')) tokens.push('{}');
+  return tokens;
 }
 
 function spawnFindings(seg: Segment, ctx: CodeContext): CodeFinding[] {
@@ -411,8 +401,8 @@ function spawnFindings(seg: Segment, ctx: CodeContext): CodeFinding[] {
     return [finding(lang, 'code.powershell', { cmd: seg.cmd }, false, at >= 0 && seg.args[at + 1] ? resolveAll([seg.args[at + 1]!], ctx) : [])];
   }
   if (LAUNCHERS.has(seg.cmd) || OPAQUE_LAUNCHERS.has(seg.cmd) || (seg.cmd === 'certutil' && seg.args.some(a => /^-urlcache$/iu.test(a)))
-    || ((seg.cmd === 'sed' || seg.cmd === 'gsed') && sedRuns(plainWords(seg), ctx.ps))) return [finding(lang, 'code.launcher', { cmd: seg.cmd }, false)];
-  const inner = wrappedCommand(seg, ctx.prev);
+    || ((seg.cmd === 'sed' || seg.cmd === 'gsed') && sedRuns(seg.args.map((text, i) => ({ text, kind: 'plain', glob: /^[^'"]*[*?[{]/u.test(seg.rawArgs[i] ?? ''), dynamic: /[$`]/u.test((seg.rawArgs[i] ?? '').replace(/'[^']*'/gu, '')) })), ctx.ps))) return [finding(lang, 'code.launcher', { cmd: seg.cmd }, false)];
+  const inner = wrappedCommand(seg);
   if (inner === undefined) return [];
   if (inner === null) return seg.cmd === 'xargs' || seg.cmd === 'find' ? [] : [finding(lang, 'code.wrapped_unknown', { cmd: seg.cmd }, false)];
   if ((ctx.depth ?? 0) >= 3) return [finding(lang, 'code.wrapped_unknown', { cmd: seg.cmd }, false)];

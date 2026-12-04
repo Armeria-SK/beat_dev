@@ -157,28 +157,38 @@ test('re-review: a sed file word counts as running code only when it can expand 
   assert.deepEqual(wrong([`sed -i -e 's/a/b/' -- *.md`, `sed -i 's/a/b/' src/*.md`, `sed '$d' a.txt`, `sed -n p '$F'`], c => !keys(c).includes('code.launcher')), []);
 });
 
-// 最後の審査: 引用符の中でも "$@"・"$*"・"${a[@]}" は、空なら語ごと消えて位置をずらす。find の出す名前（始まりがすべて字のまま）は始まりが頭に付くので - で始まらない。
+// 最後の審査: 引用符の中でも "$@"・"$*"・"${a[@]}" は、空なら語ごと消えて位置をずらす。strace の旗の後ろでも、nice・timeout・stdbuf・ionice の値と env -u の値の位置でも同じ。
+// find の出す名前は、始まりが字のままでも -files0-from・xargs -d・< の差し替え・語の中の {} などで - から始まりうるので、sed にはこれまでどおり分からない名前として渡す。
 // 直す実行で sed を断るときは、理由と ./*.md・-- *.md を示す
-test('final review: quoted "$@" shifts a wrapper start; names from find with literal start points do not count for sed; a fix run explains the sed refusal', t => {
+test('final review: quoted "$@" shifts a wrapper start; names from find still count for sed; a fix run explains the sed refusal', t => {
   const { dir, kindOf } = setup(t);
   const MODS = { checkShellCommand, pushesOf, outboundOf } as unknown as GuardModules;
   const row = (c: string) => guardRowOf(MODS, c, 'bash', dir, { roots: [{ path: dir, mode: 'write' }], deny: [] });
-  for (const v of ['"$@"', '"$*"']) {
-    for (const c of [`strace -o ${v} x git push origin main`, `strace -o ${v} x rm -rf ~`]) assert.ok(row(c).outbound === 'send' && row(c).reasonKeys.includes('code.wrapped_unknown'), c);
-  }
-  assert.equal(routeOf(row('strace -o "${a[@]}" x git push origin main'), { judgeOff: false }), 'refused');
-  assert.ok(!row('strace -o "$O" x ls').reasonKeys.includes('code.wrapped_unknown'));
-  const keys = (c: string): string[] => segments(c).flatMap((seg, i, all) => codeFindings(seg, { language: 'en', cwd: dir, selfHosts: [], prev: seg.stdin === 'pipe' ? all[i - 1] : undefined }).map(f => f.key));
-  const found = [`find . -name '*.md' -exec sed -i 's/a/b/' {} +`, `find src -name '*.md' -exec sed -n p {} \;`, `find . -name '*.md' -print0 | xargs -0 sed -i 's/a/b/'`, `find -L src lib -type f -print0 | xargs -0 -r sed -n p`];
-  assert.deepEqual(wrong(found, c => kindOf(c) === undefined && !keys(c).includes('code.launcher')), []);
-  const names = [`git ls-files | xargs sed -i 's/a/b/'`, `ls *.md | xargs sed -n p`, `find . -name '*.md' | xargs sed -n p`, `find "$D" -exec sed -n p {} +`, `find * -exec sed -n p {} +`,
-    `find . -printf '%f\\0' | xargs -0 sed -n p`, `find . -print0 | xargs -0 -a list sed -n p`,
-    `{ echo x; find . -print0; } | xargs -0 sed -n p`];
-  assert.deepEqual(wrong(names, c => kindOf(c) === 'send' && keys(c).includes('code.launcher')), []);
   const fix = (command: string) => {
     const v = checkShellCommand(command, dir, { policy: { roots: [{ path: dir, mode: 'write' }], deny: [] }, outsideRoots: 'ask', shell: 'bash', windows: false });
     return fixShellRefusal({ copy: dir, cwd: dir, command, background: false, statements: v.statements, paths: v.paths, writes: v.writes, reasonKeys: v.reasonKeys, askKinds: v.askKinds, fetched: false, pushes: 0, sends: kindOf(command) === 'send' });
   };
+  for (const v of ['"$@"', '"$*"']) {
+    for (const c of [`strace -o ${v} x git push origin main`, `strace -o ${v} x rm -rf ~`]) assert.ok(row(c).outbound === 'send' && row(c).reasonKeys.includes('code.wrapped_unknown'), c);
+  }
+  const shifted = ['nice -n "$@" 5 git push origin main', 'nice -n $X 5 git push origin main', 'timeout "$@" 5 git push origin main', 'timeout -s "$@" KILL 5 git push origin main',
+    'stdbuf -o "$@" L git push origin main', 'ionice -c "$@" 3 git push origin main', 'env -u "$@" X git push origin main', 'env -u $X X git push origin main'];
+  assert.deepEqual(wrong(shifted, c => row(c).outbound === 'send' && row(c).reasonKeys.includes('code.wrapped_unknown') && fix(c) !== undefined), []);
+  assert.deepEqual(wrong(['nice -n "$X" git push origin main', 'env -u "$X" git push origin main', 'timeout 5 git push origin main'], c => row(c).pushes.length === 1 && !row(c).reasonKeys.includes('code.wrapped_unknown')), []);
+  assert.equal(routeOf(row('strace -o "${a[@]}" x git push origin main'), { judgeOff: false }), 'refused');
+  assert.ok(!row('strace -o "$O" x ls').reasonKeys.includes('code.wrapped_unknown'));
+  const keys = (c: string): string[] => segments(c).flatMap((seg, i, all) => codeFindings(seg, { language: 'en', cwd: dir, selfHosts: [], prev: seg.stdin === 'pipe' ? all[i - 1] : undefined }).map(f => f.key));
+  const names = [`find . -name '*.md' -exec sed -i 's/a/b/' {} +`, `find src -name '*.md' -exec sed -n p {} \;`, `find . -name '*.md' -print0 | xargs -0 sed -i 's/a/b/'`, `find -L src lib -type f -print0 | xargs -0 -r sed -n p`,
+    `git ls-files | xargs sed -i 's/a/b/'`, `ls *.md | xargs sed -n p`, `find . -name '*.md' | xargs sed -n p`, `find "$D" -exec sed -n p {} +`, `find * -exec sed -n p {} +`,
+    `find . -printf '%f\\0' | xargs -0 sed -n p`, `find . -print0 | xargs -0 -a list sed -n p`,
+    `{ echo x; find . -print0; } | xargs -0 sed -n p`];
+  assert.deepEqual(wrong(names, c => kindOf(c) === 'send' && keys(c).includes('code.launcher')), []);
+  const holes = [`find -files0-from list0 -exec sed -n p a.txt {} +`, `find -H -files0-from list0 -exec sed -n p a.txt {} +`, `find -D $X -exec sed -n p {} +`,
+    `find src -print0 | xargs -0 -I z sed z b.txt`, `find src -print0 | xargs -0 -I {} sed '1{}' b.txt`, `find src -print0 | xargs -0 --replace=z sed z b.txt`,
+    `find . -print0 | xargs -0 sed -n p < list0`, `find . -print0 | xargs -0 sed -n p 0< list0`, `find . -print0 | xargs -0 sed -n p <<< x`,
+    `find . -print0 | xargs -0 -d / sed -n p`, `find . -print0 | xargs -0 --delimiter=/ sed -n p`, `find . -print0 | xargs -E -0 sed -n p`, `find . -print0 | xargs -0 --arg=list0 sed -n p`,
+    `find . -exec sed '1{}' b.txt ';'`, `PATH=.:$PATH find . -print0 | xargs -0 sed -n p`];
+  assert.deepEqual(wrong(holes, c => kindOf(c) === 'send' && fix(c)?.key === 'fix.sed'), []);
   for (const c of [`sed -i 's/a/b/' *.md`, `sed -n "$X" a.txt`]) assert.equal(fix(c)?.key, 'fix.sed', c);
   assert.equal(fix(`sed -i 's/a/b/' ./*.md`), undefined);
 });
