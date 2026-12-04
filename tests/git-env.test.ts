@@ -17,6 +17,13 @@ const realGit = ((): string => {
   const file = execPath ? join(execPath, '..', '..', 'bin', process.platform === 'win32' ? 'git.exe' : 'git') : '';
   return file && existsSync(file) ? file : 'git';
 })();
+// 偽の gpg を PATH の先頭に置いて確かめる試験の環境。Git for Windows の git.exe は、MSYSTEM の無いシェル（PowerShell・cmd）から動かすと、子の PATH の前に自分の usr\bin を足し、
+// 本物の gpg.exe が先に見つかる（包みの bin\sh.exe も同じことをする）。Git Bash の中と同じに MSYSTEM を置き、偽の gpg のすぐあとに包みでない sh のフォルダ（usr\bin）を置く
+const fakeGpgEnv = (fakeBin: string, rest: string): Record<string, string> => {
+  if (process.platform !== 'win32' || realGit === 'git') return { PATH: `${fakeBin}${delimiter}${rest}` };
+  const flavor = dirname(dirname(realGit));
+  return { PATH: [fakeBin, join(dirname(flavor), 'usr', 'bin'), rest].join(delimiter), MSYSTEM: process.env.MSYSTEM ?? basename(flavor).toUpperCase() };
+};
 const slash = (p: string): string => p.replaceAll('\\', '/');
 
 const EVIL = `[user]
@@ -401,7 +408,7 @@ test('本物の git: リポジトリの設定の fsmonitor・フック・sshComm
   const fakeBin = join(root, 'bin');
   mkdirSync(fakeBin);
   writeFileSync(join(fakeBin, 'gpg'), `#!/bin/sh\necho ran > "${slash(marker('pathgpg'))}"\nexit 1\n`, { mode: 0o755 });
-  const withFakeGpg = (env: Record<string, string>): Record<string, string> => ({ ...env, PATH: `${fakeBin}${delimiter}${env.PATH ?? env.Path ?? ''}` });
+  const withFakeGpg = (env: Record<string, string>): Record<string, string> => ({ ...env, ...fakeGpgEnv(fakeBin, env.PATH ?? env.Path ?? '') });
   const exercise = (env: Record<string, string>): void => {
     for (const [args, input] of [[['status', '--short']], [['ls-remote', 'ssh://example.invalid/x']], [['commit', '-q', '--allow-empty', '-m', 'x']], [['credential', 'fill'], 'protocol=https\nhost=example.invalid\n\n']] as const) {
       assert.equal(git([...args], env, input).signal, null, `git ${args[0]} did not finish (waited for a prompt?)`);
@@ -438,7 +445,7 @@ test('本物の git: リポジトリの設定の log.showSignature は、git log
   writeFileSync(join(root, 'empty-global'), '');
   const baseEnv: Record<string, string> = {
     ...(process.env as Record<string, string>), HOME: home, USERPROFILE: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'empty-global'), GIT_TERMINAL_PROMPT: '0',
-    GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@e', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@e', PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ''}`,
+    GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@e', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@e', ...fakeGpgEnv(fakeBin, process.env.PATH ?? ''),
   };
   for (const key of ['GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS']) delete baseEnv[key];
   const git = (args: string[], env: Record<string, string>, input?: string) => spawnSync(realGit, args, { cwd: repo, env, encoding: 'utf8', ...(input === undefined ? {} : { input }) });
