@@ -2148,12 +2148,12 @@ export class ChatEngine {
     const product = row && p.project?.root ? { name: row.name, root: p.project.root, docLanguage: row.doc_language, memory: planMemory, worktree } : undefined;
     const { index: mesh, status: productStatus } = bare ? { index: '', status: '' } : this.#meshIndex(p.runId, p.project, available, p.conversationId);
     const requirements = p.kind === 'chat' && product && mode === 'plan' ? requirementsText(d.paths, available) : '';
-    // dynamic は実行のあいだ変わらない部分だけ（日付まで）。時刻・Checklist・裏のコマンドは tail へ（S1。dynamic が変わると後ろの履歴が全部書き直しになる）
+    // dynamic は実行のあいだも実行をまたいでも変わらない部分だけ。日付と時刻・Checklist・裏のコマンドは tail へ（S1・P6。dynamic が変わると後ろの履歴が全部書き直しになる）
     const now = d.now?.() ?? new Date();
     const fence = this.#fence(p.runId, p.conversationId);
     const ownerTag = p.forbid instanceof ScoutAllow ? systemFirstTag(config, row, this.systemLanguage) : ownerLanguageTag(config, product?.docLanguage);
     const owner = p.kind === 'task' && !bare && ownerTag ? engineText(language, 'run.owner_language', { language: languageName(ownerTag) }) : '';
-    const dynamic = [buildDynamic(config.timezone, language, now, mode, product, requirements), owner, deferred, mesh, p.runId ? fence.clean(summary) : summary].filter(Boolean).join('\n\n');
+    const dynamic = [buildDynamic(language, mode, product, requirements), owner, deferred, mesh, p.runId ? fence.clean(summary) : summary].filter(Boolean).join('\n\n');
     // 開いているタスクの一覧（R-5）。Build は上の節が伝えるので入れない
     const buildIds = new Set(builds.map(task => task.id));
     const tasks = p.kind === 'chat' ? tasksSection(this.#openTaskLines(p.conversationId).filter(line => !buildIds.has(line.id)), d.registry.secrets()) : '';

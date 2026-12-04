@@ -32,9 +32,8 @@ const toolCall = (name: string, args: unknown): Script => async function* (req) 
 };
 
 test('返事の言語: 動的な部分は、どのモードでも「書いた言語で返す」を含み、English という言葉を含まない', () => {
-  const now = new Date('2026-11-04T20:00:00Z');
   for (const mode of ['auto', 'plan'] as const) {
-    const text = buildDynamic('Asia/Tokyo', 'en', now, mode);
+    const text = buildDynamic('en', mode);
     assert.ok(text.split('\n').includes(REPLY_DIRECTIVE), `${mode}: ${text}`);
     assert.doesNotMatch(text, /English/iu, mode);
   }
@@ -263,14 +262,13 @@ test('振り返り: 「変更なし」の合図は英語の "No changes" のま�
 });
 
 test('返事・記録の言語の指示は持ち主の言葉を指し、指示・ひな形・道具の結果の言語を指さない', () => {
-  const now = new Date('2026-11-04T20:00:00Z');
   const curiosity = { id: 'abcdef12-0000', title: 'Look into: 量子計算', origin: 'curiosity', body: 'Why this caught your interest: 気になった', next_action: null, done_criteria: null } as any;
   const texts = {
     compact: compactPrompt({ previous: null, transcript: 'User: こんにちは' }, 'en'),
     review: reviewPrompt({ trigger: 'heavy_run', forgotten: [], kind: 'skill' }),
     tidy: reviewPrompt({ trigger: 'book_full', forgotten: [], bookPressure: 'x', kind: 'memory' }),
     task: taskPrompt(curiosity, [], 'UTC'),
-    dynamic: buildDynamic('UTC', 'en', now, 'auto'),
+    dynamic: buildDynamic('en', 'auto'),
   };
   assert.match(texts.compact, /in the language the user writes in \(the language of the "User:" lines\)/u);
   assert.match(texts.review, /in the language the user writes in: the language of the \[User\] lines in the record below/u);
