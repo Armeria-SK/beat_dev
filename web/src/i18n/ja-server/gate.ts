@@ -43,6 +43,7 @@ export const gateJa = {
   'state_met_before': "{id} 満たしています",
   'state_unverified': "{id} 未確認（持ち主が Awaiting check で確かめます）",
   'state_held': "{id} 未確認（コマンドが Pending で止まっています）",
+  'state_timed_out': "{id} 未確認: コマンドが 1 回の上限の {seconds} 秒で、終わる前に止められたので、時間内に確かめられませんでした。持ち主が Awaiting check で確かめます。同じコマンドをもう一度動かしても同じ結果になります。コマンドを速くできるなら、その案を question_add で持ち主に出してください。",
   'state_open': "{id} 未完了（やっていない理由: {reason}）",
   'state_line': "まだなら、この実行を終える前に、製品の今の状態を mesh_state_set で記録してください。",
   'items_child_only': "items は、それを受け持つ製品のタスクの実行の中でだけ渡せます",
