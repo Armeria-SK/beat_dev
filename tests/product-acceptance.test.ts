@@ -478,11 +478,10 @@ test('3-1b 守り: ふつうのファイルの道具とシェルからは accept
   assertProjectFileGuarded(t, { project: PROJECT, name: 'acceptance.json', body: '{"secret":"list"}', leak: /"list"/u, request: 'edit the list' }));
 
 test('3-1b 毎回の system: 製品の文書の言語があれば、製品の行のあとに言語の 1 行。無ければ入らない', () => {
-  const at = new Date('2026-11-12T00:00:00Z');
   const line = 'Owner-facing documents of this product (plan, acceptance items, deviation notes) are written in ja.';
-  assert.ok(buildDynamic('UTC', 'en', at, 'auto', { name: 'Shop', root: 'C:/shop', docLanguage: 'ja' }).split('\n').includes(line));
-  assert.doesNotMatch(buildDynamic('UTC', 'en', at, 'auto', { name: 'Shop', root: 'C:/shop', docLanguage: null }), /Owner-facing/u);
-  assert.doesNotMatch(buildDynamic('UTC', 'en', at, 'auto'), /Owner-facing/u);
+  assert.ok(buildDynamic('en', 'auto', { name: 'Shop', root: 'C:/shop', docLanguage: 'ja' }).split('\n').includes(line));
+  assert.doesNotMatch(buildDynamic('en', 'auto', { name: 'Shop', root: 'C:/shop', docLanguage: null }), /Owner-facing/u);
+  assert.doesNotMatch(buildDynamic('en', 'auto'), /Owner-facing/u);
 });
 
 async function setup(t: Parameters<typeof startApp>[0], options: Options = {}) {
