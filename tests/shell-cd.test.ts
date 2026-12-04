@@ -123,6 +123,14 @@ test('cd で動いた先にだけある守る場所への相対パスの書き�
   assert.equal(once(run('Set-Location skills; Set-Content a.md x', 'powershell')), true);
   assert.equal(run('cd . && echo x > a.md').decision, 'allow');
   assert.equal(run('echo x > a.md').decision, 'allow');
+  if (process.platform === 'win32') {
+    // Git Bash の /c/… は C:\…（\c\… と読むと許可フォルダの外になり、聞きすぎる）。読み替えた先も、守る場所の確かめは受ける
+    const gitBash = (command: string) => checkShellCommand(command, ws, { policy, outsideRoots: 'ask', shell: 'bash', windows: true, gitIsolated: true });
+    const msys = `/${ws[0]!.toLowerCase()}${ws.slice(2).replaceAll('\\', '/')}`;
+    assert.equal(gitBash(`cd ${msys} && echo x > a.md`).decision, 'allow');
+    assert.equal(gitBash(`cat ${msys}/a.md`).decision, 'allow');
+    assert.equal(once(gitBash(`cd ${msys}/skills && echo x > a.md`)), true);
+  }
 });
 
 test('git push の宛先の名前は、cd で動いた先のリポジトリの設定で調べる。いられるリポジトリのどれかに無い名前は今回だけ', t => {

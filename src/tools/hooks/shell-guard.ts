@@ -335,21 +335,24 @@ function gitOutputTargets(words: readonly Word[]): Word[] {
 // expandPath が展開できない変数の形（$1 $0 $@ $* $! $? $$ $^ $: ${1} と非 ASCII の名前）。空になりうるので、含むパスは決まらない
 const UNEXPANDABLE_VAR = /\$(?![A-Za-z_]|\{[A-Za-z_][A-Za-z0-9_]*\})(?=[\p{L}\p{Nd}?$^:@*#!{(-])/u;
 
+// Git Bash（msys）の /c/… は C:/… のこと（PowerShell では今のドライブの \c\…）
+const drivePath = (text: string, msys: boolean): string => (msys ? text.replace(/^\/([A-Za-z])(?:\/|$)/u, (_, d: string) => `${d.toUpperCase()}:/`) : text);
+
 // 語が指すパス。リテラルは $ や % を展開しない（シェルも展開しない）。変数を含むものは既知の変数だけ展開する
-export function resolveWord(word: Word, base: string, windows: boolean, language: Language): Expanded {
+export function resolveWord(word: Word, base: string, windows: boolean, language: Language, msys: boolean): Expanded {
   if (word.dynamic) {
     const m = UNEXPANDABLE_VAR.exec(word.text);
     if (m) return { unresolved: guardText(language, 'scope.unknown_env', { name: [...word.text.slice(m.index, m.index + 4)].slice(0, 2).join('') }) };
   }
-  const text = word.dynamic ? word.text : word.text.replace(/[$%`]/gu, '_');
+  const text = drivePath(word.dynamic ? word.text : word.text.replace(/[$%`]/gu, '_'), msys);
   const expanded = expandPath(text, base, process.env, language);
   if ('unresolved' in expanded) return expanded;
   return { path: windows ? windowsNames(expanded.path) : expanded.path };
 }
 
 // ワイルドカードを含む語の、絶対パスのパターン
-function patternOf(word: Word, base: string, windows: boolean): string {
-  const text = word.text.replace(/[$%`]/gu, '_');
+function patternOf(word: Word, base: string, windows: boolean, msys: boolean): string {
+  const text = drivePath(word.text.replace(/[$%`]/gu, '_'), msys);
   const abs = text === '~' || text.startsWith('~/') || text.startsWith('~\\') ? join(homedir(), text.slice(2)) : resolve(base, text);
   return windows ? windowsNames(abs) : abs;
 }
@@ -386,6 +389,7 @@ const lexDetail = (language: Language, fail: LexFail): string => guardText(langu
 export function checkShellCommand(command: string, initialCwd: string, opts: ShellGuardOptions): ShellVerdict {
   const windows = opts.windows ?? process.platform === 'win32';
   const shell: ShellKind = opts.shell ?? (windows ? 'powershell' : 'bash');
+  const msys = windows && !isPowerShell(shell);
   const language = opts.language ?? DEFAULT_LANGUAGE;
   const text = (key: GuardMessageKey, params?: Record<string, string | number>) => guardText(language, key, params);
   const say = (key: GuardMessageKey, params?: Record<string, string | number>): Said => ({ key, text: text(key, params) });
@@ -511,7 +515,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
     if (!cd.word || cd.word.dynamic || cd.word.glob) { t.known = false; return; }
     const next = maybe || cd.maybe ? [...t.now] : [];
     for (const from of t.now) {
-      const e = resolveWord(cd.word, from, windows, language);
+      const e = resolveWord(cd.word, from, windows, language, msys);
       if ('unresolved' in e) t.known = false;
       const to = 'unresolved' in e ? from : e.path;
       if (!next.includes(to)) next.push(to);
@@ -549,7 +553,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
     if (dashC === undefined) return mergeRepos([...new Set(seen.all)].map(inspect));
     const targets = new Set<string>();
     for (const base of seen.all) {
-      const target = resolveWord({ text: dashC, dynamic: false, glob: false, quoted: false, home: dashC === '~' || dashC.startsWith('~/'), kind: 'plain' }, base, windows, language);
+      const target = resolveWord({ text: dashC, dynamic: false, glob: false, quoted: false, home: dashC === '~' || dashC.startsWith('~/'), kind: 'plain' }, base, windows, language, msys);
       if (!('path' in target)) return unresolvedRepo('-C');
       targets.add(target.path);
     }
@@ -650,7 +654,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
     const checked = new Map<string, boolean>();
     for (const base of relative ? track.all : track.now) {
       const primary = !unknownCwd && (!relative || track.now.includes(base));
-      const expanded = resolveWord(ref.word, base, windows, language);
+      const expanded = resolveWord(ref.word, base, windows, language, msys);
       const place = 'unresolved' in expanded ? '' : expanded.path;
       if (checked.has(place) && (checked.get(place) || !primary)) continue;
       checked.set(place, primary || checked.get(place) === true);
@@ -668,7 +672,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
       evalAbs(expanded.path, input, globbing ? false : write, globbing ? false : deletes, primary, write, scope);
       if (globbing) {
         // ワイルドカード: 今あるもののうち当たるものを全部調べる。列挙しきれないときは、手前のフォルダを調べて確かめる
-        const globbed = expandGlob(patternOf(ref.word, base, windows), dotfiles, scope);
+        const globbed = expandGlob(patternOf(ref.word, base, windows, msys), dotfiles, scope);
         // 列挙しきれないときも、列挙した分と、上限を超えた分から探した秘密のパスは調べる（秘密があれば止める）
         for (const match of globbed.matches) {
           evalAbs(match, match, write, deletes, false, write, scope);
@@ -687,7 +691,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
   // パイプで次のコマンドに流れるファイル（Get-ChildItem の出力など）は、次のコマンドが読む。フォルダなら中のファイルを、読むものとして調べる
   const listCheck = (ref: PathRef, base: string, root: string, globbing: boolean): void => {
     const list = ref.list!;
-    const heads = globbing ? expandGlob(patternOf(ref.word, base, windows), dotfiles) : { matches: [root], complete: true };
+    const heads = globbing ? expandGlob(patternOf(ref.word, base, windows, msys), dotfiles) : { matches: [root], complete: true };
     let complete = heads.complete;
     // 依存パッケージ（node_modules）の中で見つけた、秘密らしい名前のパス。止めずに、当たったパスを見せて今回だけの確かめにする
     const inDeps = new Set<string>();
@@ -713,18 +717,18 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
   // cp・mv・Copy-Item・Move-Item・Rename-Item・New-Item: 実際に書かれるパスを組み立てて調べる
   const checkCopy = (use: CopyUse): void => {
     for (const base of track.all) {
-      const unresolvedWord = (w: Word | null): boolean => w !== null && 'unresolved' in resolveWord(w, base, windows, language);
+      const unresolvedWord = (w: Word | null): boolean => w !== null && 'unresolved' in resolveWord(w, base, windows, language, msys);
       const dyn = (w: Word | null): void => { if (w) addCode(say('list.write_dynamic', { input: w.text })); };
       if (use.kind === 'join') {
         if (!use.name || use.name.dynamic || unresolvedWord(use.dest)) { dyn(use.name?.dynamic ? use.name : use.dest ?? use.name); continue; }
-        const dir = use.dest ? (resolveWord(use.dest, base, windows, language) as { path: string }).path : base;
+        const dir = use.dest ? (resolveWord(use.dest, base, windows, language, msys) as { path: string }).path : base;
         evalAbs(windows ? windowsNames(resolve(dir, use.name.text)) : resolve(dir, use.name.text), use.name.text, true, false, false);
         continue;
       }
       if (use.kind === 'rename') {
         if (!use.name || use.name.dynamic) { dyn(use.name); continue; }
         for (const source of use.sources) {
-          const r = resolveWord(source, base, windows, language);
+          const r = resolveWord(source, base, windows, language, msys);
           if ('unresolved' in r) { dyn(source); continue; }
           evalAbs(windows ? windowsNames(resolve(dirname(r.path), use.name.text)) : resolve(dirname(r.path), use.name.text), use.name.text, true, false, false);
         }
@@ -733,12 +737,12 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
       // copy
       if (use.dest !== null && unresolvedWord(use.dest)) { dyn(use.dest); continue; }
       // -Destination を付けない Copy-Item・Move-Item は、作業フォルダに入れる（同じ名前なら上書きする。本物の PowerShell 5.1 で確かめた）
-      const dest = use.dest === null ? base : (resolveWord(use.dest, base, windows, language) as { path: string }).path;
+      const dest = use.dest === null ? base : (resolveWord(use.dest, base, windows, language, msys) as { path: string }).path;
       const destIsDir = use.dest === null || (!use.noTargetDir && (use.dirFlag || use.sources.length > 1 || /[\\/]$/u.test(use.dest.text) || isDirectory(dest)));
       let unknownNames = false;
       const names: string[] = [];
       for (const source of use.sources) {
-        const r = resolveWord(source, base, windows, language);
+        const r = resolveWord(source, base, windows, language, msys);
         if ('unresolved' in r || source.dynamic) { unknownNames = true; continue; }
         if (/(?:^|[\\/])\.\.?$/u.test(source.text) || source.text === '~') {
           unknownNames = true;
@@ -746,7 +750,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
           continue;
         }
         if (source.glob) {
-          const globbed = expandGlob(patternOf(source, base, windows), dotfiles);
+          const globbed = expandGlob(patternOf(source, base, windows, msys), dotfiles);
           if (!globbed.complete) { unknownNames = true; continue; }
           names.push(...globbed.matches.map(m => basename(m)));
           if (use.recursive) for (const m of globbed.matches) if (isDirectory(m) && containsGitDir(m)) addCode(say('list.write_ancestor', { path: m }));
@@ -775,7 +779,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
     try { name = decodeURIComponent(new URL(url.text).pathname.split('/').filter(Boolean).pop() ?? ''); } catch { /* URL でなければ別の理由で止まっている */ }
     name ||= 'index.html';
     for (const base of track.all) {
-      const d = dir ? resolveWord(dir, base, windows, language) : { path: base };
+      const d = dir ? resolveWord(dir, base, windows, language, msys) : { path: base };
       if ('unresolved' in d) { addCode(say('list.write_dynamic', { input: dir?.text ?? '' })); continue; }
       const target = windows ? windowsNames(resolve(d.path, name)) : resolve(d.path, name);
       evalAbs(target, name, true, false, false);
@@ -907,7 +911,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
     if (result.level === 'once' || result.level === 'deny') {
       for (const token of suspectPaths(st.words)) {
         for (const base of track.all) {
-          const resolved = resolveWord({ text: token, dynamic: st.words.some(w => w.text === token && w.dynamic), glob: false, quoted: false, home: token === '~' || token.startsWith('~/'), kind: 'plain' }, base, windows, language);
+          const resolved = resolveWord({ text: token, dynamic: st.words.some(w => w.text === token && w.dynamic), glob: false, quoted: false, home: token === '~' || token.startsWith('~/'), kind: 'plain' }, base, windows, language, msys);
           if ('unresolved' in resolved) continue;
           const placement = placePath(resolved.path, opts.policy);
           if (placement.kind === 'deny') add('deny', { key: 'scope.deny', text: placement.reason });
