@@ -179,6 +179,19 @@ test('Git Bash: a path whose .. climbs above /c is refused, for reads, writes, c
   assert.deepEqual(loose, []);
 });
 
+// 再審査の指摘: Git Bash でドライブの根より上に出る相対の ..（/c で cd .. すると Git の入れ物）を、ドライブの根のままと読み、違うファイルを見せていた
+test('Git Bash: a relative .. that climbs past the drive root is refused; PowerShell and .. inside the drive are not', { skip: process.platform !== 'win32' }, t => {
+  const ws = realish(tempDir(t));
+  const policy: ScopePolicy = { roots: [{ path: ws, mode: 'write' }], deny: [] };
+  const run = (command: string, shell: 'bash' | 'powershell' = 'bash') => checkShellCommand(command, ws, { policy, outsideRoots: 'ask', shell, windows: true, gitIsolated: true });
+  const climb = '../'.repeat(ws.split(/[\\/]/u).length);
+  const refused = (c: string, shell: 'bash' | 'powershell' = 'bash'): boolean => { const v = run(c, shell); return v.decision === 'deny' && v.reasonKeys.includes('scope.drive_dotdot'); };
+  const shapes = [`cd /${ws[0]!.toLowerCase()} && cd .. && echo x > etc/gitconfig`, `echo x > ${climb}etc/gitconfig`, `cd ${climb} && cat a.txt`, `cat ${climb}a.txt`, `cat C:/../x`];
+  assert.deepEqual(shapes.filter(c => !refused(c)), []);
+  assert.deepEqual(['cat ../a.txt', 'cd .. && cat a.txt', `cat /${ws[0]!.toLowerCase()}/x/../y`].filter(c => refused(c)), []);
+  assert.equal(refused(`Get-Content ${climb}a.txt`, 'powershell'), false);
+});
+
 test('git push の宛先の名前は、cd で動いた先のリポジトリの設定で調べる。いられるリポジトリのどれかに無い名前は今回だけ', t => {
   const f = fixture(t);
   mkdirSync(join(f.ws, 'rem'), { recursive: true });

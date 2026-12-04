@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DEFAULT_LANGUAGE, type Language } from '../../config/schema.ts';
 import { guardText } from '../../shared/messages/guard.ts';
 import { insideGitDir } from './git-repo.ts';
@@ -47,11 +47,17 @@ const DEVICE_NAMES = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/iu;
 // refuse: 名前を調べられないので、決まらないだけでなく止めるもの
 export type Expanded = { path: string } | { unresolved: string; refuse?: true };
 
-// Git Bash（msys）の /c/… は C:/… のこと（PowerShell では今のドライブの \c\…）。.. で /c の上に出るもの（/c/.. は Git の入れ物、/c/../d/x は D:\x）は決まらないので undefined
+// p を base から読むと、.. がドライブの根より上に出るか（Git Bash では /c/.. は Git の入れ物で、/c/../d/x は D:\x）
+const aboveDrive = (base: string, p: string): boolean => {
+  let depth = /^(?:[A-Za-z]:)?[\\/]/u.test(p) ? 0 : base.split(/[\\/]/u).filter(Boolean).length - 1;
+  return p.replace(/^[A-Za-z]:/u, '').split(/[\\/]/u).some(part => (depth += part === '..' ? -1 : Number(part !== '' && part !== '.')) < 0);
+};
+
+// Git Bash（msys）の /c/… は C:/… のこと（PowerShell では今のドライブの \c\…）。.. で /c の上に出るものは決まらないので undefined
 export function drivePath(text: string, msys: boolean | undefined): string | undefined {
   const drive = msys ? /^\/([A-Za-z])(?:\/|$)/u.exec(text)?.[1] : undefined;
-  if (!drive) return text;
-  return /^\.\.(?:\/|$)/u.test(posix.normalize(`.${text.slice(2).replaceAll('\\', '/')}`)) ? undefined : `${drive.toUpperCase()}:/${text.slice(3)}`;
+  const to = drive ? `${drive.toUpperCase()}:/${text.slice(3)}` : text;
+  return drive && aboveDrive('', to) ? undefined : to;
 }
 
 // シェルの語が指すパスを base から読む（Git Bash の /c/… は C:/…）。決まらなければ undefined
@@ -89,6 +95,7 @@ export function expandPath(input: string, cwd: string, env: NodeJS.ProcessEnv = 
     if (parts.slice(first).some(part => part === '..')) return { unresolved: guardText(language, 'scope.glob_dotdot') };
     p = parts.slice(0, first).join('/') || '.';
   }
+  if (msys && aboveDrive(cwd, p)) return { unresolved: guardText(language, 'scope.drive_dotdot'), refuse: true };
   return { path: resolve(cwd, p) };
 }
 
