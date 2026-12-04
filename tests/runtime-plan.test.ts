@@ -187,6 +187,8 @@ test('Codex の計画モード: 返事の中の計画・受け入れの塊を be
   assert.deepEqual(r.s.app.acceptance.read(projectId, conversation)!.items.map(item => item.result), ITEMS.items.map(item => item.result));
   assert.deepEqual((r.s.app.db.prepare('SELECT tool FROM tool_calls ORDER BY rowid').all() as Array<{ tool: string }>).map(row => row.tool), ['plan_write', 'acceptance_write'], 'written through beat\'s own tools');
   assert.ok(r.events.some(e => e.type === 'plan.changed'));
+  const shown = r.rows(conversation).filter(m => m.role === 'assistant').map(m => (m as { content: string }).content).join('\n').trimEnd();
+  assert.equal(shown, 'I read the folder. The plan is saved.\n\nWrote the plan.\n\nWrote the list of acceptance items.', 'the owner sees one line for each tag, not the tags (the plan itself is in the Plan pane)');
   assert.deepEqual(toolRows(r, conversation).map(m => [m.name, m.isError, m.gate]), [
     ['codex:commandExecution', true, { by: 'guard', key: 'plan_mode' }], ['codex:fileChange', true, { by: 'guard', key: 'plan_mode' }],
     ['codex:plan_write', undefined, { by: 'runtime' }], ['codex:acceptance_write', undefined, { by: 'runtime' }],

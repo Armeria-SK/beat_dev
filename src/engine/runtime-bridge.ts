@@ -33,7 +33,7 @@ import { redactExact, redactJsonValue, redactSecrets } from '../shared/redaction
 import { RUNTIME_BUILD_KV } from '../shared/runtime-build.ts';
 import { TOOL_INPUT_PREVIEW_CHARS, TOOL_OUTPUT_LIMIT } from '../tools/pipeline.ts';
 import type { RunBus } from './bus.ts';
-import { planBlocksOf, unreadPlanBlocks, type PlanBlockTool } from './runtime-plan-blocks.ts';
+import { hidePlanBlocks, planBlocksOf, unreadPlanBlocks, type PlanBlockTool } from './runtime-plan-blocks.ts';
 import type { RuntimeApprovals } from './runtime-approvals.ts';
 import type { RuntimeTaskRun } from './runtime-task-tools.ts';
 import type { ChatMessage, EngineErrorKind, EngineResult, RunGuarded, ToolGate } from './types.ts';
@@ -274,12 +274,15 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
     deps.bus.publish({ type: 'message.saved', runId, conversationId, messageId: saved[0].id, role: 'assistant' });
     deps.bus.publish({ type: 'message.saved', runId, conversationId, messageId: saved[1].id, role: 'tool' });
   };
-  const flushText = (stoppedPartway = false): void => {
+  // hidePlans: 返事の終わりの片付け。最後の発言の中の、beat が読んで計画の欄などへ書く塊は、持ち主に見せる文では 1 行に置き換える（text には元のまま残す）
+  const flushText = (stoppedPartway = false, hidePlans = false): void => {
     const content = redactExact(paragraph, secrets, true);
     paragraph = '';
     if (content.trim() === '') return;
+    const from = Math.max(0, messageFrom - text.length);
     text += content;
-    save({ role: 'assistant', content: stoppedPartway ? `${content}\n\n${engineText(language, 'runtime.stopped_partway')}` : content });
+    const shown = hidePlans ? content.slice(0, from) + hidePlanBlocks(content.slice(from), tool => engineText(language, 'runtime.plan_block_written', { block: engineText(language, PLAN_BLOCK_NAME[tool]) })) : content;
+    save({ role: 'assistant', content: stoppedPartway ? `${shown}\n\n${engineText(language, 'runtime.stopped_partway')}` : shown });
   };
   // 実行役が言ってきた入力は、伏せてから保存し・画面へ出す（鍵らしい名前の値、環境の API キーの値、長すぎる入力）
   const shownInput = (value: unknown): unknown => {
@@ -610,7 +613,7 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
   // 返事の終わりの片付け: 書きかけの文と、終わりの知らせが来なかった道具を残し、実行役を閉じる
   try {
     const stopped = !outcome.ok && outcome.cancelled === true;
-    flushText(stopped);
+    flushText(stopped, outcome.ok && planSurface !== undefined && planChannel === 'text');
     for (const [rawId, entry] of [...open]) finishTool(rawId, entry, engineText(language, 'runtime.tool_lost'), true);
     open.clear();
     // beat が断ったのに、実行役がその道具の行を出さなかった求め: 返事の終わりで、beat の文の行を 1 つだけ書く
