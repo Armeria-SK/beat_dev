@@ -4,7 +4,7 @@ import { GIT_IDENTITY } from './allowlist-git.ts';
 import { DEV_RUNNERS, GIT_IDENTITY_KEY, NODE_PRELOAD_FILE, nodeFileIndex, nodeTestParts, PRODUCT_CODE_KEYS, SERVICE_PROGRAMS } from './decision-order.ts';
 import { sanitizeModelInputText } from '../../shared/redaction.ts';
 import { definesCommand } from './outbound.ts';
-import { isInside, isRemotePath, isSecretPath, realish } from './scope.ts';
+import { drivePath, isInside, isRemotePath, isSecretPath, realish, shellPath } from './scope.ts';
 import type { FactWord, StatementFacts } from './shell-facts.ts';
 import type { ShellVerdict } from './shell-guard.ts';
 
@@ -34,7 +34,7 @@ const inside = (root: string, path: string): boolean => isInside(root, path) && 
 function programPath(st: StatementFacts, which: ProductRunInput['which']): string | undefined {
   const word = st.words[0]?.text;
   if (!word || st.cwd === null) return undefined;
-  if (/[\\/]/u.test(word) || isAbsolute(word)) return resolve(st.cwd, word);
+  if (/[\\/]/u.test(word) || isAbsolute(word)) return shellPath(st.cwd, word, st.msys);
   return which(word, st.cwd);
 }
 
@@ -91,7 +91,10 @@ const RUNNER_SUBCOMMANDS: Readonly<Record<string, ReadonlySet<string>>> = {
 const programName = (st: StatementFacts): string => st.program.toLowerCase().replace(/\.(?:cmd|exe|bat|ps1)$/u, '');
 const pathLike = (text: string): boolean => /[\\/]/u.test(text) || text.startsWith('.') || text.startsWith('~') || /^[A-Za-z]:/u.test(text) || isAbsolute(text);
 
-const looseInside = (text: string, cwd: string, root: string): boolean => !text.startsWith('~') && !/^[A-Za-z]:(?![\\/])/u.test(text) && inside(root, resolve(cwd, text.replace(/\\/gu, '/')));
+const looseInside = (text: string, st: StatementFacts, root: string): boolean => {
+  const to = drivePath(text, st.msys);
+  return !text.startsWith('~') && !/^[A-Za-z]:(?![\\/])/u.test(text) && to !== undefined && inside(root, resolve(st.cwd!, to.replace(/\\/gu, '/')));
+};
 
 function plainPathInside(text: string, cwd: string, root: string): boolean {
   if (!/^[A-Za-z0-9_.][A-Za-z0-9_./\\:+@-]*$/u.test(text) || /^[A-Za-z]:/u.test(text) || isAbsolute(text)) return false;
@@ -142,11 +145,11 @@ function runnerStaysInside(st: StatementFacts, root: string): boolean {
     if (text.startsWith('--')) {
       const [name, value] = text.slice(2).split(/=(.*)/su);
       if (PLACE_FLAGS.has(name!.toLowerCase())) return false;
-      if (value !== undefined && pathLike(value) && !looseInside(value, st.cwd!, root)) return false;
+      if (value !== undefined && pathLike(value) && !looseInside(value, st, root)) return false;
       continue;
     }
     if (text.startsWith('-') && files && PLACE_SHORT.test(text)) return false;
-    if (pathLike(text) && !looseInside(text, st.cwd!, root)) return false;
+    if (pathLike(text) && !looseInside(text, st, root)) return false;
   }
   return true;
 }
@@ -161,8 +164,8 @@ function gitTarget(st: StatementFacts, root: string): { dir: string; subAt: numb
     if (flag.dynamic || flag.glob || !value || i + 1 >= subAt || value.dynamic || value.glob || value.text.includes(',')) return undefined;
     if (flag.text === '-C') {
       if (dir !== undefined || /^(?:~|[\\/]{2})/u.test(value.text) || /^[A-Za-z]:(?![\\/])/u.test(value.text)) return undefined;
-      dir = resolve(st.cwd!, value.text);
-      if (!inside(root, dir) || statSync(dir, { throwIfNoEntry: false })?.isDirectory() !== true) return undefined;
+      dir = shellPath(st.cwd!, value.text, st.msys);
+      if (!dir || !inside(root, dir) || statSync(dir, { throwIfNoEntry: false })?.isDirectory() !== true) return undefined;
     } else if (flag.text === '-c') {
       const key = GIT_IDENTITY.exec(value.text)?.[1]!.toLowerCase();
       if (!key || identity.has(key)) return undefined;
@@ -286,7 +289,8 @@ export function productRunOf(input: ProductRunInput): ProductRunResult {
     }
     if (own.has('list.lang_run')) {
       const file = st.words[1 + nodeFileIndex(st.program, st.words.slice(1))]?.text;
-      if (!file || !inside(root, resolve(st.cwd!, file))) return undefined;
+      const path = file ? shellPath(st.cwd!, file, st.msys) : undefined;
+      if (!path || !inside(root, path)) return undefined;
     }
     if (own.has('list.node_test')) {
       // 先に読み込むファイル（--import など）も試験のファイルも、製品の中のふつうのパスだけ（自分で書いた試験の実行）
@@ -295,8 +299,8 @@ export function productRunOf(input: ProductRunInput): ProductRunResult {
       for (const word of parts.preloads) {
         if (word.dynamic || word.glob || !NODE_PRELOAD_FILE.test(word.text) || isRemotePath(word.text)) return undefined;
         if (!word.text.startsWith('.') && !isAbsolute(word.text)) return undefined;
-        const file = resolve(st.cwd!, word.text);
-        if (!inside(root, file)) return undefined;
+        const file = shellPath(st.cwd!, word.text, st.msys);
+        if (!file || !inside(root, file)) return undefined;
         try { if (!statSync(file).isFile()) return undefined; } catch { return undefined; }
       }
     }

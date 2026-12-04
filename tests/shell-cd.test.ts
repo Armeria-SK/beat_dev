@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { placesOf } from '../src/tools/hooks/outbound.ts';
+import { productRunOf } from '../src/tools/hooks/product-run.ts';
+import { protectedTouchOf } from '../src/tools/hooks/protected-touch.ts';
+import { pushRepo } from '../src/tools/hooks/push-target.ts';
 import { realish, type ScopePolicy } from '../src/tools/hooks/scope.ts';
 import { checkShellCommand } from '../src/tools/hooks/shell-guard.ts';
 import { tempDir } from './helpers.ts';
@@ -131,6 +135,33 @@ test('cd で動いた先にだけある守る場所への相対パスの書き�
     assert.equal(gitBash(`cat ${msys}/a.md`).decision, 'allow');
     assert.equal(once(gitBash(`cd ${msys}/skills && echo x > a.md`)), true);
   }
+});
+
+// 審査の指摘: /c/… を C:\… と読むのがパスの確かめだけで、見せるファイル（code-guard）は今のドライブの \c\… と読んでいた。
+// 判定役には無いファイルを見せ、本物の a.js は見せず、python -m の作業フォルダのモジュールも見落としていた。
+// 語からパスを読むほかの確かめ（守る場所・push の宛先・npm --prefix の場所・製品のコード）も同じに読む。.. で /c の上に出るパス（/c/../d/x は D:\x）は決まらない
+test('Git Bash の /c/… は、見せるファイル・python -m・ほかの確かめでも C:\\… と読む。.. で /c の上に出るパスは決まらない', { skip: process.platform !== 'win32' }, t => {
+  const ws = realish(tempDir(t));
+  mkdirSync(join(ws, 'skills'));
+  writeFileSync(join(ws, 'a.js'), '1\n');
+  writeFileSync(join(ws, 'pytest.py'), '1\n');
+  const policy: ScopePolicy = { roots: [{ path: ws, mode: 'write' }], deny: [], askOnWrite: [], skillsDir: join(ws, 'skills') };
+  const gitBash = (command: string) => checkShellCommand(command, ws, { policy, outsideRoots: 'ask', shell: 'bash', windows: true, gitIsolated: true });
+  const drive = ws[0]!.toLowerCase();
+  const msys = `/${drive}${ws.slice(2).replaceAll('\\', '/')}`;
+  for (const c of [`cd ${msys} && node a.js`, `node ${msys}/a.js`]) assert.deepEqual(gitBash(c).scripts, [join(ws, 'a.js')], c);
+  assert.equal(gitBash(`cd ${msys} && python -m pytest`).unshown, 'python -m');
+  const touch = `mytool ${msys}/skills/a.md`;
+  assert.equal(protectedTouchOf(touch, gitBash(touch).statements, policy, ws)?.key, 'guard.touch_skill');
+  assert.equal(pushRepo(gitBash(`git -C ${msys}/skills push origin main`).statements[0]!, []), join(ws, 'skills'));
+  assert.ok(placesOf(gitBash(`npm --prefix ${msys}/skills publish`).statements, ws).includes(join(ws, 'skills')));
+  const run = productRunOf({ root: ws, verdict: gitBash(`node ${msys}/a.js`), which: () => undefined, ownerHooks: () => false, git: () => undefined });
+  assert.deepEqual(run, { run: 'product-code' });
+  // /x/.. は Git の入れ物（今のドライブの \x\.. ではない）
+  const above = `/${drive}/..${ws.slice(2).replaceAll('\\', '/')}`;
+  for (const c of [`echo x > ${above}/a.md`, `cd ${above} && echo x > a.md`]) assert.equal(gitBash(c).decision, 'ask', c);
+  assert.equal(gitBash(`echo x > ${above}/a.md`).paths[0]?.placement.kind, 'unresolved');
+  assert.deepEqual(gitBash(`node ${above}/a.js`).scripts, []);
 });
 
 test('git push の宛先の名前は、cd で動いた先のリポジトリの設定で調べる。いられるリポジトリのどれかに無い名前は今回だけ', t => {

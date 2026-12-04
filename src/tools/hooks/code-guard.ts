@@ -25,6 +25,8 @@ export interface CodeContext {
   cwd: string;
   language: Language;
   selfHosts: readonly string[];
+  // Git Bash（msys）のパス（/c/… は C:/…）
+  msys?: boolean;
   prev?: Segment | undefined;
   depth?: number;
 }
@@ -206,7 +208,7 @@ const fileLike = (arg: string): boolean => /[\\/]/u.test(arg) || /\.[A-Za-z0-9]{
 
 function resolveScript(raw: string, ctx: CodeContext): string | undefined {
   if (!raw || raw === '-') return undefined;
-  const expanded = expandPath(raw, ctx.cwd, process.env, ctx.language);
+  const expanded = expandPath(raw, ctx.cwd, process.env, ctx.language, ctx.msys);
   return 'path' in expanded ? expanded.path : undefined;
 }
 const resolveAll = (raws: readonly string[], ctx: CodeContext): string[] => [...new Set(raws.flatMap(r => resolveScript(r, ctx) ?? []))].slice(0, 4);

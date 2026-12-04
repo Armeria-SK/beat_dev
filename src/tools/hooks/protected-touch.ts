@@ -1,6 +1,6 @@
 import { isAbsolute, resolve } from 'node:path';
 import type { ProtectedKind, ScopePolicy } from './scope.ts';
-import { guardedRootOf, isInside, realish, writeApprovalKind } from './scope.ts';
+import { drivePath, guardedRootOf, isInside, realish, writeApprovalKind } from './scope.ts';
 import type { StatementFacts } from './shell-facts.ts';
 
 export type TouchKey = 'guard.touch_git' | 'guard.touch_persona' | 'guard.touch_skill' | 'guard.touch_instructions';
@@ -14,7 +14,7 @@ const READ_ONLY = new Set([
 ]);
 const READ_ONLY_GIT = new Set(['status', 'log', 'diff', 'show', 'ls-files', 'rev-parse', 'blame', 'grep', 'add', 'commit']);
 
-const tokensOf = (st: StatementFacts): string[] => splitTokens([...st.words.filter(w => !w.dynamic).map(w => w.text), ...st.code]);
+const tokensOf = (st: StatementFacts): string[] => splitTokens([...st.words.filter(w => !w.dynamic).map(w => w.text), ...st.code], st.msys);
 
 const flatten = (list: readonly StatementFacts[]): StatementFacts[] => list.flatMap(st => [st, ...flatten(st.inner ?? st.unknownInner ?? [])]);
 // 文が動きうるすべての作業フォルダ
@@ -27,15 +27,17 @@ function readOnly(st: StatementFacts): boolean {
   return READ_ONLY.has(name);
 }
 
-function splitTokens(texts: string[]): string[] {
-  return texts.flatMap(text => text.split(/[\s"'(),;`{}[\]|<>]+/u)).flatMap(token => token.split('=')).filter(token => token !== '' && !token.includes('://'));
+// Git Bash（msys）の文の /c/… は C:/… とも読む（コードの中の文字は今のドライブの \c\… のままなので、両方を調べる）
+function splitTokens(texts: string[], msys?: boolean): string[] {
+  const tokens = texts.flatMap(text => text.split(/[\s"'(),;`{}[\]|<>]+/u)).flatMap(token => token.split('=')).filter(token => token !== '' && !token.includes('://'));
+  return msys ? tokens.flatMap(token => [token, drivePath(token, true) ?? token]) : tokens;
 }
 
 export function protectedTouchOf(command: string, statements: readonly StatementFacts[], policy: ScopePolicy, fallbackCwd: string): { key: TouchKey; path: string } | undefined {
   const all = flatten(statements);
   const opaque = all.some(st => st.program === '' || st.programOdd || st.shapes.length > 0);
   const groups: Array<[string, string[]]> = all.filter(st => !readOnly(st)).flatMap(st => basesOf(st, fallbackCwd).map(base => [base, tokensOf(st)] as [string, string[]]));
-  if (opaque) groups.push([fallbackCwd, splitTokens([command])]);
+  if (opaque) groups.push([fallbackCwd, splitTokens([command], all.some(st => st.msys))]);
   for (const [base, tokens] of groups) {
     for (const token of tokens) {
       const path = isAbsolute(token) ? token : resolve(base, token);
@@ -47,7 +49,7 @@ export function protectedTouchOf(command: string, statements: readonly Statement
 }
 
 export function installTouchOf(statements: readonly StatementFacts[], policy: ScopePolicy, fallbackCwd: string, texts: readonly string[] = []): string | undefined {
-  const groups: Array<[string, string[]]> = [...flatten(statements).flatMap(st => basesOf(st, fallbackCwd).map(base => [base, splitTokens(st.code)] as [string, string[]])), [fallbackCwd, splitTokens([...texts])]];
+  const groups: Array<[string, string[]]> = [...flatten(statements).flatMap(st => basesOf(st, fallbackCwd).map(base => [base, splitTokens(st.code, st.msys)] as [string, string[]])), [fallbackCwd, splitTokens([...texts])]];
   const native = new Map<string, string>();
   const verdicts = new Map<string, boolean>();
   const guarded = (path: string): boolean => {

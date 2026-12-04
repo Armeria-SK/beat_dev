@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { DEFAULT_LANGUAGE, type Language } from '../../config/schema.ts';
 import { guardText } from '../../shared/messages/guard.ts';
 import { insideGitDir } from './git-repo.ts';
@@ -46,8 +46,22 @@ const DEVICE_NAMES = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/iu;
 
 export type Expanded = { path: string } | { unresolved: string };
 
-export function expandPath(input: string, cwd: string, env: NodeJS.ProcessEnv = process.env, language: Language = DEFAULT_LANGUAGE): Expanded {
-  let p = input.replace(/^["']|["']$/gu, '');
+// Git Bash（msys）の /c/… は C:/… のこと（PowerShell では今のドライブの \c\…）。.. で /c の上に出るもの（/c/.. は Git の入れ物、/c/../d/x は D:\x）は決まらないので undefined
+export function drivePath(text: string, msys: boolean | undefined): string | undefined {
+  const drive = msys ? /^\/([A-Za-z])(?:\/|$)/u.exec(text)?.[1] : undefined;
+  if (!drive) return text;
+  return /^\.\.(?:\/|$)/u.test(posix.normalize(`.${text.slice(2).replaceAll('\\', '/')}`)) ? undefined : `${drive.toUpperCase()}:/${text.slice(3)}`;
+}
+
+// シェルの語が指すパスを base から読む（Git Bash の /c/… は C:/…）。決まらなければ undefined
+export const shellPath = (base: string, text: string, msys: boolean | undefined): string | undefined => {
+  const to = drivePath(text, msys);
+  return to === undefined ? undefined : resolve(base, to);
+};
+
+export function expandPath(input: string, cwd: string, env: NodeJS.ProcessEnv = process.env, language: Language = DEFAULT_LANGUAGE, msys = false): Expanded {
+  let p = drivePath(input.replace(/^["']|["']$/gu, ''), msys);
+  if (p === undefined) return { unresolved: guardText(language, 'scope.drive_dotdot') };
   // 展開や解決をする前に決める（* ? のワイルドカードの読み取りや resolve で、別の場所に化けないように）。調べる側 (placePath) が止める
   if (isRemotePath(p)) return { path: p.replaceAll('/', '\\') };
   if (/\$\(|`|<\(|>\(/u.test(p)) return { unresolved: guardText(language, 'scope.cmd_subst') };

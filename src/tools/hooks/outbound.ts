@@ -5,7 +5,7 @@ import type { PreCheck, ToolDef } from '../types.ts';
 import { outboundText, type OutboundMessageKey } from '../../shared/messages/outbound.ts';
 import { sanitizeModelInputText } from '../../shared/redaction.ts';
 import { longOption, pushProblem, pushRepo, type PushEnv } from './push-target.ts';
-import { isInside, realish } from './scope.ts';
+import { isInside, realish, shellPath } from './scope.ts';
 import type { FactWord, StatementFacts } from './shell-guard.ts';
 
 export type OutboundKind = 'send' | 'delete' | 'deny';
@@ -671,11 +671,11 @@ export function placesOf(statements: readonly StatementFacts[], cwd: string): st
       if (!flag) continue;
       const value = text === flag ? st.words[i + 1] : { text: text.slice(flag.length + 1), dynamic: st.words[i]!.dynamic };
       if (!value || value.dynamic || !value.text) continue;
-      const place = resolve(base, value.text);
+      const place = shellPath(base, value.text, st.msys) ?? resolve(base, value.text);
       out.add(flag === '--manifest-path' ? dirname(place) : place);
     }
     if (PUBLISHERS.has(st.program) && st.words[1]?.text === 'publish') {
-      for (const word of st.words.slice(2)) if (!word.dynamic && word.text && !word.text.startsWith('-')) out.add(resolve(base, word.text));
+      for (const word of st.words.slice(2)) if (!word.dynamic && word.text && !word.text.startsWith('-')) out.add(shellPath(base, word.text, st.msys) ?? resolve(base, word.text));
     }
   }
   return [...out];

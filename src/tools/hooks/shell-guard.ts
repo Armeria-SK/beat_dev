@@ -14,7 +14,7 @@ import { inspectRepo } from './git-repo.ts';
 import { segments, splitCommand } from './parse-cmd.ts';
 import { containsGitDir, exists, expandGlob, isDirectory, listTree, protectedInside, wildcardMatches } from './path-expand.ts';
 import { containsToolConfig, curlConfigFile, isToolConfigPath, npmProjectConfigFile, npmRcHarmless, wgetConfigFile, type Env } from './tool-config.ts';
-import { expandPath, inDependencies, isInside, isSecretPath, placePath, realish, windowsNames, writeApprovalKind, type Expanded, type Placement, type ProtectedKind, type ScopePolicy, type SecretScope } from './scope.ts';
+import { drivePath, expandPath, inDependencies, isInside, isSecretPath, placePath, realish, windowsNames, writeApprovalKind, type Expanded, type Placement, type ProtectedKind, type ScopePolicy, type SecretScope } from './scope.ts';
 import { isPowerShell, type LexFail, type ShellKind, type Statement, type Word } from './shell-lex.ts';
 import { looseWords } from '../permission-rules.ts';
 
@@ -335,8 +335,6 @@ function gitOutputTargets(words: readonly Word[]): Word[] {
 // expandPath が展開できない変数の形（$1 $0 $@ $* $! $? $$ $^ $: ${1} と非 ASCII の名前）。空になりうるので、含むパスは決まらない
 const UNEXPANDABLE_VAR = /\$(?![A-Za-z_]|\{[A-Za-z_][A-Za-z0-9_]*\})(?=[\p{L}\p{Nd}?$^:@*#!{(-])/u;
 
-// Git Bash（msys）の /c/… は C:/… のこと（PowerShell では今のドライブの \c\…）
-const drivePath = (text: string, msys: boolean): string => (msys ? text.replace(/^\/([A-Za-z])(?:\/|$)/u, (_, d: string) => `${d.toUpperCase()}:/`) : text);
 
 // 語が指すパス。リテラルは $ や % を展開しない（シェルも展開しない）。変数を含むものは既知の変数だけ展開する
 export function resolveWord(word: Word, base: string, windows: boolean, language: Language, msys: boolean): Expanded {
@@ -344,15 +342,15 @@ export function resolveWord(word: Word, base: string, windows: boolean, language
     const m = UNEXPANDABLE_VAR.exec(word.text);
     if (m) return { unresolved: guardText(language, 'scope.unknown_env', { name: [...word.text.slice(m.index, m.index + 4)].slice(0, 2).join('') }) };
   }
-  const text = drivePath(word.dynamic ? word.text : word.text.replace(/[$%`]/gu, '_'), msys);
-  const expanded = expandPath(text, base, process.env, language);
+  const expanded = expandPath(word.dynamic ? word.text : word.text.replace(/[$%`]/gu, '_'), base, process.env, language, msys);
   if ('unresolved' in expanded) return expanded;
   return { path: windows ? windowsNames(expanded.path) : expanded.path };
 }
 
 // ワイルドカードを含む語の、絶対パスのパターン
 function patternOf(word: Word, base: string, windows: boolean, msys: boolean): string {
-  const text = drivePath(word.text.replace(/[$%`]/gu, '_'), msys);
+  const literal = word.text.replace(/[$%`]/gu, '_');
+  const text = drivePath(literal, msys) ?? literal;
   const abs = text === '~' || text.startsWith('~/') || text.startsWith('~\\') ? join(homedir(), text.slice(2)) : resolve(base, text);
   return windows ? windowsNames(abs) : abs;
 }
@@ -452,20 +450,20 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
     const segs = segments(command, { backticks: !windows });
     for (const [i, seg] of segs.entries()) {
       unshown ??= unshownCodeOf(seg, cwd);
-      for (const found of codeFindings(seg, { cwd, language, selfHosts, prev: seg.stdin === 'pipe' ? segs[i - 1] : undefined })) {
+      for (const found of codeFindings(seg, { cwd, language, selfHosts, msys, prev: seg.stdin === 'pipe' ? segs[i - 1] : undefined })) {
         if (!reasons.includes(found.reason)) { reasons.push(found.reason); reasonKeys.push(found.key); }
         for (const file of found.scripts) addScript(file);
       }
       if (CWD_CMDS.has(seg.cmd)) {
         const target = seg.args.find(a => !a.startsWith('-'));
-        const e = target ? expandPath(target, cwd, process.env, language) : undefined;
+        const e = target ? expandPath(target, cwd, process.env, language, msys) : undefined;
         if (e && 'path' in e) cwd = e.path;
       }
     }
     for (const st of assignedStatements) {
       for (const seg of segments(joinWords(st.words, true))) {
         unshown ??= unshownCodeOf(seg, initialCwd);
-        for (const found of codeFindings(seg, { cwd: initialCwd, language, selfHosts })) {
+        for (const found of codeFindings(seg, { cwd: initialCwd, language, selfHosts, msys })) {
           if (!reasons.includes(found.reason)) { reasons.push(found.reason); reasonKeys.push(found.key); }
           for (const file of found.scripts) addScript(file);
         }
@@ -802,7 +800,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
       urls: st.words.flatMap(w => [...w.text.matchAll(URL_IN_WORD)].map(m => ({ text: m[0], dynamic: w.dynamic }))),
       env: st.assigns.map(a => a.name), gitGlobal: name === 'git' ? gitGlobalOf(st.words) : [], code: inline.code, codeDynamic: inline.dynamic,
       stdin, shapes: [...st.shapes], reasonKeys: result.reasons.map(r => r.id ?? r.key),
-      deletes: result.deletes, targets: [], writes: [], piped: st.pipedIn || st.pipedOut, redirected: st.redirects.length > 0, cwd: track.known && track.now.length === 1 ? here : null, cwds: [...track.now], own: [], shell,
+      deletes: result.deletes, targets: [], writes: [], piped: st.pipedIn || st.pipedOut, redirected: st.redirects.length > 0, cwd: track.known && track.now.length === 1 ? here : null, cwds: [...track.now], own: [], shell, msys,
     };
     const source = name ? innerSource(name, st.words, shell, stdin) : undefined;
     const matchedEntries = allowEntries.filter(entry => entryMatches(entry, st.words, windows));

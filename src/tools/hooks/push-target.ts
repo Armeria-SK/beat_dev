@@ -1,5 +1,5 @@
-import { resolve } from 'node:path';
 import { recordedUrls, remoteKey, type Remote } from '../../projects/remotes.ts';
+import { shellPath } from './scope.ts';
 import type { StatementFacts } from './shell-guard.ts';
 
 export interface PushEnv {
@@ -59,8 +59,9 @@ export function pushRepo(st: StatementFacts, before: readonly StatementFacts[]):
     if (g === '--no-pager') continue;
     if (g !== '-C' || i + 1 >= st.gitGlobal.length) return null;
     const value = st.gitGlobal[++i]!;
-    if (st.words.find(x => x.text === value)?.dynamic) return null;
-    dir = resolve(dir, value);
+    const to = shellPath(dir, value, st.msys);
+    if (to === undefined || st.words.find(x => x.text === value)?.dynamic) return null;
+    dir = to;
   }
   if (unsafeEnv(st.env)) return null;
   return before.some(prev => changesGit(prev) !== undefined) ? null : dir;
@@ -74,8 +75,10 @@ export function pushProblem(st: StatementFacts, subAt: number, before: readonly 
     if (g === '--no-pager') continue;
     if (g === '-C' && i + 1 < st.gitGlobal.length) {
       const w = st.words.find(x => x.text === st.gitGlobal[i + 1]);
-      if (w?.dynamic || dir === null) return { key: 'send.push_options', detail: `-C ${st.gitGlobal[i + 1]}` };
-      dir = resolve(dir, st.gitGlobal[++i]!);
+      const to = dir === null ? undefined : shellPath(dir, st.gitGlobal[i + 1]!, st.msys);
+      if (w?.dynamic || to === undefined) return { key: 'send.push_options', detail: `-C ${st.gitGlobal[i + 1]}` };
+      dir = to;
+      i++;
       continue;
     }
     return { key: 'send.push_options', detail: g };

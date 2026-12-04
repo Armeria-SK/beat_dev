@@ -5,6 +5,7 @@ const en = {
   'scope.other_home': 'It is the home folder of another user',
   'scope.unknown_env': 'It contains the environment variable {name}, whose value is unknown',
   'scope.glob_dotdot': 'There is a .. after the glob',
+  'scope.drive_dotdot': 'A .. climbs above the drive folder (/c/..), which Git Bash reads as its own install folder, not the drive',
   'scope.hazard_prefix': 'Paths that start with \\\\?\\, \\\\.\\ or \\??\\, and network (UNC) paths such as \\\\server\\share, are not supported',
   'scope.hazard_stream': 'NTFS alternate data streams (paths containing :) are not supported',
   'scope.hazard_device': 'Device names (CON, NUL and the like) are not supported',

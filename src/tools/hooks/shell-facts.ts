@@ -27,6 +27,8 @@ export interface StatementFacts {
   // この文が動きうるすべての作業フォルダ（cwd が null でも分かっている分）
   cwds?: string[];
   shell?: ShellKind;
+  // Git Bash（msys）の文（/c/… は C:/…）
+  msys?: boolean;
   inner?: StatementFacts[] | null;
   // 作業フォルダが分からないので inner を null にした、包んだコマンドの中の文（push を落とさないため）
   unknownInner?: StatementFacts[];
