@@ -106,7 +106,7 @@ function seed(db: DatabaseSync, withX: boolean): void {
   // ほかの製品・製品の無い行から、X の行を指す結び付き（外れるだけで、行は残る）
   ins(db, 'tasks', { id: 'y-child-of-x', title: 'child', status: 'ready', origin: 'self', project_id: Y, parent_id: x('x-task1'), spawned_by: x('x-task2'), conversation_id: x('x-taskconv'), created_at: 1, updated_at: 1 });
   ins(db, 'tasks', { id: 'free-child-of-x', title: 'child', status: 'ready', origin: 'self', parent_id: x('x-task2'), created_at: 1, updated_at: 1 });
-  if (withX) ins(db, 'tasks', { id: 'x-child-of-y', title: 'child', status: 'ready', origin: 'self', project_id: X, parent_id: 'y-task1', spawned_by: 'y-task1', created_at: 1, updated_at: 1 });
+  if (withX) ins(db, 'tasks', { id: 'x-child-of-y', title: 'child', status: 'ready', origin: 'self', project_id: X, parent_id: 'y-task1', spawned_by: 'y-task1', conversation_id: 'y-chat', created_at: 1, updated_at: 1 });
 
   numberedRows(db, 'y');
   ins(db, 'messages', { conversation_id: 'free-chat', role: 'user', text: 'free', parts: '{}', created_at: 1 });
@@ -128,6 +128,7 @@ function seed(db: DatabaseSync, withX: boolean): void {
     numberedRows(db, 'x');
     ins(db, 'task_events', { task_id: 'x-child-of-y', kind: 'context', actor: 'beat', content: 'child', created_at: 1 });
     jobs(db, 'x');
+    ins(db, 'memory_jobs', { trigger: 'task', dedup_key: 'x:review-is-of-y', status: 'pending', task_id: 'x-task1', review_conversation_id: 'y-chat', created_at: 1 });
   } else {
     // X が残す、数字だけの行（結び付きと本文は無い）と、X の行より前に入っていた記憶
     ins(db, 'judge_calls', { run_id: 'x-run-main', run_kind: 'chat', project_id: null, tool: 'shell_run', outcome: 'allow', input_tokens: 7, duration_ms: 3, created_at: 1, detail: null });
@@ -183,6 +184,9 @@ test('製品 X を消すと、DB は「X が初めから無かった」DB と同
   assert.notDeepEqual(after, before);
   assert.deepEqual(seen.map(ids => [...ids].sort()), [[...X_CONVERSATIONS].sort()], '会話を消す決まりには、X の会話だけを 1 回で渡す');
   assert.deepEqual([...result.conversationIds].sort(), [...X_CONVERSATIONS].sort());
+  assert.equal(seen.flat().includes('y-chat'), false, 'X のタスク・振り返りの記録が指していても、ほかの製品の会話は消す集まりに入れない');
+  assert.deepEqual(db.prepare("SELECT project_id FROM conversations WHERE id = 'y-chat'").all().map(row => ({ ...row })), [{ project_id: Y }]);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM messages WHERE conversation_id = 'y-chat'").get() as { n: number }).n, 1);
   assert.deepEqual([...result.taskIds].sort(), ['x-child-of-y', 'x-task1', 'x-task2']);
   assert.deepEqual(result.worktrees, [{ id: WORKTREE.x, path: `C:/worktrees/${WORKTREE.x}`, branch: 'beat/x' }]);
   assert.deepEqual([...result.files].sort(), ['from-erase', 'ref-x-1', 'ref-x-2']);

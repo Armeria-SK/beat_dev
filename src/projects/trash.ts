@@ -118,8 +118,9 @@ function removeListed(dirs: TrashDirs, file: string): 'removed' | 'refused' | 'b
   return lstatOf(target) === undefined ? 'removed' : 'busy';
 }
 
-function removeAllListed(dirs: TrashDirs, files: readonly string[]): string[] {
-  return files.filter(file => removeListed(dirs, file) === 'busy');
+function removeAllListed(dirs: TrashDirs, files: readonly string[]): { busy: string[]; refused: number } {
+  const outcomes = files.map(file => ({ file, outcome: removeListed(dirs, file) }));
+  return { busy: outcomes.filter(o => o.outcome === 'busy').map(o => o.file), refused: outcomes.filter(o => o.outcome === 'refused').length };
 }
 
 function removeList(path: string): boolean {
@@ -129,14 +130,14 @@ function removeList(path: string): boolean {
   try { unlinkSync(path); return true; } catch { return false; }
 }
 
-export async function purgeTrash(dirs: TrashDirs, moved: readonly TrashedFolder[], files: readonly string[], listPath?: string): Promise<{ left: string[] }> {
+export async function purgeTrash(dirs: TrashDirs, moved: readonly TrashedFolder[], files: readonly string[], listPath?: string): Promise<{ left: string[]; refused: number }> {
   const trash = trashDir(dirs.data);
   const left: string[] = [];
   for (const item of moved) if (!(await removeTree(item.to, { under: trash })).ok) left.push(item.to);
-  const busy = removeAllListed(dirs, files);
+  const { busy, refused } = removeAllListed(dirs, files);
   left.push(...busy);
   if (listPath !== undefined && !busy.length && !removeList(listPath)) left.push(listPath);
-  return { left };
+  return { left, refused };
 }
 
 export async function sweepTrash(dirs: TrashDirs, options: { productExists: (id: string) => boolean; log: (line: string) => void }): Promise<SweepResult> {
@@ -164,7 +165,7 @@ export async function sweepTrash(dirs: TrashDirs, options: { productExists: (id:
         if (restoreFromTrash([{ kind: folder[2] as TrashKind, from, to: path }]).restored) result.restored.push(from); else result.left.push(path);
       } else if ((await removeTree(path, { under: trash })).ok) result.removed.push(path); else result.left.push(path);
     } else {
-      const busy = exists ? [] : removeAllListed(dirs, readFileList(path));
+      const busy = exists ? [] : removeAllListed(dirs, readFileList(path)).busy;
       if (!busy.length && removeList(path)) result.removed.push(path); else result.left.push(path, ...busy);
     }
   }

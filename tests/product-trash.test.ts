@@ -88,7 +88,7 @@ test('リンクの先は消さない: 製品のフォルダの中のリンク・
   try { symlinkSync(marker, join(at.projects, 'linked-file'), 'file'); } catch { /* ファイルのリンクは、権限が無いと作れない（Windows） */ }
   const moved = moveToTrash(s.paths, ID);
   assert.ok(moved.ok);
-  assert.deepEqual(await purgeTrash(s.paths, moved.moved, []), { left: [] });
+  assert.deepEqual(await purgeTrash(s.paths, moved.moved, []), { left: [], refused: 0 });
   assert.deepEqual(s.inTrash(), []);
   assert.equal(readFileSync(marker, 'utf8'), 'owner file');
 
@@ -99,7 +99,7 @@ test('リンクの先は消さない: 製品のフォルダの中のリンク・
   assert.ok(second.ok);
   assert.equal(existsSync(join(s.paths.projects, linked)), false, 'リンクそのものが動く');
   assert.equal(readFileSync(marker, 'utf8'), 'owner file');
-  assert.deepEqual(await purgeTrash(s.paths, second.moved, []), { left: [] });
+  assert.deepEqual(await purgeTrash(s.paths, second.moved, []), { left: [], refused: 0 });
   assert.deepEqual(s.inTrash(), []);
   assert.equal(readFileSync(marker, 'utf8'), 'owner file');
 });
@@ -222,7 +222,7 @@ test('一覧のファイル: tool_outputs・uploads の直下の普通のファ�
   const files = [output, upload, nested, folder, workspace, database, ownerFile, join(outputs, 'link', 'marker.txt'), join(outputs, '..', 'workspace', 'SOUL.md'), join(outputs, '..', 'beat.db'),
     `${join(s.paths.workspace, 'SOUL.md')}.`, join(outputs, 'missing.txt'), outputs, s.paths.uploads, s.paths.data, ''];
 
-  assert.deepEqual(await purgeTrash(s.paths, [], files, list), { left: [] });
+  assert.deepEqual(await purgeTrash(s.paths, [], files, list), { left: [], refused: files.length - 3 }, '消したのは 2 つ、もう無かったのが 1 つ。残りは断った数として返る');
 
   assert.deepEqual([output, upload].map(file => existsSync(file)), [false, false]);
   assert.deepEqual(kept.map(file => existsSync(file)), kept.map(() => true));
