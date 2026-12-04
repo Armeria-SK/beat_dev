@@ -355,6 +355,20 @@ test('build-wait P2: 提供元のクレジット切れで断られたタスク�
   assert.match(logged.error_message, /credit balance is too low/u, '相手の本文は実行ログに残る');
 });
 
+test('クレジット切れでも、道具を 1 回でも呼んだあとの実行は、試行にも 1 時間の回数にも数える（billing かつ tool_calls = 0 だけを外す）', async t => {
+  const s = await setup(t);
+  const task = s.userTask('途中で切れた仕事');
+  s.adapter().scripts.push(work(), fail(classifyHttpFailure(400, 'Your credit balance is too low to access the Anthropic API.')));
+  assert.equal(await s.app.worker.tick(), 'ran');
+  const logged = s.app.db.prepare('SELECT error_kind, tool_calls FROM engine_runs ORDER BY started_at DESC LIMIT 1').get() as { error_kind: string; tool_calls: number };
+  assert.deepEqual([logged.error_kind, logged.tool_calls > 0], ['billing', true]);
+  assert.equal(s.app.tasks.get(task.id)!.attempts, 1, '試行に数える');
+  assert.equal(s.app.worker.runsLastHour(), 1, '1 時間の回数に数える');
+  const after = s.app.tasks.get(task.id)!;
+  assert.deepEqual([after.status, after.run_at], ['ready', s.clock.now + MIN], '通常の再試行（1 分後）');
+  assert.equal(s.app.notifications.list().filter(n => n.kind === 'health_alert' && n.title.includes('out of credit')).length, 1, '残高切れの知らせは出す');
+});
+
 test('A-4 道具で終え方を決めないまま 3 回続いたら、理由つきの failed にして質問票に stuck の行を足す（間は休まない。2 回目の指示にその旨の 1 行）', async t => {
   const s = await setup(t);
   const task = s.userTask('ふわっとした仕事');
