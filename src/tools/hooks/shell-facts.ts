@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { WRAPPED_VALUE_FLAGS } from './code-guard.ts';
-import { OPAQUE_LAUNCHERS, sedRuns, straceStart } from './launch-wrappers.ts';
+import { agentStart, OPAQUE_LAUNCHERS, sedRuns, straceStart } from './launch-wrappers.ts';
 import type { ShellKind, Word } from './shell-lex.ts';
 
 export interface FactWord { text: string; dynamic: boolean; glob: boolean }
@@ -346,6 +346,8 @@ export function innerSource(program: string, words: readonly Word[], shell: Shel
   if (['exec', 'time', 'setsid', 'nohup', 'command', 'unbuffer', 'chronic', 'winpty', '!', 'coproc', 'builtin'].includes(program) || (program === 'start' && !ps)) return prefixCommand(program, args, ps, shell);
   if (program === 'forfiles' || OPAQUE_LAUNCHERS.has(program)) return null;
   if (program === 'strace') { const at = straceStart(args.map(w => w.text)); return at === null ? null : { text: joinWords(args.slice(at), ps), shell }; }
+  const agent = agentStart(program, args.map(w => w.text));
+  if (agent !== undefined) return agent === null ? null : { text: joinWords(args.slice(agent), ps), shell };
   if ((program === 'sed' || program === 'gsed') && sedRuns(args)) return null;
   if (['npm', 'pnpm', 'yarn', 'npx', 'pnpx'].includes(program)) return packageExec(program, args, shell);
   if (program === 'git') return gitInner(words);

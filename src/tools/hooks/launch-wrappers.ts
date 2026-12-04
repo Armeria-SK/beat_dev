@@ -5,6 +5,9 @@ export const OPAQUE_LAUNCHERS: ReadonlySet<string> = new Set([
   'chroot', 'mintty', 'vim', 'vi', 'view', 'ex', 'rvim', 'rview', 'vimdiff', 'gvim', 'gview', 'gvimdiff', 'evim', 'eview', 'nvim', 'vimx',
 ]);
 
+// 包むコマンドの旗: 値を取らない短い旗・値を取る短い旗・値を取らない長い旗・値を取る長い旗。どれでもない旗は読めない扱い
+interface Flags { switches: ReadonlySet<string>; values: ReadonlySet<string>; longSwitches: ReadonlySet<string>; longValues: ReadonlySet<string> }
+
 // strace（Linux の strace と Git for Windows の MSYS の strace）。値を取る短い旗が 2 つで食い違うもの（-e・-u・-m）と、知らない旗は読めない扱い
 const STRACE_SWITCHES = new Set([...'cCdDfFhHiknqrtTvVwxyYzZA']);
 const STRACE_VALUES = new Set([...'abEIoOpPsSUX']);
@@ -14,26 +17,46 @@ const STRACE_LONG_SWITCHES = new Set(['--follow-forks', '--output-separately', '
 const STRACE_LONG_VALUES = new Set(['--output', '--signal', '--status', '--env', '--pid', '--attach', '--user', '--string-limit', '--columns', '--trace-path', '--summary-sort-by',
   '--buffer-size', '--mask', '--flush-period']);
 
-// strace の中のコマンドが始まる位置。中のコマンドが無い（-p で動いているものにつなぐ）・読めないなら null
-export function straceStart(args: readonly string[]): number | null {
+const STRACE: Flags = { switches: STRACE_SWITCHES, values: STRACE_VALUES, longSwitches: STRACE_LONG_SWITCHES, longValues: STRACE_LONG_VALUES };
+// ssh-agent・ssh-pageant（Git for Windows の bash にある鍵の番人）。後ろのコマンドを、鍵を使える環境変数を付けて動かす
+const AGENTS: Record<string, Flags> = {
+  'ssh-agent': { switches: new Set([...'cDdks']), values: new Set([...'aEOPt']), longSwitches: new Set(), longValues: new Set() },
+  'ssh-pageant': { switches: new Set([...'hvcskdqr']), values: new Set([...'aSt']), longSwitches: new Set(['--help', '--version', '--reuse']), longValues: new Set() },
+};
+
+// 旗のあと、中のコマンドが始まる位置。中のコマンドが無ければ args.length、読めない旗があれば null
+function commandAt(args: readonly string[], flags: Flags): number | null {
   for (let i = 0; i < args.length; i++) {
     const t = args[i]!;
-    if (t === '--') return i + 1 < args.length ? i + 1 : null;
+    if (t === '--') return i + 1;
     if (!t.startsWith('-') || t === '-') return i;
     if (t.startsWith('--')) {
-      if (t.includes('=') || STRACE_LONG_SWITCHES.has(t)) continue;
-      if (STRACE_LONG_VALUES.has(t)) { i++; continue; }
+      if (t.includes('=') || flags.longSwitches.has(t)) continue;
+      if (flags.longValues.has(t)) { i++; continue; }
       return null;
     }
     for (let k = 1; k < t.length; k++) {
       const ch = t[k]!;
-      if (STRACE_SWITCHES.has(ch)) continue;
-      if (!STRACE_VALUES.has(ch)) return null;
+      if (flags.switches.has(ch)) continue;
+      if (!flags.values.has(ch)) return null;
       if (k === t.length - 1) i++;
       break;
     }
   }
-  return null;
+  return args.length;
+}
+
+// strace の中のコマンドが始まる位置。中のコマンドが無い（-p で動いているものにつなぐ）・読めないなら null
+export function straceStart(args: readonly string[]): number | null {
+  const at = commandAt(args, STRACE);
+  return at === args.length ? null : at;
+}
+
+// ssh-agent・ssh-pageant の中のコマンドが始まる位置。番人でない・中のコマンドが無い（環境変数を出すだけ・-k で止めるだけ）なら undefined、読めない旗があれば null
+export function agentStart(program: string, args: readonly string[]): number | null | undefined {
+  const flags = AGENTS[program];
+  const at = flags ? commandAt(args, flags) : undefined;
+  return at === args.length ? undefined : at;
 }
 
 // GNU sed の正規表現・置き換えの終わり（\ の次の字は飛ばす）

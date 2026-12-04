@@ -4,7 +4,7 @@ import type { Language } from '../../config/schema.ts';
 import { guardText, type GuardMessageKey } from '../../shared/messages/guard.ts';
 import { CODE_ENV } from './decision-order.ts';
 import { segments, STATEMENT_WORDS, stripQuotedContent, type Segment } from './parse-cmd.ts';
-import { OPAQUE_LAUNCHERS, sedRuns, straceStart } from './launch-wrappers.ts';
+import { agentStart, OPAQUE_LAUNCHERS, sedRuns, straceStart } from './launch-wrappers.ts';
 import { expandPath } from './scope.ts';
 import { loopbackHost, selfPortsOf, selfTarget, type SelfServer } from './self-port.ts';
 
@@ -367,6 +367,8 @@ function wrappedCommand(seg: Segment): string[] | null | undefined {
     return tokens.length ? tokens : null;
   }
   if (seg.cmd === 'strace') { const at = straceStart(seg.args); return at === null ? null : seg.rawArgs.slice(at); }
+  const agent = agentStart(seg.cmd, seg.args);
+  if (agent !== undefined) return agent === null ? null : seg.rawArgs.slice(agent);
   const valueFlags = WRAPPED_VALUE_FLAGS[seg.cmd];
   if (!valueFlags) return undefined;
   let i = 0;

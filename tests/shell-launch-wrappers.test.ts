@@ -22,22 +22,25 @@ function setup(t: { after: (fn: () => void) => void }) {
 
 const wrong = (list: readonly string[], ok: (c: string) => boolean): string[] => list.filter(c => !ok(c));
 
-test('P6b: strace in bash -c (and bare) passes the git push it wraps to the push handling', t => {
-  const { statements } = setup(t);
+test('P6b: strace and ssh-agent / ssh-pageant in bash -c (and bare) pass the git push they wrap to the push handling', t => {
+  const { statements, kindOf } = setup(t);
   const shapes = [
     'bash -c "strace git push origin main"', 'sh -c "strace -f -o trace.txt git push origin main"', 'strace git push origin main', 'strace -- git push origin main',
     'strace -fqo log.txt git push origin main', 'strace --output=log.txt git push origin main', 'strace --output log.txt git push origin main',
+    'ssh-agent bash -c "ssh-add k && git push origin main"', 'ssh-agent -s -t 60 git push origin main', 'bash -c "ssh-pageant -r -a s.sock git push origin main"',
   ];
   assert.deepEqual(wrong(shapes, c => pushesOf(statements(c)).length >= 1), []);
+  assert.deepEqual(wrong(['ssh-agent -s', 'ssh-agent -k', 'ssh-pageant -q -r -a s.sock'], c => kindOf(c) === undefined), []);
 });
 
-test('P6b: Git tools that run a command inside but cannot be read (chroot, mintty, vim family, strace with dialect-dependent flags) are send', t => {
+test('P6b: Git tools that run a command inside but cannot be read (chroot, mintty, vim family, strace with dialect-dependent flags, ssh-agent / ssh-pageant with unknown flags) are send', t => {
   const { kindOf } = setup(t);
   const shapes = [
     'bash -c "chroot / git push origin main"', 'bash -c "mintty -e git push origin main"', `bash -c "vim -c '!git push origin main' -c q"`, `bash -c "vi +'!git push' -c q"`,
     `bash -c "ex -s -c '!git push' -c q"`, `bash -c "view -c '!git push'"`, `bash -c "rvim -c q"`, 'chroot / git push origin main', 'mintty git push origin main',
     'bash -c "strace -e trace=all git push origin main"', 'bash -c "strace -u me git push origin main"', 'bash -c "strace -m all git push origin main"',
     'bash -c "strace --unknown-flag git push origin main"', 'strace --trace git push origin main', 'bash -c "strace --trace git push origin main"', 'bash -c "strace -p 123"',
+    'ssh-agent -Z git push origin main', 'ssh-pageant --unknown-flag git push origin main',
   ];
   assert.deepEqual(wrong(shapes, c => kindOf(c) === 'send'), []);
 });
@@ -82,6 +85,8 @@ test('P6b: code-guard reads the command strace runs and flags the opaque launche
   const keys = (c: string): string[] => segments(c).flatMap(seg => codeFindings(seg, { language: 'en', cwd: process.cwd(), selfHosts: [] }).map(f => f.key));
   assert.deepEqual(keys('npx foo'), ['code.project_tool']);
   assert.deepEqual(keys('strace -f npx foo'), ['code.project_tool']);
+  assert.deepEqual(keys('ssh-agent -t 60 npx foo'), ['code.project_tool']);
+  assert.deepEqual(keys('ssh-agent -s'), []);
   assert.ok(keys('strace -e x node a.js').includes('code.wrapped_unknown'));
   for (const c of ['chroot / sh', 'mintty', `vim -c '!hostname'`, `sed '1e hostname' a.txt`]) assert.ok(keys(c).includes('code.launcher'), c);
   assert.ok(!keys(`sed 's/a/b/' a.txt`).includes('code.launcher'));
