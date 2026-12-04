@@ -95,7 +95,9 @@ test('withGit: a git executable inside the product folder is refused; without it
   assert.equal(await head(), 'ran', '対照: 中に git が無ければ外の git が動く');
   // 新しい版を名乗る git を中に置く（版の確認では弾かれず、中にあることだけが理由で弾かれる）。Windows は動く git の写しを置く
   const planted = join(repo, process.platform === 'win32' ? 'git.exe' : 'git');
-  if (process.platform === 'win32') copyFileSync(join(git(repo, ['--exec-path']).out, '..', '..', 'bin', 'git.exe'), planted);
+  // 写しが使う DLL は元の bin にあるので、その bin を中の git より後ろで PATH に足す
+  const bin = join(git(repo, ['--exec-path']).out, '..', '..', 'bin');
+  if (process.platform === 'win32') { copyFileSync(join(bin, 'git.exe'), planted); process.env.PATH = `${repo}${delimiter}${bin}${delimiter}${saved ?? ''}`; }
   else writeFileSync(planted, '#!/bin/sh\necho git version 2.50.0\n', { mode: 0o755 });
   assert.equal(gitSupportsConfigOverride(planted), true, '前提: 中の git は動き、版の確認だけなら通る');
   assert.equal(await head(), undefined, '中の git は使わず、何も動かさない');
