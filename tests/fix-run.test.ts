@@ -560,6 +560,8 @@ test('8-6a: 写しの中のジャンクションの先のファイルはコミ�
     writeFileSync(join(copy, 'lnk'), 'a.txt');
     const blob = gitIn(copy, 'hash-object', '-w', 'lnk');
     gitIn(copy, 'update-index', '--add', '--cacheinfo', `120000,${blob},lnk`);
+    // リンクを作れる PC（core.symlinks が true。管理者・開発者モード）では、git add -A がふつうのファイルを見て型を 100644 に戻す。本物のリンクにしておく。作れない PC（false）では、索引の型が残る
+    try { rmSync(join(copy, 'lnk')); symlinkSync('a.txt', join(copy, 'lnk'), 'file'); } catch { writeFileSync(join(copy, 'lnk'), 'a.txt'); }
     yield* editFix()(req);
   };
   l.model.scripts.push(addLink, reply('done'));
