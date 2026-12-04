@@ -141,7 +141,7 @@ test('ui/PendingPane（DOM）（AR-8a）: 実行役の求めは、「この返�
   const { container } = await render(createElement(PendingList, { projectId: 'prod01', waiting: [offer, plain], counts: null, projects: [], conversations: [], revision: '0', onOpenPlan: () => undefined }));
   await update(() => new Promise(resolve => setTimeout(resolve, 0)));
   const buttons = (id: number) => [...container.querySelectorAll(`[data-pending="${id}"] button`)].map(b => b.textContent);
-  assert.deepEqual(buttons(21), ['Approve', "Approve, and don't ask again until this reply ends", 'Reject']);
+  assert.deepEqual(buttons(21), ['Approve', 'Approve this time only', 'Reject']);
   assert.deepEqual(buttons(22), ['Approve', 'Reject']);
   assert.equal(container.querySelector('[data-pending="21"] .bt-label')?.textContent, 'Runtime asks');
   assert.equal(container.querySelector('[data-pending="21"] [data-remember]'), null, 'a request of a runtime cannot become a rule');
