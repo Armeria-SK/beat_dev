@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ApiError, type Acceptance, type AcceptanceChange, type AcceptanceItem, type Coverage, type PlanDoc, type Task } from '../web/src/api.ts';
 import { AcceptanceError } from '../src/projects/acceptance.ts';
-import { PLAN_BUTTON } from '../src/engine/workspace.ts';
+import { APPROVE_BUTTON, PLAN_BUTTON } from '../src/engine/workspace.ts';
 import { BuildError } from '../src/projects/build.ts';
 import { buildText } from '../src/shared/messages/build.ts';
 import { domainProblem } from '../src/web/http.ts';
@@ -206,6 +206,7 @@ test('ui/build: Plan の欄の札は、待っている（ready）なら Queued�
 
 test('ui/build: AI への指示に入れるボタンの名前は、Plan の欄のボタンの名前と同じ（git なら Build、git でなければ Start）', () => {
   assert.deepEqual(PLAN_BUTTON, { git: en['ui.plan.build'], other: en['ui.plan.start'] });
+  assert.deepEqual(APPROVE_BUTTON, { git: en['ui.plan.approveBuild'], other: en['ui.plan.approveStart'] });
 });
 
 const proposal = (over: Partial<AcceptanceChange> = {}): AcceptanceChange => ({ id: 'ch1', base_version: 1, ops: [], language: 'en', conversation_id: 'c1', tainted: false, status: 'pending', created_at: 9, ...over });

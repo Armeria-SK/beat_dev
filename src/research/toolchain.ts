@@ -81,14 +81,18 @@ export async function checkToolchain(names: readonly string[] = TOOLCHAIN, optio
   return Promise.all(names.map(async (name): Promise<ToolCheck> => {
     const file = /^[A-Za-z0-9_-]+$/u.test(name) ? findExecutable(name, platform, env) : null;
     if (file === null) return { name, state: 'missing', path: null, version: null };
-    if (platform === 'win32' && (storeAlias(file, readlink) || realAlias(file, realpath))) return { name, state: 'alias', path: file, version: null };
-    if (platform === 'win32' && !/\.(?:exe|com)$/iu.test(file)) return { name, state: 'found', path: file, version: null };
+    const alias = platform === 'win32' && (storeAlias(file, readlink) || realAlias(file, realpath));
+    const stub: ToolCheck = { name, state: 'alias', path: file, version: null };
+    if (alias && !name.startsWith('python')) return stub;
+    if (platform === 'win32' && !/\.(?:exe|com)$/iu.test(file)) return alias ? stub : { name, state: 'found', path: file, version: null };
     try {
       const out = await run(file, VERSION_ARGS.get(name) ?? ['--version'], { timeout: VERSION_TIMEOUT_MS, shell: false, windowsHide: true, cwd: homedir(), env: { ...env, GOTOOLCHAIN: 'local' } });
       const version = out.split(/\r?\n/u).map(line => line.trim()).find(Boolean)?.slice(0, 200) ?? null;
+      // The Store stub fails or prints a message; a real Store Python behind the same alias prints "Python x.y.z"
+      if (alias && !/^Python \d/u.test(version ?? '')) return stub;
       return { name, state: 'installed', path: file, version };
     } catch {
-      return { name, state: 'failed', path: file, version: null };
+      return alias ? stub : { name, state: 'failed', path: file, version: null };
     }
   }));
 }
