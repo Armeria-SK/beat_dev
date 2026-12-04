@@ -298,7 +298,7 @@ export class Conversations {
     });
   }
 
-  messages(conversationId: string, limit = 500): StoredMessage[] {
+  messages(conversationId: string, limit = -1): StoredMessage[] {
     const rows = this.db.prepare(`
       SELECT * FROM (SELECT * FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC
     `).all(conversationId, limit) as unknown as Array<Omit<StoredMessage, 'message'> & { parts: string }>;
