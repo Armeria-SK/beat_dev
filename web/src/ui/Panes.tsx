@@ -11,7 +11,7 @@ import type { ChangesTarget } from './kanban.ts';
 import { PendingList, type PendingListProps } from './panes/PendingPane.tsx';
 import { PlanPane } from './panes/PlanPane.tsx';
 import { QuestionsList, type QuestionsListProps } from './panes/QuestionsPane.tsx';
-import { TasksPane, type TaskPaneLive } from './panes/TasksPane.tsx';
+import { TasksPane } from './panes/TasksPane.tsx';
 import { TerminalPane } from './panes/TerminalPane.tsx';
 import {
   closePane, fitLayout, keepHidden, KEY_STEP, openable, openView, PANE_DEFAULT, PANE_MIN, paneDef, paneRange, panesWidth, parseLayout, resizePane, selectView, showSplit, singlePane, STORE_KEY, tabOrder, togglePanes, visiblePanes,
@@ -208,11 +208,11 @@ export type PaneQuestions = Omit<QuestionsListProps, 'projectId'> & { count: num
 
 export type PaneKanban = Omit<KanbanPaneProps, 'productId'> & { count: number };
 
-export function Panes({ panes, productId, scope, revision, taskRevision, backgroundRevision, isGit, inert, pending, questions, kanban, tasks, waits, productRoot, editRevision, onUndone, onOpenChanges }: { panes: PanesState; productId: string | null; scope: string; revision: string; taskRevision: string; backgroundRevision: string; isGit: boolean; inert: boolean; pending: PanePending; questions: PaneQuestions; kanban: PaneKanban; tasks: TaskPaneLive; waits?: Record<string, WaitReason> | undefined; productRoot?: string | null | undefined; editRevision?: number | undefined; onUndone?: ((notice: UndoneNotice) => void) | undefined; onOpenChanges?: ((target: ChangesTarget) => void) | undefined }) {
+export function Panes({ panes, productId, scope, revision, taskRevision, backgroundRevision, isGit, inert, pending, questions, kanban, waits, productRoot, editRevision, onUndone, onOpenChanges }: { panes: PanesState; productId: string | null; scope: string; revision: string; taskRevision: string; backgroundRevision: string; isGit: boolean; inert: boolean; pending: PanePending; questions: PaneQuestions; kanban: PaneKanban; waits?: Record<string, WaitReason> | undefined; productRoot?: string | null | undefined; editRevision?: number | undefined; onUndone?: ((notice: UndoneNotice) => void) | undefined; onOpenChanges?: ((target: ChangesTarget) => void) | undefined }) {
   const t = useT();
   const branch = panes.changesBranch?.productId === productId ? panes.changesBranch : null;
   const body = (view: PaneView, index: number): ReactNode => {
-    if (view === 'tasks') return <TasksPane key={scope} conversationId={scope} revision={taskRevision} focus={panes.taskFocus} onFocusUsed={panes.taskUsed} live={tasks} views={panes.views} onOpenPane={next => panes.select(index, next)} />;
+    if (view === 'tasks') return <TasksPane key={scope} conversationId={scope} revision={taskRevision} focus={panes.taskFocus} onFocusUsed={panes.taskUsed} views={panes.views} onOpenPane={next => panes.select(index, next)} />;
     if (productId === null) return null;
     switch (view) {
       case 'pending': {

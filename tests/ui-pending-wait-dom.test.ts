@@ -6,10 +6,8 @@ import type { NotificationItem, Project, Task } from '../web/src/api.ts';
 
 // beat 5-u2: Pending 待ちのタスクの画面（Answer を出さず、Pending への行き先を出す）と、知らせの一覧の行き先のボタン。
 
-interface TaskProps { id: string; revision: string; worker: null; projects: readonly Project[]; pending: number }
 interface NotificationsProps { unread: number; epoch: number; onUnread: (count: number) => void; projects: readonly Project[] }
 
-const { TaskScreen } = await loadTsx<{ TaskScreen: ComponentType<TaskProps> }>('../web/src/ui/screens/Task.tsx', import.meta.url);
 const { Notifications } = await loadTsx<{ Notifications: ComponentType<NotificationsProps> }>('../web/src/ui/screens/Notifications.tsx', import.meta.url);
 
 const realFetch = globalThis.fetch;
@@ -40,29 +38,6 @@ function task(extra: Partial<Task>): Task {
 }
 
 const project = { id: PRODUCT, name: 'Parser' } as Project;
-
-async function renderTask(t: Task, pending = 0) {
-  serve({ '/api/tasks/t1': { task: t, events: [], runs: [] } });
-  const rendered = await render(createElement(TaskScreen, { id: 't1', revision: '0', worker: null, projects: [project], pending }));
-  await settle();
-  return rendered.container;
-}
-
-test('ui/Task（DOM）: Pending の承認を待つタスクには Answer の欄を出さず、「Waiting on Pending #12, #13」と Pending への行き先を出す', async () => {
-  const container = await renderTask(task({ waiting_kind: 'approval', waiting_text: '#12, #13' }));
-  assert.ok(byText(container, 'h1', 'Ship the parser'), '画面が描けている');
-  assert.equal(container.querySelector('textarea'), null, 'Answer の欄が無い');
-  assert.equal(byText(container, 'button', 'Send answer'), undefined);
-  assert.ok(byText(container, '.bt-label', 'Waiting on Pending #12, #13'));
-  assert.equal(byText(container, 'a', 'Open Pending')?.getAttribute('href'), `#/pending/${PRODUCT}`);
-  assert.equal(container.querySelector('.ui-task__state .bt-pill')?.textContent, 'Waiting for you', '状態の札は Kanban のカードと同じ言い方（Waiting on Pending は下の行だけ）');
-});
-
-test('ui/Task（DOM）: 質問の返事待ちのタスクには、今までどおり Answer の欄を出す', async () => {
-  const container = await renderTask(task({ waiting_kind: 'question', waiting_text: 'Which name?' }));
-  assert.ok(container.querySelector('textarea'), 'Answer の欄がある');
-  assert.equal(byText(container, '.bt-label', 'Waiting on Pending'), undefined);
-});
 
 const note = (id: number, extra: Partial<NotificationItem>): NotificationItem =>
   ({ id, kind: 'info', title: `n${id}`, body: null, link: null, read_at: null, created_at: Date.now() - id, ...extra });

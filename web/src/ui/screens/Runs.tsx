@@ -31,14 +31,10 @@ function timeText(at: number, today: number): string {
   return at >= today ? precise.slice(precise.indexOf(' ') + 1) : precise;
 }
 
-function SessionLinks({ conversationId, taskId, home, t }: { conversationId: string; taskId: string | null | undefined; home: string | null | undefined; t: T }) {
-  const pane = taskId && home ? { taskId, home } : null;
-  return (
-    <span className="ui-lib__links">
-      {pane && <><a className="bt-tool__link" href={routeHash({ view: 'chat', id: pane.home, taskId: pane.taskId })}>{t('ui.tasksPane.openInPane')}</a> · </>}
-      <a className="bt-tool__link" href={routeHash({ view: 'chat', id: conversationId })}>{t(pane ? 'ui.tasksPane.fullPage' : 'ui.runs.openSession')}</a>
-    </span>
-  );
+function SessionLinks({ conversationId, taskId, home, taskRun, t }: { conversationId: string; taskId: string | null | undefined; home: string | null | undefined; taskRun: boolean; t: T }) {
+  if (taskId && home) return <span className="ui-lib__links"><a className="bt-tool__link" href={routeHash({ view: 'chat', id: home, taskId })}>{t('ui.tasksPane.openInPane')}</a></span>;
+  if (taskRun) return null;
+  return <span className="ui-lib__links"><a className="bt-tool__link" href={routeHash({ view: 'chat', id: conversationId })}>{t('ui.runs.openSession')}</a></span>;
 }
 
 function Detail({ row, t }: { row: LogRow; t: T }) {
@@ -47,7 +43,7 @@ function Detail({ row, t }: { row: LogRow; t: T }) {
     return (
       <div className="ui-lib__more">
         <span>{runDetail(run) || '—'}</span>
-        {run.conversation_id && <SessionLinks conversationId={run.conversation_id} taskId={run.pane_task_id} home={run.pane_home} t={t} />}
+        {run.conversation_id && <SessionLinks conversationId={run.conversation_id} taskId={run.pane_task_id} home={run.pane_home} taskRun={run.kind === 'task'} t={t} />}
       </div>
     );
   }
@@ -59,7 +55,7 @@ function Detail({ row, t }: { row: LogRow; t: T }) {
         <span className="bt-label">{t('ui.runs.input')}</span>
         <pre className="ui-lib__pre">{maskTarget(call.input)}</pre>
         {call.output_preview && <><span className="bt-label">{t('ui.runs.output')}</span><pre className="ui-lib__pre">{maskTarget(call.output_preview)}</pre></>}
-        {call.conversation_id && <SessionLinks conversationId={call.conversation_id} taskId={call.pane_task_id} home={call.pane_home} t={t} />}
+        {call.conversation_id && <SessionLinks conversationId={call.conversation_id} taskId={call.pane_task_id} home={call.pane_home} taskRun={false} t={t} />}
       </div>
     );
   }

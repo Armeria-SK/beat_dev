@@ -547,7 +547,6 @@ export const api = {
   createTask: (task: NewTask) => call<{ task: Task }>('/api/tasks', { method: 'POST', body: JSON.stringify(task) }),
   editTask: (id: string, patch: { title?: string; body?: string; nextAction?: string | null; doneCriteria?: string | null; priority?: number; when?: string | null; repeat?: NewTask['repeat'] }) =>
     call<{ task: Task }>(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
-  answerTask: (id: string, text: string) => call<{ task: Task }>(`/api/tasks/${id}/answer`, { method: 'POST', body: JSON.stringify({ text }) }),
   checkItem: (id: string, item: string, body: { result: 'checked' | 'insufficient'; version: number; note?: string }) =>
     call<{ task: Task; fix?: Task }>(`/api/tasks/${encodeURIComponent(id)}/items/${encodeURIComponent(item)}/check`, { method: 'POST', body: JSON.stringify(body) }),
   branchCommits: (id: string) => call<BranchCommits>(`/api/tasks/${encodeURIComponent(id)}/branch`),
