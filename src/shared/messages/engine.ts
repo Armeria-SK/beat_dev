@@ -106,6 +106,7 @@ const en = {
   'runtime.build_declined': 'The external runtime asked {count} times to use its own tools in one Build turn, so the turn was stopped by beat. In a Build it may only read with its own tools; writing and commands go through the beat tools',
   'runtime.tool_lost': '(The result did not arrive)',
   'runtime.stopped_partway': '(stopped partway)',
+  'runtime.plan_block_written': 'Sent {block} to beat (result in the row below).',
   'runtime.plan_block_unreadable': 'beat could not read {block} in the reply, so nothing was saved: {reason}',
   'runtime.plan_block.plan': 'the plan',
   'runtime.plan_block.acceptance': 'the list of acceptance items',

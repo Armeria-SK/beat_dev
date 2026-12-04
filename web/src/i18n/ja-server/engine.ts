@@ -106,6 +106,7 @@ export const engineJa = {
   'runtime.build_declined': "外の実行役が、1 回の Build の中で自分の道具を {count} 回使おうとしたので、beat はその回を止めました。Build では、実行役自身の道具は読むことだけに使い、書く・コマンドは beat の道具で行います",
   'runtime.tool_lost': "（結果が届きませんでした）",
   'runtime.stopped_partway': "（途中で止めました）",
+  'runtime.plan_block_written': "{block}を beat に渡しました（結果は下の行）",
   'runtime.plan_block_unreadable': "返事の中の{block}を読めなかったので、何も保存していません: {reason}",
   'runtime.plan_block.plan': "計画",
   'runtime.plan_block.acceptance': "受け入れの一覧",

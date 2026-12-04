@@ -111,7 +111,7 @@ const PS_EXIT = '\n;if(-not $?){if($LASTEXITCODE -is [int] -and $LASTEXITCODE){e
 function psShimAliases(): string {
   const env = scrubEnv();
   let out = '';
-  for (const name of ['npm', 'pnpm', 'yarn']) {
+  for (const name of ['npm', 'npx', 'pnpm', 'yarn']) {
     const file = findExecutable(name, env, process.cwd(), { powershell: true });
     if (!file || /\.ps1$/iu.test(file) || /[[\]]/u.test(file) || (WINDOWS && !/^[A-Za-z]:[\\/]/u.test(file)) || !existsSync(join(dirname(file), `${name}.ps1`))) continue;
     out += `Set-Alias ${name} '${file.replace(/['‘’‚‛]/gu, '$&$&')}' -Scope Global;`;

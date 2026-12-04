@@ -60,10 +60,12 @@ function jsonOf(body: string): { ok: true; value: Record<string, unknown> } | { 
 
 const linesOf = (text: string): string[] => text.split('\r\n').join('\n').split('\n');
 
-export function planBlocksOf(text: string): PlanBlock[] {
-  const lines = linesOf(text);
+// 取り出した塊と、その行の範囲（from〜to。to の行の閉じの印のあとに残る文字は rest）
+type Found = { block: PlanBlock; from: number; to: number; rest: string };
+
+function scan(lines: readonly string[]): Found[] {
   const fenced = fencedLines(lines);
-  const blocks: PlanBlock[] = [];
+  const found: Found[] = [];
   for (const spec of SPECS) {
     let lastLine = -1;
     let lastCol = -1;
@@ -87,16 +89,22 @@ export function planBlocksOf(text: string): PlanBlock[] {
       const first = lines[j]!.slice(open[0].length, j === endLine ? endCol : undefined);
       const rest = j === endLine ? [] : [...lines.slice(j + 1, endLine), lines[endLine]!.slice(0, endCol)];
       const body = [first, ...rest].join('\n').replace(/^\n/u, '').replace(/\n$/u, '');
-      if (spec.tool === 'plan_write') {
-        blocks.push(body.trim() === '' ? { tool: spec.tool, error: 'empty' } : { tool: spec.tool, input: { content: body, ...(open[1] ? { language: open[1] } : {}) } });
-      } else {
-        const parsed = jsonOf(body);
-        blocks.push(parsed.ok ? { tool: spec.tool, input: parsed.value } : { tool: spec.tool, error: parsed.error });
-      }
+      const parsed = spec.tool === 'plan_write' ? undefined : jsonOf(body);
+      const block: PlanBlock = parsed ? (parsed.ok ? { tool: spec.tool, input: parsed.value } : { tool: spec.tool, error: parsed.error }) : body.trim() === '' ? { tool: spec.tool, error: 'empty' } : { tool: spec.tool, input: { content: body, ...(open[1] ? { language: open[1] } : {}) } };
+      found.push({ block, from: j, to: endLine, rest: lines[endLine]!.slice(endCol + spec.close.length) });
       break;
     }
   }
-  return blocks;
+  return found;
+}
+
+export const planBlocksOf = (text: string): PlanBlock[] => scan(linesOf(text)).map(found => found.block);
+
+// 持ち主に見せる返事の文から、取り出せた塊（planBlocksOf が読むもの）を、塊ごとの 1 行に置き換える。読めなかった塊はそのまま残す（中身が持ち主に見えるように）
+export function hidePlanBlocks(text: string, line: (tool: PlanBlockTool) => string): string {
+  const lines = linesOf(text);
+  for (const found of scan(lines).filter((f, _, all) => 'input' in f.block && !all.some(g => g !== f && g.from <= f.from && f.to <= g.to)).sort((a, b) => b.from - a.from)) lines.splice(found.from, found.to - found.from + 1, line(found.block.tool), ...(found.rest.trim() === '' ? [] : [found.rest]));
+  return lines.join('\n');
 }
 
 // 返事の全文に、行の頭の印（開きでも閉じでも。コードの囲いの中も数える）があるのに、最後の発言からは取れなかった種類を、「読めなかった」の結果にする。実行役が「保存した」と言うのに、何も残らないことを黙らせないため
