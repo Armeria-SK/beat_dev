@@ -28,7 +28,9 @@ const HELPER_GONE = 'the job helper stopped';
 type Waiter = { child: ChildProcess; onFail: ((reason: string) => void) | undefined };
 const refuse = (waiter: Waiter, reason: string): void => { if (waiter.onFail) waiter.onFail(reason); else killTree(waiter.child); };
 
-export const READY_MS = 15_000;
+// 手伝いの用意（PowerShell の起動と Add-Type）は、ふだん 0.3 秒・CPU が混むと数秒、CI では 15 秒を超えた。遅いだけの手伝いを「作れない」にすると、
+// 直す実行が黙って始まらない。上限は、止まったままの手伝いを見つけるためだけの長さにする
+export const READY_MS = 60_000;
 const CLOSE_MS = 10_000;
 const LISTEN_MS = 4000;
 // PROCESS_SET_QUOTA | PROCESS_TERMINATE
@@ -225,7 +227,7 @@ class PosixRunJob implements RunJob {
 }
 
 // 入れ物を作る。Windows で作れなければ理由を返す（直す実行は始めない）
-export function openRunJob(): Promise<RunJob | { failed: string }> {
+export function openRunJob(readyMs = READY_MS): Promise<RunJob | { failed: string }> {
   if (process.platform !== 'win32') return Promise.resolve(new PosixRunJob());
   return new Promise(resolve => {
     let helper: ChildProcess;
@@ -245,7 +247,7 @@ export function openRunJob(): Promise<RunJob | { failed: string }> {
       if ('failed' in value) helper.kill();
       resolve(value);
     };
-    const timer = setTimeout(() => finish({ failed: 'the job helper did not start in time' }), READY_MS);
+    const timer = setTimeout(() => finish({ failed: 'the job helper did not start in time' }), readyMs);
     const onData = (chunk: Buffer): void => {
       seen += chunk.toString('utf8');
       if (/^ready\s*$/mu.test(seen)) finish(new WindowsRunJob(helper, exited));

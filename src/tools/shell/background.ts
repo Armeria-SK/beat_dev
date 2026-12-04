@@ -658,7 +658,9 @@ export class BackgroundJobs {
     stopTree(job.child, this.#limits.termGraceMs);
     job.halting = (async () => {
       await within(job.rootExit.promise, this.#limits.termGraceMs + 1000);
-      if (WINDOWS && job.runJob) await within(this.#closeJob(job), this.#limits.stopWaitMs);
+      // 入れ物を閉じ終わる（手伝いが TerminateJobObject のあと終わる）のを待つ。決め打ちの 5 秒で切ると、混んだ機械では中の孫がまだ生きている間に
+      // 出力の口を待ち始め、止められる孫を「残った」と言ってしまう。close は手伝いが終わらなければ run-job の CLOSE_MS で手伝いを止める（それでも入れ物は閉じる）ので、ここで上限は要らない
+      if (WINDOWS && job.runJob) await this.#closeJob(job);
       await within(job.done.promise, this.#limits.stopWaitMs);
       if (job.state !== 'running') return;
       if (job.child) {

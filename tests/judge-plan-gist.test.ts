@@ -360,7 +360,12 @@ test('p4-build-judge 再審査 2: 長い計画書の「Later sections:」には�
 
 test('p4-build-judge 再審査 2: 大きすぎる計画書・解析できない計画書は要点が空。64,000 文字の計画書の解析は短い時間で終わる', t => {
   assert.equal(gistOf(`# Plan\n${'a'.repeat(PLAN_MAX_CHARS)}`), '');
-  assert.equal(gistOf('>'.repeat(PLAN_MAX_CHARS)), '', '深すぎる入れ子は空');
+  for (const deep of ['>'.repeat(PLAN_MAX_CHARS), '1. '.repeat(PLAN_MAX_CHARS / 4)]) {
+    const begun = performance.now();
+    assert.equal(gistOf(deep), '', '深すぎる入れ子は空');
+    assert.ok(performance.now() - begun < 500, '深すぎる入れ子は解析せずに止める');
+  }
+  assert.notEqual(gistOf(`${'> '.repeat(128)}deep but kept`), '', '256 個までの入れ子は解析する');
   let plan = '';
   for (let i = 1; plan.length < PLAN_MAX_CHARS - 600; i++) plan += `## Section ${i}\n\nSome **text** with a [link](http://example.invalid/${i} "title") and \`code\`.\n\n- item one <!-- c -->\n- item two\n\n\`\`\`ts\nconst value = ${i};\n\`\`\`\n\n[^${i}]: note ${i}\n\n`;
   assert.ok(plan.length > 60_000 && plan.length <= PLAN_MAX_CHARS);
