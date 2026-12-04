@@ -875,7 +875,10 @@ test('worktree: 作った worktree の中から、置き場の上の node_module
   assert.ok(row.path!.startsWith(join(base, 'home', '.beat', 'worktrees')), row.path!);
   assert.throws(() => createRequire(join(row.path!, 'x.js')).resolve('beat-only-dep'), /Cannot find module/u);
   assert.equal(createRequire(join(app, 'data', 'x.js')).resolve('beat-only-dep'), join(app, 'node_modules', 'beat-only-dep', 'index.js'), '試験の力: データのフォルダからは届く');
-  const npm = spawnSync(WINDOWS ? 'npm.cmd' : 'npm', ['run', '--silent', 'path'], { cwd: row.path!, encoding: 'utf8', shell: WINDOWS });
+  // started under `npm run`, this process's own PATH already holds the product's node_modules/.bin: leave it out so only what npm adds for the worktree is seen
+  const pathKey = Object.keys(process.env).find(k => k.toLowerCase() === 'path')!;
+  const env = { ...process.env, [pathKey]: process.env[pathKey]!.split(delimiter).filter(p => !/node_modules[\\/]\.bin$/u.test(p)).join(delimiter) };
+  const npm = spawnSync(WINDOWS ? 'npm.cmd' : 'npm', ['run', '--silent', 'path'], { cwd: row.path!, encoding: 'utf8', shell: WINDOWS, env });
   assert.equal(npm.status, 0, npm.stderr);
   const bins = npm.stdout.trim().split(delimiter).filter(p => /node_modules[\\/]\.bin$/u.test(p));
   assert.ok(bins.length > 0);

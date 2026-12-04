@@ -463,7 +463,7 @@ function main(): number {
   }
   if (pick.tests.length === 0) { err('no tests to run'); return 0; }
   const targets = pick.all.length > 0 ? [TEST_GLOB] : pick.tests;
-  const run = spawnSync(process.execPath, ['--import', LOADER, '--test', '--test-reporter=spec', ...targets], { cwd: root, stdio: 'inherit' });
+  const run = spawnSync(process.execPath, ['--import', LOADER, '--test', '--test-timeout=120000', '--test-force-exit', '--test-reporter=spec', ...targets], { cwd: root, stdio: 'inherit' });
   if (run.error) err(`could not start the test run: ${run.error.message}`);
   return run.status ?? 1;
 }

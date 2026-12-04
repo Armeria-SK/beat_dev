@@ -29,14 +29,25 @@ jobs:
       - run: npm run typecheck
       - run: npm run build:web
 
+  # The fast tier answers first on one runner; the heavy tier (tests/tiers.json) is split over 8 runners
+  # by scripts/test-shards.ts so each slice takes about the same time (tests/timings.json).
   test:
-    name: test (${{ matrix.shard }}/8)
+    name: test (${{ matrix.name }})
     runs-on: windows-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        include:
+          - { name: fast, script: test, slice: '' }
+          - { name: heavy 1/8, script: 'test:heavy', slice: 1/8 }
+          - { name: heavy 2/8, script: 'test:heavy', slice: 2/8 }
+          - { name: heavy 3/8, script: 'test:heavy', slice: 3/8 }
+          - { name: heavy 4/8, script: 'test:heavy', slice: 4/8 }
+          - { name: heavy 5/8, script: 'test:heavy', slice: 5/8 }
+          - { name: heavy 6/8, script: 'test:heavy', slice: 6/8 }
+          - { name: heavy 7/8, script: 'test:heavy', slice: 7/8 }
+          - { name: heavy 8/8, script: 'test:heavy', slice: 8/8 }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -54,4 +65,11 @@ jobs:
         run: New-Item -ItemType Directory -Force tmp | Out-Null
       - run: npm ci
       - name: tests
-        run: node --import ./tests/helpers/tsx-loader.mjs --test --test-reporter=spec --test-shard=${{ matrix.shard }}/8 "tests/**/*.test.ts"
+        run: npm run ${{ matrix.script }} -- ${{ matrix.slice }} --junit test-results/junit.xml
+      - name: junit results (per-file times)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-${{ strategy.job-index }}
+          path: test-results/
+          if-no-files-found: ignore

@@ -19,7 +19,7 @@ const burners = Array.from({ length: Number(values.load) }, () => new Worker('fo
 
 function runOnce(n: number): Promise<boolean> {
   const started = Date.now();
-  const args = ['--import', './tests/helpers/tsx-loader.mjs', '--test', '--test-reporter=spec', ...(values.name ? ['--test-name-pattern', values.name] : []), positionals[0]!];
+  const args = ['--import', './tests/helpers/tsx-loader.mjs', '--test', '--test-timeout=120000', '--test-reporter=spec', ...(values.name ? ['--test-name-pattern', values.name] : []), positionals[0]!];
   const child = spawn(process.execPath, args, { cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
   child.stdout.on('data', (chunk: Buffer) => { output += chunk.toString('utf8'); });
