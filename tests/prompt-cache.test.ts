@@ -29,8 +29,9 @@ type Json = Record<string, any>;
 
 // 30 回の呼び出しの実行を再生する: 呼び出しごとに時計を 1 分進め、5・15・25 回目で Checklist を書き、10 回目で裏のコマンドを起動し、
 // 18 回目に出力が届き（未読）、22 回目に読み、28 回目に終わる。毎回の返事に署名つきの考える部分を付ける（送り返しの確かめ）
-async function replay(t: { after: (fn: () => void) => void }) {
+async function replay(t: { after: (fn: () => void) => void }, start?: number) {
   const s = await taskApp(t);
+  if (start !== undefined) s.clock.now = start;
   let calls = 0;
   const times: number[] = [];
   const view = () => ({ id: 'bg-1', command: 'npm run dev', cwd: '.', startedAt: 0, state: calls >= 28 ? 'exited' : 'running', exitCode: calls >= 28 ? 0 : null, orphaned: false, unread: calls >= 18 && calls < 22, fetched: false, logPath: 'x', logCut: false, conversationId: C, projectId: '' });
@@ -62,9 +63,15 @@ const unfence = (tail: string) => tail.split('\n').slice(1, -1).join('\n');
 const sectionsOf = (tail: string) => unfence(tail).split('\n\n').slice(1).join('\n\n');
 const tailOf = (req: ModelRequest) => { const last = req.messages.at(-1); return last && last.role !== 'assistant' ? last.tail : undefined; };
 
-test('30 回の呼び出しで、道具の並び・固定の system・実行のあいだ同じ部分（dynamic）がバイト単位で同じ。時刻は dynamic に無く tail にある', async t => {
-  const { requests } = await replay(t);
+// 2 回目は実行の途中で日付が変わる（Asia/Tokyo の 0 時を 16 回目でまたぐ。P6: 本物の Build で dynamic の日付が変わり 13.7 万を書き直した）
+test('30 回の呼び出しで、道具の並び・固定の system・実行のあいだ同じ部分（dynamic）がバイト単位で同じ。時刻は dynamic に無く tail にある。実行の途中で日付が変わっても同じ', async t => {
+  for (const start of [undefined, Date.parse('2026-11-04T14:45:00Z')]) {
+  const { requests } = await replay(t, start);
   const [first] = requests;
+  if (start !== undefined) {
+    assert.match(first!.system.tail, /Current time: Wed, Nov 4, 2026, 23:45 \(Asia\/Tokyo\)/u, '前提: 実行は 0 時の前に始まる');
+    assert.ok(requests.some(req => /Current time: Thu, Nov 5, 2026, 00:/u.test(tailOf(req) ?? '')), '0 時をまたいだあとの tail が新しい日付を伝える');
+  }
   for (const req of requests) {
     assert.equal(JSON.stringify(req.tools), JSON.stringify(first!.tools));
     assert.equal(req.system.frozen, first!.system.frozen);
@@ -75,6 +82,7 @@ test('30 回の呼び出しで、道具の並び・固定の system・実行の�
     assert.ok(!req.system.dynamic.includes(STATUS_LINE) && !req.system.dynamic.includes('BEAT-STATUS'), '印の説明は dynamic に無い');
   }
   assert.match(first!.system.dynamic, /^Current date: /u);
+  }
 });
 
 test('Anthropic の真似: 2〜30 回目の読みの割合は 90% 以上。各回の書き込みは、前の回から増えた発言と前の回の tail の分（× 1.1）まで', async t => {

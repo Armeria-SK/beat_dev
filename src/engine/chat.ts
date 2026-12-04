@@ -394,6 +394,8 @@ export class ChatEngine {
   #runMode = new Map<string, PermissionMode>();
   #runFence = new Map<string, string>();
   #runIndex = new Map<string, { list: string; status: string[] }>();
+  // dynamic の日付に使う、実行の最初の組み立ての時刻（0 時をまたいでも dynamic を変えない。P6）
+  #runDay = new Map<string, Date>();
   // この実行が tail を付けた発言の id（実行の前から tail を持つ最後の発言に、新しい tail が要るときだけ付け替えるため）
   #runTail = new Map<string, Set<number>>();
   #loaded = new Map<string, { loaded: Set<string>; sent: Set<string> }>();
@@ -1158,6 +1160,7 @@ export class ChatEngine {
         this.#runMode.delete(runId);
         this.#runFence.delete(runId);
         this.#runIndex.delete(runId);
+        this.#runDay.delete(runId);
         this.#runTail.delete(runId);
         this.#loaded.delete(runId);
         this.#sentCalls.delete(runId);
@@ -2149,11 +2152,14 @@ export class ChatEngine {
     const { index: mesh, status: productStatus } = bare ? { index: '', status: '' } : this.#meshIndex(p.runId, p.project, available, p.conversationId);
     const requirements = p.kind === 'chat' && product && mode === 'plan' ? requirementsText(d.paths, available) : '';
     // dynamic は実行のあいだ変わらない部分だけ（日付まで）。時刻・Checklist・裏のコマンドは tail へ（S1。dynamic が変わると後ろの履歴が全部書き直しになる）
+    // 日付は実行を始めた日のまま（実行の途中で 0 時をまたぐと会話の全部を書き直していた。P6）。いまの日付と時刻は tail が伝える
     const now = d.now?.() ?? new Date();
+    const day = (p.runId && this.#runDay.get(p.runId)) || now;
+    if (p.runId) this.#runDay.set(p.runId, day);
     const fence = this.#fence(p.runId, p.conversationId);
     const ownerTag = p.forbid instanceof ScoutAllow ? systemFirstTag(config, row, this.systemLanguage) : ownerLanguageTag(config, product?.docLanguage);
     const owner = p.kind === 'task' && !bare && ownerTag ? engineText(language, 'run.owner_language', { language: languageName(ownerTag) }) : '';
-    const dynamic = [buildDynamic(config.timezone, language, now, mode, product, requirements), owner, deferred, mesh, p.runId ? fence.clean(summary) : summary].filter(Boolean).join('\n\n');
+    const dynamic = [buildDynamic(config.timezone, language, day, mode, product, requirements), owner, deferred, mesh, p.runId ? fence.clean(summary) : summary].filter(Boolean).join('\n\n');
     // 開いているタスクの一覧（R-5）。Build は上の節が伝えるので入れない
     const buildIds = new Set(builds.map(task => task.id));
     const tasks = p.kind === 'chat' ? tasksSection(this.#openTaskLines(p.conversationId).filter(line => !buildIds.has(line.id)), d.registry.secrets()) : '';
