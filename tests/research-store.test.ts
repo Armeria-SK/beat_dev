@@ -110,6 +110,25 @@ test('記録の store: 機能の根拠は、その似ているものの行の UR
   assert.deepEqual([both.row.default_checked, both.row.default_reason, JSON.parse(both.row.products)], [1, 'standard', [a.id, b.id]]);
 });
 
+test('記録の store: 機能の名前が持ち主の言語（全文検索）でも、ページの言い方（term）が英語のページの抜き書きに 2 つあれば定番になる。term が無ければ今までどおり名前で当てる', t => {
+  const { store } = setup(t);
+  const run = store.start({ projectId: 'p1', runId: 'r1', phase: 'products', mode: 'batch' });
+  const a = store.addSource(run.id, similar(1));
+  const b = store.addSource(run.id, similar(2));
+  const { row } = store.addFeature(run.id, { label: '全文検索', term: 'full-text search', evidence: [
+    { similar: a.id, url: 'https://example.com/p1', quote: 'Supports full-text search across all notes' },
+    { similar: b.id, url: 'https://example.com/p2', quote: 'Supports full-text search in every notebook' },
+  ] });
+  assert.deepEqual([row.name_or_label, row.default_checked, row.default_reason], ['全文検索', 1, 'standard']);
+  const bare = store.addFeature(run.id, { label: 'タグ', evidence: [
+    { similar: a.id, url: 'https://example.com/p1', quote: 'Supports tags across all notes' },
+    { similar: b.id, url: 'https://example.com/p2', quote: 'Supports tags in every notebook' },
+  ] });
+  assert.deepEqual([bare.row.default_checked, bare.row.default_reason], [0, null], 'term が無ければ名前で当てる');
+  const merged = store.addFeature(run.id, { label: '全文検索', evidence: [] });
+  assert.deepEqual([merged.merged, merged.row.default_checked, merged.row.default_reason], [true, 1, 'standard'], 'まとめても前の根拠の term で数える');
+});
+
 test('記録の store: 選択肢には裸のドメインの決まりが効かない（Socket.IO・ASP.NET Core・draw.io export）が、問いには効く', t => {
   const { store } = setup(t);
   const libs = store.start({ projectId: 'p2', phase: 'libraries', mode: 'batch' });

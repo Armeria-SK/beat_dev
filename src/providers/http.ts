@@ -49,7 +49,7 @@ export const UPSTREAM_KEEP = 2000;
 // 提供元のアカウントのクレジット切れ・請求の断りの本文（斥候の休みの判定用に広く取る）。HTTP 400 を billing にするのは CREDIT_400 だけ
 export const CREDIT_ERROR = /credit balance|billing|insufficient_quota/iu;
 // Anthropic がクレジット切れを 400 で返すときの文。400 の本文は相手が依頼の中身をそのまま返すことがある（FastAPI など）ので、ここは狭く取る
-const CREDIT_400 = /credit balance is too low/iu;
+const CREDIT_400 = /^\s*your credit balance is too low/iu;
 const UPSTREAM_SHOWN = 200;
 
 const SNIPPET_READ_BYTES = 64 * 1024;
