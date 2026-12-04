@@ -163,17 +163,23 @@ const after = (w: SedWord, from: number): SedWord => ({ ...w, text: w.text.slice
 // 語の [from, to) で始まる展開があるか（旗の名前の位置の変数）。位置の無い語は $ の字で見分ける
 const expands = (w: SedWord, from: number, to: number): boolean => w.dynamic !== false && (w.vars ? w.vars.some(([s]) => s >= from && s < to) : w.text.slice(from, to).includes('$'));
 
+// ファイルの語が、展開で - から始まる語（GNU sed は場所を問わず旗と読む）になりうるか。先頭がワイルドカード・{・変数のもの
+const dashable = (w: SedWord): boolean => (w.glob === true || (w.dynamic ?? /[$`]/u.test(w.text))) && /^[*?[{$`]/u.test(w.text);
+
 // sed の呼び出しがコマンドを動かしうるか。-e の分は GNU と同じに改行でつないで読む。-f のスクリプト（ファイルの中身は読めない）と、置けない展開の残る変数の語は動かしうる扱い。
-// ワイルドカード・{ , } の語（別の語に化け、GNU sed は後ろの -e… も旗と読む）・旗の名前の位置の変数・PowerShell 5.1 が読みと違う並びで渡す語（'' が消える）も動かしうる扱い
+// -- より前のワイルドカード・{ , } の語（別の語に化け、GNU sed は後ろの -e… も旗と読む。ファイルの語は dashable のものだけ）・スクリプトの位置のワイルドカード・旗の名前の位置の変数・
+// PowerShell 5.1 が読みと違う並びで渡す語（'' が消える）も動かしうる扱い
 export function sedRuns(args: readonly SedWord[], ps = false): boolean {
-  if (args.some(w => w.glob === true || (ps && psMangled(w)))) return true;
+  if (ps && args.some(w => psMangled(w))) return true;
   const scripts: SedWord[] = [];
+  const operands: SedWord[] = [];
   let first: SedWord | undefined;
+  let end = args.length;
   for (let i = 0; i < args.length; i++) {
     const w = args[i]!;
     const t = w.text;
-    if (t === '--') { first ??= args[i + 1]; break; }
-    if (!t.startsWith('-') || t === '-') { first ??= w; continue; }
+    if (t === '--') { first ??= args[i + 1]; end = i; break; }
+    if (!t.startsWith('-') || t === '-') { first ??= w; operands.push(w); continue; }
     if (t.startsWith('--')) {
       const name = t.slice(2).split('=')[0]!;
       if (expands(w, 2, name.length + 2)) return true;
@@ -197,6 +203,8 @@ export function sedRuns(args: readonly SedWord[], ps = false): boolean {
       }
     }
   }
+  const script = scripts.length ? undefined : first;
+  if (script?.glob || args.slice(0, end).some(w => (w !== script && operands.includes(w) ? dashable(w) : w.glob === true))) return true;
   if (scripts.length === 0) { if (!first) return false; scripts.push(first); }
   const texts = scripts.map(s => (s.dynamic === true ? neutral(s) : s.text));
   return texts.some(t => t === null) || sedScriptRuns(texts.join('\n'));

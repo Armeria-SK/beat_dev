@@ -140,6 +140,20 @@ test('P6b review: sed with a variable in option position, a glob or brace word, 
   for (const c of [`sed '' a.txt`, `sed 's/a*/b/' a.txt`]) assert.ok(!keys(c).includes('code.launcher'), c);
 });
 
+// 再審査: ファイルの語のワイルドカード・{ , }・変数は、- から始まる語になりうるもの（先頭がワイルドカード・{・変数）だけが sed の旗に化ける。
+// スクリプトの位置（-e・-f が無いとき）とその前のワイルドカードは今どおり。-- のあとのファイルの語は旗にならない
+test('re-review: a sed file word counts as running code only when it can expand to a word starting with -; src/*.md, ./*.md and -- *.md do not', t => {
+  const { kindOf } = setup(t);
+  const runs = [`sed -i 's/a/b/' *.md`, `sed -n p "$F" a.txt`, `for f in *.md; do sed -n p "$f" a.txt; done`, `ls *.md | xargs sed -n p`, `git ls-files | xargs sed -i 's/a/b/'`,
+    `sed s/a*/b/ a.txt`, `sed -e s/a/b/ "$F"`, 'sed {b,-e1e} a.txt', `sed -i 's/a/b/' {-e1e,x}`, `sed -- *.sed a.txt`, `sed -n p $F`];
+  assert.deepEqual(wrong(runs, c => kindOf(c) === 'send'), []);
+  const plain = [`sed -i -e 's/a/b/' -- *.md`, `sed -i 's/a/b/' ./*.md`, `sed -i 's/a/b/' src/*.md`, `sed -i 's/a/b/' ~/x/*.md`, `sed -i 's/a/b/' src/{a,b}.md`, `sed -i 's/a/b/' -- "$F"`, 'sed -n "${N}p" a.txt'];
+  assert.deepEqual(wrong(plain, c => kindOf(c) === undefined), []);
+  const keys = (c: string): string[] => segments(c).flatMap(seg => codeFindings(seg, { language: 'en', cwd: process.cwd(), selfHosts: [] }).map(f => f.key));
+  assert.deepEqual(wrong([`sed -i 's/a/b/' *.md`, `sed -n p "$F" a.txt`, 'xargs sed -n p'], c => keys(c).includes('code.launcher')), []);
+  assert.deepEqual(wrong([`sed -i -e 's/a/b/' -- *.md`, `sed -i 's/a/b/' src/*.md`, `sed '$d' a.txt`, `sed -n p '$F'`], c => !keys(c).includes('code.launcher')), []);
+});
+
 test('P6b: straceStart and sedRuns', () => {
   assert.equal(straceStart(['-f', '-o', 'x', 'git', 'push']), 3);
   assert.equal(straceStart(['-ox', 'git']), 1);
