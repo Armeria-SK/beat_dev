@@ -41,8 +41,8 @@ export const firstTab = (status: TaskStatus): TaskTab => (isFinished(status) ? '
 
 export interface TaskViewOps { run: 'retry' | 'runNow' | null; remove: 'cancel' | 'reject' | null }
 
-export function taskViewOps(status: TaskStatus): TaskViewOps {
-  if (isFinished(status)) return { run: 'retry', remove: null };
+export function taskViewOps(status: TaskStatus, sealed = false): TaskViewOps {
+  if (isFinished(status)) return { run: sealed ? null : 'retry', remove: null };
   if (status === 'inbox') return { run: null, remove: 'reject' };
   return { run: status === 'ready' || status === 'scheduled' ? 'runNow' : null, remove: 'cancel' };
 }

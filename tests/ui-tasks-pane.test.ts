@@ -60,6 +60,7 @@ test('TaskView: 終わったタスクは Result が先、ほかは Details。Ret
   for (const status of ['ready', 'scheduled'] as const) assert.deepEqual(taskViewOps(status), { run: 'runNow', remove: 'cancel' }, status);
   for (const status of ['running', 'waiting'] as const) assert.deepEqual(taskViewOps(status), { run: null, remove: 'cancel' }, status);
   assert.deepEqual(taskViewOps('inbox'), { run: null, remove: 'reject' });
+  for (const status of ['done', 'failed', 'cancelled'] as const) assert.deepEqual(taskViewOps(status, true), { run: null, remove: null }, `${status}: no Retry for a Build of an earlier plan`);
 });
 
 test('TaskView の説明: 持ち主のタスクは本文の頭、提案は「なぜ」。AI への指示の本文（Build・受け入れの項目つき、beat が作ったタスク）は出さない', () => {
