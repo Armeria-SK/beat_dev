@@ -7,7 +7,7 @@ import type { ModelConfig, ProviderConfig } from '../src/config/schema.ts';
 import type { RunEvent } from '../src/engine/types.ts';
 import { resolvePaths } from '../src/paths.ts';
 import { classifyAnthropicError } from '../src/providers/anthropic.ts';
-import { classifyHttpFailure } from '../src/providers/http.ts';
+import { classifyHttpFailure, readSnippet } from '../src/providers/http.ts';
 import { OpenAiCompatibleAdapter } from '../src/providers/openai-compatible.ts';
 import { providerError } from '../src/providers/types.ts';
 import { fail, fakeServer, FakeAdapter, tempDir, testConfig } from './helpers.ts';
@@ -158,4 +158,18 @@ test('build-wait P2: クレジット切れの 400・402（billing_error）は bi
   // 依頼の中身をそのまま返す 400（FastAPI / pydantic。vLLM など）に「billing」が入っていても、クレジット切れにしない
   const echoed = classifyHttpFailure(400, '{"detail":[{"type":"missing","loc":["body","model"],"msg":"Field required","input":{"messages":[{"role":"user","content":"fix the billing page"}]}}]}');
   assert.deepEqual([echoed.kind, echoed.code], ['provider_error', 'http.rejected']);
+});
+
+test('クレジット切れの 400 は、相手のエラーの文がその文で始まるときだけ billing。依頼をそのまま返した本文の途中にあるだけなら billing にしない', async () => {
+  const anthropicBody = JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: CREDIT } });
+  const genuine = classifyHttpFailure(400, await readSnippet(new Response(anthropicBody, { status: 400 })));
+  assert.deepEqual([genuine.kind, genuine.code], ['billing', 'http.credit']);
+  const echoBody = JSON.stringify({ detail: [{ type: 'missing', loc: ['body', 'model'], msg: 'Field required', input: { messages: [{ role: 'user', content: `edit src/providers/http.ts where the text says ${CREDIT}` }] } }] });
+  for (const snippet of [await readSnippet(new Response(echoBody, { status: 400 })), `Bad request: ${CREDIT}`]) {
+    const echoed = classifyHttpFailure(400, snippet);
+    assert.deepEqual([echoed.kind, echoed.code], ['provider_error', 'http.rejected']);
+    assert.match(echoed.upstream ?? '', /credit balance is too low/u, '本文は実行ログ用に残る');
+  }
+  const viaSdk = classifyAnthropicError(new Anthropic.APIError(400, { type: 'error', error: { type: 'invalid_request_error', message: `messages.0: unexpected text "${CREDIT}"` } }, 'bad request', new Headers()), new AbortController().signal);
+  assert.deepEqual([viaSdk.kind, viaSdk.code], ['provider_error', 'http.rejected']);
 });
