@@ -27,15 +27,8 @@ jobs:
           cache: npm
       - name: DIAG (temporary)
         continue-on-error: true
-        run: |
-          "git: " + ((Get-Command git -All).Source -join " | ")
-          "gpg: " + ((Get-Command gpg -All -ErrorAction Ignore).Source -join " | ")
-          "rake: " + ((Get-Command rake -All -ErrorAction Ignore).Source -join " | ")
-          "system core.symlinks: [" + (git config --system --get core.symlinks) + "]"
-          git init -q "$env:RUNNER_TEMPsymprobe"
-          "fresh repo core.symlinks: [" + (git -C "$env:RUNNER_TEMPsymprobe" config --get core.symlinks) + "]"
-          "Path entries with Git: " + (($env:Path -split ";" | Where-Object { $_ -match "Git" }) -join " | ")
-          "Add-Type in a fresh PowerShell: " + (Measure-Command { powershell -NoProfile -Command "Add-Type -TypeDefinition 'public class X{}'" }).TotalMilliseconds + " ms"
+        shell: bash
+        run: bash scripts/ci-diag.sh
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build:web
