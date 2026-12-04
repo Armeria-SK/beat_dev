@@ -27,8 +27,7 @@ jobs:
           cache: npm
       - name: DIAG (temporary)
         continue-on-error: true
-        shell: bash
-        run: bash scripts/ci-diag.sh
+        run: node scripts/ci-diag.mjs
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build:web
