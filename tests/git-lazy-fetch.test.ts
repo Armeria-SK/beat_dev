@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { withGit } from '../src/mesh/folders.ts';
@@ -77,4 +77,23 @@ test('G2: beat が自分で読む git は、部分クローンで足りない物
   assert.equal(plain.ok, true, `対照: 変数なしなら取れる: ${plain.out}`);
   assert.match(plain.out, /hello from origin/u);
   assert.equal(missing(), false, '対照: 取ったので blob が増えた');
+});
+
+// 製品のフォルダの中に置かれた git（PATH の先頭）は使わない。外の git が PATH の後ろにあれば、それを使う
+test('withGit: a git executable inside the product folder is refused; without it the outside git runs', { skip: !gitAvailable && 'git が無い' }, async t => {
+  const base = tempDir(t);
+  const repo = join(base, 'repo');
+  mkdirSync(repo);
+  mustGit(repo, ['init', '-q', '-b', 'main']);
+  const dataDir = join(base, 'data');
+  mkdirSync(dataDir);
+  const saved = process.env.PATH;
+  t.after(() => { process.env.PATH = saved; });
+  process.env.PATH = `${repo}${delimiter}${saved ?? ''}`;
+  const head = (): Promise<unknown> => withGit(repo, dataDir, async run => { await run(['--version']); return 'ran'; });
+  assert.equal(await head(), 'ran', '対照: 中に git が無ければ外の git が動く');
+  // 新しい版を名乗る git を中に置く（版の確認では弾かれず、中にあることだけが理由で弾かれる）。Windows は動く git の写しを置く
+  if (process.platform === 'win32') copyFileSync(join(git(repo, ['--exec-path']).out, '..', '..', 'bin', 'git.exe'), join(repo, 'git.exe'));
+  else writeFileSync(join(repo, 'git'), '#!/bin/sh\necho git version 2.50.0\n', { mode: 0o755 });
+  assert.equal(await head(), undefined, '中の git は使わず、何も動かさない');
 });
