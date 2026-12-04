@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  typecheck-build:
+    name: typecheck + build:web
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build:web
+
+  test:
+    name: test (${{ matrix.shard }}/8)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+      - name: git identity for tests that commit
+        run: |
+          git config --global user.name "beat-ci"
+          git config --global user.email "beat-ci@users.noreply.github.com"
+      - run: npm ci
+      - name: tests
+        run: node --import ./tests/helpers/tsx-loader.mjs --test --test-reporter=spec --test-shard=${{ matrix.shard }}/8 "tests/**/*.test.ts"
