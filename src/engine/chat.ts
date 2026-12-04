@@ -61,7 +61,7 @@ import type { ModelStatus } from './status.ts';
 import { extractToolCalls, looksLikeTextToolCall } from './toolcall-parse.ts';
 import type { AttachmentMeta, ChatMessage, ContextDetail, EngineErrorKind, EngineResult, ImageRef, RunEvent, StopReason, ThinkingBlock, ThinkingRecord, ToolCall, ToolSpec, Usage } from './types.ts';
 import { estimateMessageTokens, estimateRequest, estimateTextTokens, prefixLength } from './tokens.ts';
-import { languageOf } from '../shared/language.ts';
+import { languageOf, ownerLanguageTag, systemFirstTag, systemLanguage } from '../shared/language.ts';
 import { providerText } from '../shared/messages/providers.ts';
 import { engineText, type EngineMessageKey } from '../shared/messages/engine.ts';
 import { openPendingIds } from '../tasks/pending-wake.ts';
@@ -374,6 +374,8 @@ interface AgentLink { parent: ToolContext; mode: PermissionMode }
 
 export class ChatEngine {
   readonly #d: ChatEngineDeps;
+  // この PC の言語（試験で差し替える）。考える役と調べる頼みが使う
+  systemLanguage: () => string = systemLanguage;
   #active = new Map<string, Active>();
   #byConversation = new Map<string, string>();
   #preempted = new Set<string>();
@@ -2141,7 +2143,7 @@ export class ChatEngine {
     // dynamic は実行のあいだ変わらない部分だけ（日付まで）。時刻・Checklist・裏のコマンドは tail へ（S1。dynamic が変わると後ろの履歴が全部書き直しになる）
     const now = d.now?.() ?? new Date();
     const fence = this.#fence(p.runId, p.conversationId);
-    const ownerTag = config.ui.explainLanguage === 'auto' ? product?.docLanguage : config.ui.explainLanguage;
+    const ownerTag = p.forbid instanceof ScoutAllow ? systemFirstTag(config, row, this.systemLanguage) : ownerLanguageTag(config, product?.docLanguage);
     const owner = p.kind === 'task' && !bare && ownerTag ? engineText(language, 'run.owner_language', { language: languageName(ownerTag) }) : '';
     const dynamic = [buildDynamic(config.timezone, language, now, mode, product, requirements), owner, deferred, mesh, p.runId ? fence.clean(summary) : summary].filter(Boolean).join('\n\n');
     // 開いているタスクの一覧（R-5）。Build は上の節が伝えるので入れない
