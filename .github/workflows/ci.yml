@@ -32,7 +32,7 @@ jobs:
   test:
     name: test (${{ matrix.shard }}/8)
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
