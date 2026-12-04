@@ -37,7 +37,8 @@ export interface StatementFacts {
   own?: Array<{ input: string; path?: string; write: boolean }>;
 }
 
-export type InnerSource = { text: string; shell: ShellKind } | null | undefined;
+// unsure: 中のコマンドの始まりが確かでない（読んだ位置から調べるが、別のコマンドが動きうる）
+export type InnerSource = { text: string; shell: ShellKind; unsure?: true } | null | undefined;
 
 const SAFE = /^[A-Za-z0-9_./:=@%+,~^-]+$/u;
 const PLACEHOLDER = '"$1"';
@@ -352,8 +353,9 @@ export function innerSource(program: string, words: readonly Word[], shell: Shel
   if (program === 'env') return envCommand(args, shell);
   if (['exec', 'time', 'setsid', 'nohup', 'command', 'unbuffer', 'chronic', 'winpty', '!', 'coproc', 'builtin'].includes(program) || (program === 'start' && !ps)) return prefixCommand(program, args, ps, shell);
   if (program === 'forfiles' || OPAQUE_LAUNCHERS.has(program)) return null;
-  // 旗と中のコマンドの頭に、変数（空なら消える・旗にもなる）や PowerShell 5.1 が読みと違う並びで渡す語（-P: と値が分かれる・'' が消える）があれば、中のコマンドの位置が分からない
-  const inside = (at: number | null): InnerSource => (at === null || args.slice(0, at + 1).some(w => w.dynamic || (ps && psMangled(w))) ? null : { text: joinWords(args.slice(at), ps), shell });
+  // 旗と中のコマンドの頭に、位置をずらしうる語（bash は引用符の外の変数〔空なら消え、空白で分かれる〕、PowerShell 5.1 は変数〔空なら消える〕と読みと違う並びで渡す語〔-P: と値が分かれる・'' が消える〕）があれば、始まりは確かでない
+  const shifts = (w: Word): boolean => (ps ? w.dynamic || psMangled(w) !== '' : w.dynamic && !w.quoted);
+  const inside = (at: number | null): InnerSource => (at === null ? null : { text: joinWords(args.slice(at), ps), shell, ...(args.slice(0, at + 1).some(shifts) ? { unsure: true as const } : {}) });
   if (program === 'strace') return inside(straceStart(args.map(w => w.text)));
   const agent = agentStart(program, args.map(w => w.text));
   if (agent !== undefined) return inside(agent);

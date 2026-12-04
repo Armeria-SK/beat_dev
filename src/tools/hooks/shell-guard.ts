@@ -817,8 +817,9 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
         return [];
       });
       if (wrapped && tails.length) wrapped = checkInner([...(opts.allow ?? []), ...tails]);
-      current.inner = wrapped?.statements.length && track.known ? wrapped.statements : null;
-      if (wrapped?.statements.length && !track.known) current.unknownInner = wrapped.statements;
+      // 始まりが確かでない中のコマンドは、作業フォルダが分からないときと同じに、push を落とさず中身の分からないものとして残す
+      current.inner = wrapped?.statements.length && track.known && !source?.unsure ? wrapped.statements : null;
+      if (wrapped?.statements.length && (!track.known || source?.unsure)) current.unknownInner = wrapped.statements;
     }
     statements.push(current);
     const hardSaid = (hit: HardHit | undefined): Said | undefined => hit && say('guard.hard_denied', { label: text(hit.key), cmd: hit.cmd });
@@ -877,6 +878,7 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
     }
     if (name === 'git' && !hard && !denied) for (const found of gitConfigCode(words.slice(1), language)) addCode({ key: found.key, text: found.reason });
     if (source !== undefined && !hard && !denied) {
+      if (source?.unsure) addCode(say('code.wrapped_unknown', { cmd: name }));
       const innerReasons = () => wrapped!.reasons.forEach((reason, i) => { if (!reasons.includes(reason)) { reasons.push(reason); reasonKeys.push(wrapped!.reasonKeys[i]!); } });
       if (!wrapped) {
         if (fetched) add('deny', say('guard.download_exec'));
