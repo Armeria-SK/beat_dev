@@ -213,7 +213,7 @@ function uploadOf(st: StatementFacts): Hit | undefined {
   if ((p === 'docker' || p === 'podman') && (sub === 'push' || (sub === 'image' && w[2] === 'push'))) return up(`${p} push`);
   if (p === 'hg' && (sub === 'push' || sub === 'email')) return up(`hg ${sub}`);
   if (p === 'svn' && ['commit', 'ci', 'import'].includes(sub)) return up(`svn ${sub}`);
-  if (p === 'openssl' && ['s_client', 'ocsp', 's_time'].includes(sub)) return hit('send', 'send.network_program', { cmd: `openssl ${sub}` });
+  if (p === 'openssl' && ['s_client', 'ocsp', 's_time', 'cmp', 's_server'].includes(sub)) return hit('send', 'send.network_program', { cmd: `openssl ${sub}` });
   if ((p === 'gpg' || p === 'gpg2') && w.slice(1).some(gpgKeyserver)) return hit('send', 'send.network_program', { cmd: p });
   if (modules.some(name => name === 'http.server' || name === 'simplehttpserver')) return hit('send', 'send.network_program', { cmd: 'python -m http.server' });
   if (p === 'certreq' && w.slice(1).some(a => a === '-post' || a === '/post')) return hit('send', 'send.network_program', { cmd: 'certreq -post' });

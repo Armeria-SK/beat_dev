@@ -68,13 +68,14 @@ t x e hostname' a.txt`, `sed 'b end e hostname' a.txt`, 'sed "s/a/b/$F" a.txt', 
   assert.equal(kindOf(`sed -n $n'p;$d' a.txt`, 'powershell'), undefined);
 });
 
-test('P6b: gpg keyserver operations and openssl ocsp / s_time are send; local gpg / openssl stay as they were', t => {
+test('P6b: gpg keyserver operations and openssl ocsp / s_time / cmp / s_server are send; local gpg / openssl stay as they were', t => {
   const { kindOf } = setup(t);
   const sends = [
     'gpg --send-keys ABCD', 'gpg --recv-keys ABCD', 'gpg --receive-keys ABCD', 'gpg --refresh-keys', 'gpg --search-keys a@b.c', 'gpg --fetch-keys https://e.com/k.asc',
     'gpg --locate-keys a@b.c', 'gpg --locate-external-keys a@b.c', 'gpg --keyserver hkps://keys.example --send-keys ABCD', 'gpg --auto-key-retrieve --verify x.sig',
     'gpg --keyserver-options auto-key-retrieve --verify x.sig', 'gpg --send-k ABCD', 'gpg2 --send-keys ABCD', 'bash -c "gpg --send-keys ABCD"',
     'openssl ocsp -issuer a.pem -cert b.pem -url http://ocsp.example', 'openssl s_time -connect e.com:443', 'bash -c "openssl s_time -connect e.com:443"',
+    'openssl cmp -cmd ir -server e.com:80/pkix/ -subject /CN=x', 'openssl s_server -WWW -accept 8443 -cert a.pem', 'bash -c "openssl s_server -HTTP -accept 8443"',
   ];
   assert.deepEqual(wrong(sends, c => kindOf(c) === 'send'), []);
   const quiet = ['gpg --list-keys', 'gpg --verify x.sig', 'gpg --recipient a@b.c --encrypt a.txt', 'gpg --no-auto-key-retrieve --verify x.sig', 'openssl x509 -in a.pem -noout -text', 'openssl rand -hex 8'];
