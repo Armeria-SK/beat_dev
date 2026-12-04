@@ -111,6 +111,9 @@ test('要件の聞き取りの文: ファイルを書くのは Build で、計�
     assert.doesNotMatch(git, /Start with this plan|\{build_button\}/u, 'git の製品の指示には、画面に出ない名前を書かない');
     assert.match(plain, /"Start with this plan" button in the Plan pane/u);
     assert.doesNotMatch(plain, /Build with this plan|\{build_button\}/u, 'git でない製品の指示には、画面に出ない名前を書かない');
+    assert.match(git, /"Approve changes and Build"/u, '承認待ちのときのボタンの名前も、省略せず本物のまま');
+    assert.match(plain, /"Approve changes and Start"/u);
+    assert.doesNotMatch(git + plain, /Approve changes and \.\.\.|\{approve_button\}/u);
     assert.match(git, /in English/u, '日本語で書くときも、ボタンの名前は画面と同じ英語のまま');
   }
   for (const text of [requirementsText(paths, 100_000), requirementsText(paths, 12_672)]) {

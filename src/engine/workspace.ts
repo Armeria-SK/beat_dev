@@ -43,6 +43,8 @@ export const PLAN_BUTTON = { git: 'Build with this plan', other: 'Start with thi
 
 export const planButton = (root: string): string => PLAN_BUTTON[gitFolder(root) ? 'git' : 'other'];
 
+const fillButtons = (text: string, root: string): string => text.replaceAll('{build_button}', planButton(root)).replaceAll('{approve_button}', gitFolder(root) ? 'Approve changes and Build' : 'Approve changes and Start');
+
 export function requirementsText(paths: AppPaths, available: number): string {
   return readIfExists(join(paths.templates, available < REQUIREMENTS_COMPACT_BELOW ? 'requirements.compact.md' : 'requirements.md')).replace(/\r\n/gu, '\n');
 }
@@ -56,7 +58,7 @@ export function runtimeRequirementsText(paths: AppPaths, root: string, channel: 
   const raw = readIfExists(join(paths.templates, 'requirements.runtime.md')).replace(/\r\n/gu, '\n');
   if (raw === '') return '';
   const chosen = raw.replace(/<!--(tools|text)-->\n([\s\S]*?)<!--\/\1-->\n?/gu, (_whole, name: string, body: string) => (name === channel ? body : ''));
-  const text = chosen.replaceAll('{build_button}', planButton(root)).trim();
+  const text = fillButtons(chosen, root).trim();
   return docLanguage ? `Owner-facing documents of this product (plan, acceptance items, deviation notes) are written in ${docLanguage}.\n\n${text}` : text;
 }
 
@@ -179,5 +181,5 @@ export function buildDynamic(timezone: string, language: Language = DEFAULT_LANG
   const text = DYNAMIC[language];
   const formatted = new Intl.DateTimeFormat(text.locale, { ...text.dateFormat, timeZone: timezone }).format(now);
   const planMemory = mode === 'plan' && product?.memory ? [text.planMemory[product.memory]] : [];
-  return [text.date(formatted, timezone), ...(product ? [text.product(product.name, product.root)] : []), ...(product?.worktree ? [text.worktree(product.worktree.branch, product.worktree.productRoot)] : []), ...(product?.docLanguage ? [text.docLanguage(product.docLanguage)] : []), text.reply, ...planMemory, ...(mode === 'plan' ? [product && requirements ? requirements.replaceAll('{build_button}', planButton(product.root)) : text.plan] : [])].join('\n');
+  return [text.date(formatted, timezone), ...(product ? [text.product(product.name, product.root)] : []), ...(product?.worktree ? [text.worktree(product.worktree.branch, product.worktree.productRoot)] : []), ...(product?.docLanguage ? [text.docLanguage(product.docLanguage)] : []), text.reply, ...planMemory, ...(mode === 'plan' ? [product && requirements ? fillButtons(requirements, product.root) : text.plan] : [])].join('\n');
 }
