@@ -78,7 +78,7 @@ export function TaskView({ id, revision, glance, now, views, onOpenPane, onBack 
   if (!shown) return failed ? <Notice tone="warn" icon="alert" title={t('ui.kanban.loadFailed')} action={{ label: t('ui.fail.retry'), run: () => void load() }} /> : null;
 
   const state = { status: shown.status, check_state: shown.check_state ?? null, updated_at: shown.updated_at, wait: glance?.wait };
-  const ops = taskViewOps(shown.status);
+  const ops = taskViewOps(shown.status, task?.sealed);
   const step = waitingStep({ status: shown.status, waiting_kind: shown.waiting_kind ?? null });
   const tab = picked ?? firstTab(shown.status);
   const act = async (op: TaskOp) => {

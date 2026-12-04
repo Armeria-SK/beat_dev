@@ -40,9 +40,9 @@ function maskedProposal(app: App, proposal: Proposal | null): Proposal | null {
 }
 
 // 読むだけの欄（結果の要約・待っている質問・提案の文）を伏せる。持ち主が画面で直して送り返す欄（title・body・next_action）は伏せない（伏せた印が保存されて本物を壊すため）
-export function maskedTaskView(app: App, task: Task): TaskView & { reject_reason?: string | null; worktree: TaskWorktree | null; prefix: Prefix | null } {
+export function maskedTaskView(app: App, task: Task): TaskView & { reject_reason?: string | null; worktree: TaskWorktree | null; prefix: Prefix | null; sealed: boolean } {
   const view = taskView(task, languageOf(app.config()));
-  const out = { ...view, result_summary: masked(app, view.result_summary), waiting_text: masked(app, view.waiting_text), proposal: maskedProposal(app, view.proposal), worktree: worktreeOf(app, task), prefix: prefixView(app, task) };
+  const out = { ...view, result_summary: masked(app, view.result_summary), waiting_text: masked(app, view.waiting_text), proposal: maskedProposal(app, view.proposal), sealed: app.tasks.isSealedBuild(task), worktree: worktreeOf(app, task), prefix: prefixView(app, task) };
   if (task.status !== 'cancelled' || task.cancelled_from !== 'inbox') return out;
   const reason = app.db.prepare(`SELECT content FROM task_events WHERE task_id = ?1 AND kind = 'reason'
     AND id > COALESCE((SELECT MAX(id) FROM task_events WHERE task_id = ?1 AND kind = 'uncancelled'), 0) ORDER BY id DESC LIMIT 1`).get(task.id) as { content: string | null } | undefined;

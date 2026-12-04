@@ -1294,7 +1294,7 @@ export class Worker {
     const files = this.#guardedFiles(guarded);
     const text = taskText(language, 'guarded.after_end', { status, files });
     this.#d.tasks.event(task.id, 'runtime_guarded', 'beat', text, runId);
-    this.#d.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.runtime_guarded_ended', { title: task.title, files }), body: text, link: task.project_id ? `#/questions/${task.project_id}` : '#/questions', dedupKey: `runtime-guarded:${task.id}:${runId}`, projectId: task.project_id });
+    this.#d.notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.runtime_guarded_ended', { title: task.title, files }), body: text, link: `#/tasks/${task.id}`, dedupKey: `runtime-guarded:${task.id}:${runId}`, projectId: task.project_id });
   }
 
   #followUpAnswers(taskId: string, runId: string): void {

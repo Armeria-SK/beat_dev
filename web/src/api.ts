@@ -254,6 +254,7 @@ export interface Task {
   items?: TaskItems;
   proposal?: Proposal | null;
   prefix?: PreFix | null;
+  sealed?: boolean;
 }
 export interface Proposal { kind: 'feature' | 'bug'; why: string; area: string[]; size: 'S' | 'M' | 'L'; goal: string | null; evidence: string | null; ledger: string | null }
 export interface PreFix { branch: string; base: string; checks: 'passed'; files: number; added: number; removed: number; diff: string[] }

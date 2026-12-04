@@ -152,12 +152,14 @@ test('plan-history: run-now and uncancel are refused (409 task.error.build_seale
   assert.deepEqual([retry.status, retry.body.code], [409, 'task.error.build_sealed']);
   assert.match(String(retry.body.message ?? retry.body.error), /earlier plan/u);
   assert.equal(s.app.tasks.get(failed.id)!.status, 'failed');
+  assert.equal((await s.json(`/api/tasks/${failed.id}`, 'GET')).body.task.sealed, true, 'the task view carries the sealed mark');
 
   await s.json(`/api/projects/${s.shop.id}/acceptance/edit`, 'POST', { baseVersion: 1, ops: [{ op: 'add', item: { result: 'For plan two', check: { kind: 'look' } } }] });
   const second = (await s.build()).body.task as { id: string };
   assert.equal((await s.json(`/api/tasks/${second.id}/cancel`, 'POST', {})).status, 200);
   const current = await s.json(`/api/tasks/${second.id}/uncancel`, 'POST', {});
   assert.equal(current.status, 200, 'the Build of the current plan is not sealed');
+  assert.equal((await s.json(`/api/tasks/${second.id}`, 'GET')).body.task.sealed, false);
   assert.equal((await s.json(`/api/tasks/${second.id}/cancel`, 'POST', {})).status, 200);
   await s.put('# Plan three');
   const restore = await s.json(`/api/tasks/${second.id}/uncancel`, 'POST', {});
