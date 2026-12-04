@@ -44,7 +44,8 @@ const DEPENDENCY_FOLDER = /(?:^|\/)node_modules(?:\/|$)/iu;
 
 const DEVICE_NAMES = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/iu;
 
-export type Expanded = { path: string } | { unresolved: string };
+// refuse: 名前を調べられないので、決まらないだけでなく止めるもの
+export type Expanded = { path: string } | { unresolved: string; refuse?: true };
 
 // Git Bash（msys）の /c/… は C:/… のこと（PowerShell では今のドライブの \c\…）。.. で /c の上に出るもの（/c/.. は Git の入れ物、/c/../d/x は D:\x）は決まらないので undefined
 export function drivePath(text: string, msys: boolean | undefined): string | undefined {
@@ -61,7 +62,7 @@ export const shellPath = (base: string, text: string, msys: boolean | undefined)
 
 export function expandPath(input: string, cwd: string, env: NodeJS.ProcessEnv = process.env, language: Language = DEFAULT_LANGUAGE, msys = false): Expanded {
   let p = drivePath(input.replace(/^["']|["']$/gu, ''), msys);
-  if (p === undefined) return { unresolved: guardText(language, 'scope.drive_dotdot') };
+  if (p === undefined) return { unresolved: guardText(language, 'scope.drive_dotdot'), refuse: true };
   // 展開や解決をする前に決める（* ? のワイルドカードの読み取りや resolve で、別の場所に化けないように）。調べる側 (placePath) が止める
   if (isRemotePath(p)) return { path: p.replaceAll('/', '\\') };
   if (/\$\(|`|<\(|>\(/u.test(p)) return { unresolved: guardText(language, 'scope.cmd_subst') };
