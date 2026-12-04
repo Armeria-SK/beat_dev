@@ -96,7 +96,11 @@ export function expandPath(input: string, cwd: string, env: NodeJS.ProcessEnv = 
     const parts = p.split(/[\\/]/u);
     const first = parts.findIndex(part => /[*?[\]{}]/u.test(part));
     if (parts.slice(first).some(part => part === '..')) return { unresolved: guardText(language, 'scope.glob_dotdot') };
-    p = parts.slice(0, first).join('/') || '.';
+    // 先頭の / の直後の * は根から。Git Bash の / は Git の入れ物なので、名前を調べられない
+    if (msys && first === 1 && parts[0] === '') return { unresolved: guardText(language, 'scope.drive_dotdot'), refuse: true };
+    p = parts.slice(0, first).join('/') || (first ? '/' : '.');
+    // D: だけは「D の今のフォルダ」なので、根にする
+    if (/^[A-Za-z]:$/u.test(p)) p += '/';
   }
   if (msys && aboveDrive(cwd, p)) return { unresolved: guardText(language, 'scope.drive_dotdot'), refuse: true };
   return { path: resolve(cwd, p) };

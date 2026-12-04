@@ -173,6 +173,9 @@ function runWildcard(tokens: Token[]): Wildcard {
 // secret: 当たったものの中の、秘密のパス（列挙しきれなくても、上限を超えた分まで探す）
 export interface Globbed { prefix: string; matches: string[]; complete: boolean; secret?: string }
 
+// 決まった頭の部分。空は根、D: だけは「D の今のフォルダ」になってしまうので D:\ にする
+const rootOf = (head: string): string => (/^[A-Za-z]:$/u.test(head) ? head + sep : head || sep);
+
 // 列挙しきれないときに、秘密のパスを探すために数える名前の上限
 const SCAN_CAP = 100_000;
 
@@ -183,7 +186,7 @@ export function expandGlob(pattern: string, dotfiles: boolean, secrets: SecretSc
   const first = pattern.split(/[\\/]/u);
   const prefixSegs: string[] = [];
   for (const seg of first) { if (WILD.test(seg)) break; prefixSegs.push(seg); }
-  const prefix = prefixSegs.join(sep) || sep;
+  const prefix = rootOf(prefixSegs.join(sep));
   if (!alternatives) return { prefix, matches: [], complete: false };
   const matches: string[] = [];
   let secret: string | undefined;
@@ -195,7 +198,7 @@ export function expandGlob(pattern: string, dotfiles: boolean, secrets: SecretSc
     const segs = alt.split(/[\\/]/u);
     const at = segs.findIndex(s => /[*?[]/u.test(s));
     if (at < 0) { if (exists(alt)) matches.push(alt); continue; }
-    let level = [segs.slice(0, at).join(sep) || sep];
+    let level = [rootOf(segs.slice(0, at).join(sep))];
     for (const [index, seg] of segs.slice(at).entries()) {
       if (seg === '**') return { prefix, matches, complete: false, ...found() };
       const next: string[] = [];
