@@ -245,6 +245,8 @@ export const EXPLAIN_KEYS = [
   'ui.check.listChanged',
   'ui.check.listChangedText',
   'ui.ev.timedOut',
+  'ui.ev.timedOutNoLimit',
+  'ui.ev.failedBefore',
   'ui.ev.notDone',
   'ui.pf.restoredUnder',
   'ui.newtask.needTitle',

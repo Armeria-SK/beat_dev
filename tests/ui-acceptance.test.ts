@@ -173,7 +173,15 @@ test('ui/acceptance (gate-timeout): 時間切れの証拠は「失敗」でな�
     assert.equal(itemDetails(item('A-1', { state: 'unverified', evidence: [timedOut] })).find(d => d.label === 'ui.acc.detail.evidence' && 'text' in d && /120 s limit/u.test(d.text)) !== undefined, true, '項目の詳しい欄にも出る');
     assert.deepEqual(evidenceLines([{ tool: 'shell_run', command: 'node slow.js', ok: false, output: 'boom', at: 1 }]), [{ text: 'node slow.js · failed', output: 'boom' }], '本当の失敗は今までどおり');
     assert.deepEqual(evidenceLines([{ tool: 'shell_run', command: 'node slow.js', ok: true, timedOut: true, seconds: 120, at: 1 }]), [{ text: 'node slow.js · stopped at the 120 s limit, could not be checked in time' }], '時間切れの印があれば「通った」とは出さない');
+    const noLimit = 'node slow.js · stopped at the time limit, could not be checked in time';
+    assert.deepEqual(evidenceLines([{ tool: 'shell_run', command: 'node slow.js', ok: true, timedOut: true, seconds: 'x', at: 1 }]), [{ text: noLimit }], '秒数が数でなくても「通った」とは出さない');
+    assert.deepEqual(evidenceLines([{ tool: 'shell_run', command: 'node slow.js', ok: false, timedOut: true, at: 1 }]), [{ text: noLimit }], '秒数が無くても「失敗」とは出さない');
+    const afterFailure = { ...timedOut, failedBefore: { output: '1 test failed', at: 0 } };
+    assert.deepEqual(evidenceLines([afterFailure]), [{ text: 'node slow.js · stopped at the 120 s limit, could not be checked in time · it failed earlier in this task', output: '1 test failed' }], '前の失敗とその出力が見える');
+    assert.deepEqual(evidenceLines([{ ...timedOut, failedBefore: { at: 0 } }]), [{ text: 'node slow.js · stopped at the 120 s limit, could not be checked in time · it failed earlier in this task' }], '出力が無い前の失敗');
     setExplainLanguage('ja');
+    assert.deepEqual(evidenceLines([afterFailure]), [{ text: 'node slow.js · 上限の 120 秒で止められ、時間内に確かめられませんでした · このタスクの中で、その前に失敗しています', output: '1 test failed' }]);
+    assert.deepEqual(evidenceLines([{ tool: 'shell_run', command: 'node slow.js', timedOut: true, at: 1 }]), [{ text: 'node slow.js · 上限の時間で止められ、時間内に確かめられませんでした' }]);
     assert.deepEqual(evidenceLines([timedOut]), [{ text: 'node slow.js · 上限の 120 秒で止められ、時間内に確かめられませんでした' }]);
   } finally {
     setExplainLanguage('en');
