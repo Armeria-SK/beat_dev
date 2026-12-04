@@ -11,6 +11,12 @@ import { tempDir } from './helpers.ts';
 // そこに仕込まれた core.fsmonitor などは、許可された `git status` で動く。git を、コードを動かせる項目を落とした設定だけで動かす
 
 const gitAvailable = spawnSync('git', ['--version']).status === 0;
+// Git for Windows の cmd\git.exe・bin\git.exe は包みで、子の PATH の前に自分の usr\bin（本物の gpg.exe がある）を足す。PATH に置いた偽の gpg で確かめる試験は、包みでない本物の git（mingw64\bin）で動かす
+const realGit = ((): string => {
+  const execPath = spawnSync('git', ['--exec-path'], { encoding: 'utf8' }).stdout?.trim();
+  const file = execPath ? join(execPath, '..', '..', 'bin', process.platform === 'win32' ? 'git.exe' : 'git') : '';
+  return file && existsSync(file) ? file : 'git';
+})();
 const slash = (p: string): string => p.replaceAll('\\', '/');
 
 const EVIL = `[user]
@@ -382,7 +388,7 @@ test('本物の git: リポジトリの設定の fsmonitor・フック・sshComm
     XDG_CONFIG_HOME: join(home, '.config'), ProgramData: join(root, 'programdata'),
   };
   for (const key of ['GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS', 'GIT_ASKPASS', 'SSH_ASKPASS']) delete baseEnv[key];
-  const git = (args: string[], env: Record<string, string>, input?: string) => spawnSync('git', args, { cwd: repo, env, encoding: 'utf8', timeout: 60_000, ...(input === undefined ? {} : { input }) });
+  const git = (args: string[], env: Record<string, string>, input?: string) => spawnSync(realGit, args, { cwd: repo, env, encoding: 'utf8', timeout: 60_000, ...(input === undefined ? {} : { input }) });
   assert.equal(git(['init', '-q'], baseEnv).status, 0);
   git(['config', 'core.fsmonitor', script('fsmonitor')], baseEnv);
   git(['config', 'core.sshCommand', script('ssh')], baseEnv);
@@ -435,7 +441,7 @@ test('本物の git: リポジトリの設定の log.showSignature は、git log
     GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@e', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@e', PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ''}`,
   };
   for (const key of ['GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS']) delete baseEnv[key];
-  const git = (args: string[], env: Record<string, string>, input?: string) => spawnSync('git', args, { cwd: repo, env, encoding: 'utf8', ...(input === undefined ? {} : { input }) });
+  const git = (args: string[], env: Record<string, string>, input?: string) => spawnSync(realGit, args, { cwd: repo, env, encoding: 'utf8', ...(input === undefined ? {} : { input }) });
   assert.equal(git(['init', '-q'], baseEnv).status, 0);
   // 署名つきに見える commit（gpgsig ヘッダ）を作る
   const tree = git(['write-tree'], baseEnv).stdout.trim();
