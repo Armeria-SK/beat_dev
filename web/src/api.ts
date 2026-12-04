@@ -170,7 +170,7 @@ export interface ModelView {
   // そのモデルで選べる考える深さ（無ければ選ばせない）
   efforts?: string[];
 }
-// 外の実行役（Claude Code・Codex）の 1 行。確かめは持ち主が押したときだけ起こす（check が null = まだ確かめていない）
+// 外の実行役（Claude Code・Codex）の 1 行。確かめは beat の起動のときと、持ち主が押したときに起こす（check が null = まだ確かめていない）
 export type RuntimeIssueCode = 'too_old' | 'sandbox_not_ready' | 'world_writable' | 'writable_scan_failed' | 'tools_unreviewed';
 export interface RuntimeIssue { code: RuntimeIssueCode; detail?: string }
 export interface RuntimeView {

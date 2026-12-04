@@ -101,7 +101,7 @@ export const engineJa = {
   'runtime.build_unsupported': "外の実行役「{id}」では、まだ Build を動かせません。Build は Claude Code か、API キーのモデルで動かしてください",
   'runtime.build_unwatched': "Build の前に製品のファイルの状態を取れなかったので（{state}）、実行役を起動しませんでした。これが無いと、実行役が変えたファイルを beat が見られません。製品のフォルダが、動く git のリポジトリか確かめてください",
   'runtime.build_unwatched_many': "製品に、追跡していない・変わったファイルが多すぎて、Build の前に状態を取れなかったので（{state}）、実行役を起動しませんでした。これが無いと、実行役が変えたファイルを beat が見られません。node_modules やビルドの出力などのフォルダを .gitignore に足すか、変更をコミットしてください",
-  'runtime.build_unwatched_other': "Build の前に製品のファイルの状態を時間内に取れなかったので（{state}）、実行役を起動しませんでした。これが無いと、実行役が変えたファイルを beat が見られません。タスクはあとでもう一度試します",
+  'runtime.build_unwatched_other': "Build の前に製品のファイルの状態を記録できなかったので（理由: {state}）、実行役を起動しませんでした。この記録が無いと、実行役が変えたファイルを beat が見分けられません。タスクはあとでもう一度試します",
   'runtime.build_worktree': "外の実行役「{id}」では、まだ別の作業コピーで Build を動かせないので、タスクは待ちます",
   'runtime.build_declined': "外の実行役が、1 回の Build の中で自分の道具を {count} 回使おうとしたので、beat はその回を止めました。Build では、実行役自身の道具は読むことだけに使い、書く・コマンドは beat の道具で行います",
   'runtime.tool_lost': "（結果が届きませんでした）",
