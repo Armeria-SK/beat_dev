@@ -384,7 +384,7 @@ test('終了するとき、待たせている発言は保存だけして残す�
   try {
     assert.deepEqual(second.conversations.messages(CONVERSATION).map(m => `${m.role}:${m.text}`), ['user:最初の発言', 'user:待たせた発言 1', 'user:待たせた発言 2'], '待たせていた発言が、送った順に残っている');
     assert.equal(second.runs.recent(10).length, 1, '終了のときに新しい実行は始めない');
-  } finally { second.close(); }
+  } finally { await second.shutdown(); }
 });
 
 // 止められたあとも、gate が開くまで終わらない台本（止めたあと、実行がまだ残っている状態を作る）

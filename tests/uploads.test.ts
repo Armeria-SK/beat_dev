@@ -56,7 +56,7 @@ async function setup(t: { after: (fn: () => void | Promise<void>) => void }, mod
   web.setOrigins([origin]);
   const events: RunEvent[] = [];
   app.bus.subscribe(e => events.push(e.event));
-  t.after(async () => { web.server.closeAllConnections(); await new Promise(r => web.server.close(r)); app.close(); });
+  t.after(async () => { web.server.closeAllConnections(); await new Promise(r => web.server.close(r)); await app.shutdown(); });
   const upload = async (name: string, body: Buffer, type = 'application/octet-stream') => {
     const res = await fetch(`${origin}/api/uploads?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { Origin: origin, 'Content-Type': type }, body: new Uint8Array(body) });
     return { status: res.status, body: await res.json() as any };

@@ -161,14 +161,14 @@ test('5-J1: 集計は日・実行・キー・種類・モデルごとの数と�
 });
 
 test('5-J1: /api/judge/stats がキーごとの数を返し、製品で絞れる', async t => {
-  const closing: Array<() => void> = [];
-  t.after(() => { for (const close of closing.splice(0)) close(); });
+  const closing: Array<() => unknown> = [];
+  t.after(async () => { for (const close of closing.splice(0)) await close(); });
   const root = tempDir(t);
   const paths = resolvePaths(root);
   mkdirSync(paths.workspace, { recursive: true });
   writeFileSync(paths.config, JSON.stringify(testConfig()));
   const app = new App({ paths, databasePath: join(root, 'beat.db'), log: () => undefined, workerTimers: false, adapterOverride: p => new FakeAdapter(p) });
-  closing.push(() => app.close());
+  closing.push(() => app.shutdown());
   const now = Date.now();
   recordJudgeCall(app.db, { runId: 'a', runKind: 'chat', projectId: 'shop01', tool: 'shell_run', reasonKeys: ['ask.curl'], askKinds: ['egress'], outcome: 'ask', spend: { ms: 5, inputTokens: 40 } }, now);
   recordJudgeCall(app.db, { runId: 'b', runKind: 'task', projectId: null, tool: 'web_fetch', reasonKeys: ['web.long_query'], askKinds: ['web'], outcome: 'allow', spend: { ms: 5 } }, now);

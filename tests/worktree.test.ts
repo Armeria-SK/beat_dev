@@ -997,7 +997,7 @@ test('worktree: App を起こすと見回りが消しかけの行を片づける
     assert.equal(app.worktrees.get(row.id)!.state, 'discarded');
     assert.equal(existsSync(row.path!), false);
     assert.equal(gitOk(s.product, 'rev-parse', '--verify', '-q', `refs/heads/${row.branch}`), false);
-  } finally { await app.close(); }
+  } finally { await app.shutdown(); }
 });
 
 // quiet-loss C2: upstream を付けた取り込み済みのブランチは git が upstream と比べて branch -d を断る。beat が取り込み済みと確かめ、先端が変わっていないときだけ、先端を渡した update-ref -d で消す

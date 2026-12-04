@@ -184,5 +184,5 @@ test('beat を立て直すと（同じ DB を新しい App が開くと）、前
     assert.ok(rows.filter(r => r.status === 'stale').every(r => r.reject_reason === 'beat was restarted, so the runtime that asked for this is gone'));
     assert.ok(second.logs.some(line => /Closed 1 request\(s\) of outside runtimes that were waiting/u.test(line)), second.logs.join('\n'));
     assert.equal(second.app.runtimeApprovals.size, 0);
-  } finally { second.app.close(); }
+  } finally { await second.app.shutdown(); }
 });

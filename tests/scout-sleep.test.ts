@@ -58,8 +58,7 @@ async function setup(t: { after: (fn: () => void) => void }, options: Options = 
     adapterOverride: p => { const adapter = adapters.get(p.id) ?? new FakeAdapter(p); adapters.set(p.id, adapter); return adapter; },
   });
   await app.status.probeAll(app.config());
-  let closed = false;
-  const close = () => { if (closed) return; closed = true; app.worker.stop(); app.engine.stopAll(); app.close(); };
+  const close = () => app.shutdown();
   t.after(close);
   // 実行の終わりのあとも git を使う後片づけが少し続くので、閉じたあとに、イベントループを止めずに待ちながら消す
   if (!options.dir) t.after(async () => { for (let i = 0; ; i += 1) { try { rmSync(dir, { recursive: true, force: true }); return; } catch (error) { if (i >= 50) throw error; await new Promise(resolve => setTimeout(resolve, 100)); } } });
@@ -201,7 +200,7 @@ test('scout sleep: when the areas left do not go down in 3 runs in a row, the sc
   assert.equal(view.state, 'asleep');
   assert.match(view.note ?? '', /ledger is not growing/u);
   const sleptAt = readSleep(s.app.kv, s.projectId)!.at;
-  s.close();
+  await s.close();
   const again = await setup(t, { dir, file: true });
   again.clock.now = s.clock.now + 10 * MIN;
   again.adapter().scripts.push(reply('after restart'));
@@ -209,7 +208,7 @@ test('scout sleep: when the areas left do not go down in 3 runs in a row, the sc
   assert.equal(again.scoutRows().length, 3, 'still asleep after a restart');
   assert.equal(readSleep(again.app.kv, again.projectId)?.at, sleptAt, 'the same sleep: the product is not even looked at again');
   assert.equal(again.app.worker.scoutView(again.projectId)?.state, 'asleep');
-  again.close();
+  await again.close();
 });
 
 test('scout deepen: with 10 open proposals the run deepens instead, once per proposal per commit; when none is left it sleeps', async t => {

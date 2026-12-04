@@ -62,7 +62,7 @@ async function setup(t: { after: (fn: () => void) => void }, edit?: (c: AppConfi
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, now: () => clock.now, workerTimers: timers, adapterOverride: p => (adapter = new FakeAdapter(p)) });
   await app.status.probeAll(app.config());
   t.after(() => { app.worker.stop(); app.engine.stopAll(); });
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const template = (origin: 'user' | 'self') => {
     const made = app.tasks.create({ title: `every minute (${origin})`, origin, actor: origin === 'user' ? 'user' : 'worker', cron: '* * * * *', timezone: 'UTC' });
     app.db.prepare("UPDATE tasks SET status = 'scheduled', run_at = ? WHERE id = ?").run(clock.now - 1000, made.id);

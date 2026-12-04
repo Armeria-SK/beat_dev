@@ -70,8 +70,7 @@ async function setup(t: { after: (fn: () => void) => void }, options: Options = 
     mcp: { server: 'fake', tool: 'write' }, execute: async () => ({ content: 'wrote' }),
   });
   await app.status.probeAll(app.config());
-  let closed = false;
-  const close = () => { if (closed) return; closed = true; app.worker.stop(); app.engine.stopAll(); app.close(); };
+  const close = () => app.shutdown();
   t.after(close);
   const root = join(dir, 'shop');
   let projectId = app.projects.list()[0]?.id;
@@ -607,7 +606,7 @@ test('scout: with a cloud model, runs stay within scout.cloudRunsPerHour (defaul
   assert.equal(await s.app.worker.tick(), 'ran');
   await s.app.worker.tick();
   assert.equal(s.scoutRows().length, 1);
-  s.close();
+  await s.close();
   const again = await setup(t, { scout: ['c'], dir, file: true });
   again.clock.now = s.clock.now + 10 * MIN;
   again.adapter('far').scripts.push(reply('two'));
@@ -616,7 +615,7 @@ test('scout: with a cloud model, runs stay within scout.cloudRunsPerHour (defaul
   again.clock.now = s.clock.now + 61 * MIN;
   assert.equal(await again.app.worker.tick(), 'ran');
   assert.equal(again.scoutRows().length, 2);
-  again.close();
+  await again.close();
   const zero = await setup(t, { scout: ['c'], edit: c => { c.scout = { cloudRunsPerHour: 0 }; } });
   zero.adapter('far').scripts.push(reply('none'));
   await zero.app.worker.tick();
@@ -656,7 +655,7 @@ test('scout: a rate limit or a billing error rests the scout until midnight, wit
     await s.app.worker.tick();
     assert.equal(s.scoutRows().length, 1, error.kind);
     assert.equal(s.count('notifications', "dedup_key LIKE 'scout-rest:%'"), 1);
-    s.close();
+    await s.close();
     const again = await setup(t, { scout: ['c'], dir, file: true, edit: c => { c.scout = { cloudRunsPerHour: 60 }; c.timezone = 'UTC'; } });
     again.clock.now = s.clock.now + 60 * MIN;
     again.adapter('far').scripts.push(reply('again'));
@@ -664,7 +663,7 @@ test('scout: a rate limit or a billing error rests the scout until midnight, wit
     assert.equal(again.scoutRows().length, 1, 'the rest survives a restart');
     again.clock.now = Date.parse('2026-11-18T00:00:01Z');
     assert.equal(await again.app.worker.tick(), 'ran');
-    again.close();
+    await again.close();
   }
 });
 

@@ -438,7 +438,19 @@ export class Worker {
     };
   }
 
-  async tick(): Promise<TickResult> {
+  // 動いている tick（始めた実行の終わりと、その後片付けまで）。beat を止めるとき、idle で終わりを待ってから DB を閉じる
+  readonly #ticks = new Set<Promise<TickResult>>();
+
+  tick(): Promise<TickResult> {
+    const ticking = this.#tick();
+    this.#ticks.add(ticking);
+    void ticking.catch(() => undefined).finally(() => this.#ticks.delete(ticking));
+    return ticking;
+  }
+
+  async idle(): Promise<void> { await Promise.allSettled([...this.#ticks]); }
+
+  async #tick(): Promise<TickResult> {
     const c = this.#d.config();
     if (this.#scoutRunning()) this.#whileScout(c);
     // 選ぶ部分は 1 本ずつ（#ticking）。実行を始めたら（await の前に）外して、枠が残っていれば次を選べるようにする

@@ -36,7 +36,7 @@ async function setup(t: { after: (fn: () => void) => void }, edit: (c: AppConfig
     adapterOverride: p => (adapter = new FakeAdapter(p)),
   });
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   await app.worker.tick();
   const chat = async (conversationId: string, text: string) => {
     adapter.scripts.push(reply('はい'));

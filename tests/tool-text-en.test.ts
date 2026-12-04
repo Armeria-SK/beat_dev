@@ -200,7 +200,7 @@ async function appFor(t: { after: (fn: () => void | Promise<void>) => void }) {
   config.memory.review = false;
   writeFileSync(paths.config, JSON.stringify(config));
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, workerTimers: false, adapterOverride: p => new FakeAdapter(p) });
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   const parsed = app.config();
   const policy = buildPolicy(parsed, paths);
   const ctx: ToolContext = {

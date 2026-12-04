@@ -362,6 +362,21 @@ test('6-2: 止まる時: shell_stop・会話をしまう・タスクが終わる
   assert.equal(s.app.background.get(otherJob)!.stoppedBy, 'system');
 });
 
+test('App.shutdown: 動いている実行と裏のコマンドを止め、終わりを記録してから DB を閉じる（close だけだと、実行の終わりが閉じた DB に書きに行く）', async t => {
+  const s = await setup(t);
+  const shop = await s.product('shop');
+  s.adapter().scripts = [reply('ok'), hang];
+  await s.send(uuid(1), { text: 'hi', projectId: shop.id });
+  const job = startedId(direct(s, { conversationId: uuid(1), projectId: shop.id }, shop.dir));
+  const sent = (await s.json(`/api/conversations/${uuid(1)}/messages`, 'POST', { text: 'wait' })).body.runId as string;
+  await waitFor(() => s.adapter().calls.length === 2, 'the hanging run called the model', 30_000);
+  const ended: string[] = [];
+  s.app.bus.subscribe(({ event }) => { if (event.type === 'run.end') ended.push(event.runId); });
+  await s.app.shutdown();
+  assert.deepEqual(ended, [sent], 'the run ended before the DB closed');
+  assert.equal(stateOf(s, job), 'stopped');
+});
+
 test('6-2: 会話を消すと止めてから記録のファイルも消す。よその会話の記録は残す', async t => {
   const s = await setup(t);
   const shop = await s.product('shop');

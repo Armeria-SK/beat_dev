@@ -175,10 +175,11 @@ export class ResearchRunner {
 
   waitFor(id: string): Promise<void> { return this.#live.get(id)?.done ?? Promise.resolve(); }
 
-  // App を閉じる前: 動いている記録を止め、閉じた DB に書きに行かないようにする（記録は次の起動の recover が閉じる）
-  close(): void {
+  // App を閉じる前: 動いている記録を止め、閉じた DB に書きに行かないようにする（記録は次の起動の recover が閉じる）。止めた記録が終わると返る
+  async close(): Promise<void> {
     this.#closed = true;
-    for (const id of [...this.#live.keys()]) this.#halt(id, 'cancelled');
+    const live = [...this.#live.keys()].map(id => this.#halt(id, 'cancelled')?.done);
+    await Promise.all(live);
   }
 
   // 守り 3（R-2s）: 持ち主の「この選択で計画へ」。確かめ → 1 つの取引（状態・選び・計画の会話への generated の発言・入れて設定するタスク）→ 同期で返事を始める。

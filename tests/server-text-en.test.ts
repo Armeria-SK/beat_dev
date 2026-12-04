@@ -62,7 +62,7 @@ async function startApp(t: { after: (fn: () => void | Promise<void>) => void }, 
     adapterOverride: provider => (adapter = new FakeAdapter(provider)),
   });
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   return { app, paths, adapter: () => adapter, clock };
 }
 

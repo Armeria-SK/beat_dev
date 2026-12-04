@@ -62,7 +62,7 @@ function rig(options: RigOptions = {}): Rig {
       calls.push('web');
       if (options.closeWebThrows) throw new Error('server was never listening');
     },
-    stopMcp: () => {
+    drain: () => {
       calls.push('mcp');
       if (options.stopMcpThrows) throw new Error('mcp manager is gone');
       return new Promise<void>(resolve => { finishMcp = resolve; });
@@ -72,7 +72,7 @@ function rig(options: RigOptions = {}): Rig {
       if (options.closeAppError !== undefined) throw new Error(options.closeAppError);
     },
     exit: code => { exits.push(code); },
-    mcpWaitMs: options.mcpWaitMs ?? 60_000,
+    drainWaitMs: options.mcpWaitMs ?? 60_000,
     secrets: secretsOf,
   });
   installProcessGuards({ proc, log, shutdown, secrets: secretsOf });

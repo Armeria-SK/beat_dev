@@ -83,7 +83,7 @@ async function startApp(t: { after: (fn: () => void | Promise<void>) => void }, 
   await app.status.probeAll(app.config());
   const events: RunEvent[] = [];
   app.bus.subscribe(e => events.push(e.event));
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   return { app, adapter: (id = 'fake') => adapters.get(id)!, clock, events };
 }
 

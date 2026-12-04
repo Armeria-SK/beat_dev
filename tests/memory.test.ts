@@ -98,7 +98,7 @@ async function app(t: { after: (fn: () => void) => void }) {
   await a.status.probeAll(a.config());
   const events: RunEvent[] = [];
   a.bus.subscribe(e => events.push(e.event));
-  t.after(() => a.close());
+  t.after(() => a.shutdown());
   const send = async (conversationId: string, text: string) => {
     const outcome = a.engine.send(conversationId, text);
     assert.ok(outcome.ok, JSON.stringify(outcome));

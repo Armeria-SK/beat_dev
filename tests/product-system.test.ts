@@ -35,7 +35,7 @@ async function setup(t: { after: (fn: () => void) => void }, edit: (c: AppConfig
   let adapter!: FakeAdapter;
   const app = new App({ paths, databasePath: ':memory:', log: () => undefined, workerTimers: false, adapterOverride: p => (adapter = new FakeAdapter(p)) });
   await app.status.probeAll(app.config());
-  t.after(() => app.close());
+  t.after(() => app.shutdown());
   writeFileSync(join(paths.workspace, 'SOUL.md'), 'SOUL-MARKER');
   writeFileSync(join(paths.workspace, 'USER.md'), 'USER-MARKER');
   app.memory.save({ book: 'user', content: 'MEMORY-MARKER likes tea', actor: 'beat' });

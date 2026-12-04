@@ -100,7 +100,7 @@ test('実行の記録（本物の提供元の窓口）: サーバーが本文に
       return new Response(JSON.stringify({ error: { message } }), { status: 400, headers: { 'content-type': 'application/json' } });
     };
     const app = new App({ paths, databasePath: ':memory:', log: () => undefined, workerTimers: false, env: { SVC_KEY: secret }, fetch: fetchStub });
-    t.after(() => app.close());
+    t.after(() => app.shutdown());
     await app.status.probeAll(app.config());
     const outcome = app.engine.send('c1', 'hi');
     assert.ok(outcome.ok);

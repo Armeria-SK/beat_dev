@@ -52,8 +52,8 @@ async function start(): Promise<void> {
   const shutdown = createShutdown({
     log,
     closeWeb: () => { web.close(); },
-    // 外の MCP サーバーの子のプロセスを閉じる（最大 5 秒待つ。2 回目の Ctrl+C はその待ちを飛ばす）
-    stopMcp: () => app.mcp.stop(),
+    // 動いている実行・裏のコマンド・外の MCP サーバーなどを止めて、終わるのを待ってから DB を閉じる（2 回目の Ctrl+C はその待ちを飛ばす）
+    drain: () => app.shutdown(),
     closeApp: () => { app.close(); },
     exit: code => process.exit(code),
     secrets: () => app.registry.secrets(),

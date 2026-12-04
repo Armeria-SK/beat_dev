@@ -377,6 +377,7 @@ export class ChatEngine {
   // この PC の言語（試験で差し替える）。考える役と調べる頼みが使う
   systemLanguage: () => string = systemLanguage;
   #active = new Map<string, Active>();
+  #closing = false;
   #byConversation = new Map<string, string>();
   #preempted = new Set<string>();
   // 会話の実行が止めたタスク（会話の実行が終わるとき、会話で進んだ分をこのタスクに引き継ぐ）
@@ -1074,6 +1075,13 @@ export class ChatEngine {
 
   stopAll(): void { for (const runId of this.#active.keys()) this.stop(runId); }
 
+  // beat を止める: 動いている実行を止めて、全部終わるまで待つ。このあとに始まった実行（待っていた発言の引き取りなど）も、始めたその場で止める
+  async close(): Promise<void> {
+    this.#closing = true;
+    this.stopAll();
+    while (this.#active.size) await Promise.all([...this.#active.values()].map(active => active.done));
+  }
+
   wait(runId: string): Promise<EngineResult> | undefined { return this.#active.get(runId)?.done; }
   get chatting(): boolean { return [...this.#active.values()].some(a => a.kind === 'chat'); }
   activeRuns(): Array<{ runId: string; conversationId: string; kind: RunKind; mode?: PermissionMode }> {
@@ -1180,6 +1188,7 @@ export class ChatEngine {
         try { this.onRunEnd?.({ runId, conversationId, kind }); } catch (error) { this.#d.log?.(`[ERROR] onRunEnd: ${(error as Error).message}`); }
       });
     this.#active.set(runId, { runId, conversationId, kind, ...(info.taskId !== undefined ? { taskId: info.taskId } : {}), providers: info.providers, primary: info.primary, controller, done });
+    if (this.#closing) this.stop(runId);
   }
 
   // 外の実行役（AR-7）。会話が実行役に結ばれているか、選んだモデルが実行役のモデルなら、提供元の鎖を通さず、実行役の道へ分ける。
