@@ -269,7 +269,7 @@ function TaskCardView({ card, now, index, first, busy, rejecting, focused, produ
     : task.status === 'cancelled' ? <span className="bt-tag">{t(task.cancelled_from === 'inbox' ? 'ui.kanban.rejected' : 'ui.kanban.cancelled')}</span> : undefined;
   const onPending = pendingWait(task);
   const source = sourceRoute(task);
-  const result = !source && (column === 'done' || column === 'failed') ? task.result_summary : null;
+  const result = !source && (column === 'done' || column === 'failed' || column === 'check') ? task.result_summary : null;
   const short = result ? plainLine(result, 120) : '';
   const body = column === 'proposed' ? (proposal ? firstSentences(proposal.why, pendingFix ? 1 : 2) : plainLine(task.body, 200)) : onPending ? '' : task.status === 'waiting' ? plainLine(task.waiting_text, 200) : column === 'failed' && source ? plainLine(task.result_summary, 120) : '';
   const timed = task.run_at !== null && task.run_at > now;
