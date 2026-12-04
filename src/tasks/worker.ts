@@ -118,7 +118,7 @@ export type ScoutView = { state: 'off' | 'idle' | 'thinking' | 'asleep' | 'resti
 export type ScoutAsk = { ok: true; view: ScoutView } | { ok: false; code: 'scout_off' | 'scout_no_provider' | 'scout_no_model' | 'scout_cloud_zero' | 'scout_resting' | 'scout_busy' };
 
 const NOT_SCOUT_RUN = `conversation_id NOT IN (SELECT conversation_id FROM tasks WHERE proposed_by = '${SCOUT_RUN}' AND conversation_id IS NOT NULL)`;
-const NOT_CREDIT_RUN = "error_kind IS NOT 'billing'";
+const NOT_CREDIT_RUN = "(error_kind IS NOT 'billing' OR tool_calls > 0)";
 
 interface TaskText {
   intro: string;
@@ -1467,7 +1467,7 @@ export class Worker {
       notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.runtime_limit', { runtime }), body: result.errorMessage, link: '#/settings', dedupKey: `runtime-limit:${runtime}` });
       return;
     }
-    if (result.errorKind === 'billing') {
+    if (result.errorKind === 'billing' && !(new Runs(this.#d.db).get(runId)?.tool_calls)) {
       const reason = taskText(language, 'reason.credit', { detail: result.errorMessage.split('\n')[0]!, delay: CREDIT_WAIT_MIN });
       const last = tasks.events(task.id).find(e => e.kind === 'requeued');
       tasks.setReady(task.id, { runAt: now + CREDIT_WAIT_MIN * 60_000, ...(last?.content === reason ? {} : { reason }) });

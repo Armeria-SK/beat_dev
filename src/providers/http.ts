@@ -46,8 +46,8 @@ const CONTEXT_PATTERNS = /context[ _-]?length|context window|maximum context|max
 
 // 実行の記録に残す相手の本文の上限。切り取る前に鍵を伏せる（切ったあとでは、境目をまたいだ鍵に一致しない）
 export const UPSTREAM_KEEP = 2000;
-// 提供元のアカウントのクレジット切れ・請求の断りの本文（斥候の休みの判定用に広く取る）。HTTP 400 を billing にするのは CREDIT_400 だけ
-export const CREDIT_ERROR = /credit balance|billing|insufficient_quota/iu;
+// 提供元のアカウントのクレジット切れ・請求の断りの本文（斥候の休みの判定用）。本文は依頼の中身を返すことがあるので「billing」の語だけでは当てない。HTTP 400 を billing にするのは CREDIT_400 だけ
+export const CREDIT_ERROR = /your credit balance is too low|insufficient_quota/iu;
 // Anthropic がクレジット切れを 400 で返すときの文。400 の本文は相手が依頼の中身をそのまま返すことがある（FastAPI など）ので、ここは狭く取る
 const CREDIT_400 = /^\s*your credit balance is too low/iu;
 const UPSTREAM_SHOWN = 200;

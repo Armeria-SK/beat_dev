@@ -668,6 +668,14 @@ test('scout: a rate limit or a billing error rests the scout until midnight, wit
   }
 });
 
+test('scout: a failure whose body only mentions "billing" (an echoed request) does not rest the scout until midnight', async t => {
+  const s = await setup(t, { scout: ['c'], edit: c => { c.scout = { cloudRunsPerHour: 60 }; c.timezone = 'UTC'; } });
+  s.adapter('far').scripts.push(fail(new ProviderError('provider_error', 'rejected', { retryable: false, upstream: '{"detail":"invalid field: please review the billing page of the shop"}' })));
+  await s.app.worker.tick();
+  assert.equal(s.scoutRows()[0]!.status, 'failed');
+  assert.equal(s.count('notifications', "dedup_key LIKE 'scout-rest:%'"), 0);
+});
+
 test('scout: a model that fails every time makes at most 3 scout rows in 10 minutes, and an unusable model makes none', async t => {
   const s = await setup(t);
   for (let i = 0; i < 40; i++) s.adapter().scripts.push(fail(new ProviderError('provider_error', 'broken', { retryable: false })));
