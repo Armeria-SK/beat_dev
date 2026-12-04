@@ -6,7 +6,7 @@ import type { AskKind } from '../types.ts';
 import { askKindOf } from './ask-kinds.ts';
 import { entryMatches, flagsNormalized, parseAllowEntry, restrictiveCommand } from './allow-entry.ts';
 import { classifyStatements, matchStatement, noRepo, type CdUse, type CopyUse, type MatchCtx, type PathRef, type Reason, type RepoInfo } from './allowlist.ts';
-import { codeFindings, gitConfigCode, unshownCodeOf } from './code-guard.ts';
+import { codeFindings, gitConfigCode, inShell, unshownCodeOf } from './code-guard.ts';
 import { gitGlobalOf, inlineCode, innerSource, joinWords, programOdd, type DeleteTarget, type StatementFacts } from './shell-facts.ts';
 import { isCdHead } from './allowlist-core.ts';
 import { gitSubcommand } from './allowlist-git.ts';
@@ -277,6 +277,8 @@ const SHELL_SINKS = new Set(['sh', 'bash', 'zsh', 'pwsh', 'powershell', 'iex', '
 const WRITE_KEYS: Record<ProtectedKind, GuardMessageKey> = { persona: 'guard.write_persona', skill: 'guard.write_skill', git: 'guard.write_git', instructions: 'guard.write_instructions' };
 const START_PROCESS_NAMES: ReadonlySet<string> = new Set(['start-process', 'saps', 'start']);
 const CWD_CMDS = new Set(['cd', 'pushd', 'set-location', 'sl', 'chdir']);
+// 分からない作業フォルダの代わり（NUL を含むので、本当のフォルダではありえない）
+const UNKNOWN_CWD = resolve('/\0cwd-unknown');
 
 function isCriticalTarget(abs: string, policy: ScopePolicy): boolean {
   const root = parsePath(abs).root;
@@ -452,25 +454,33 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
 
   // 今回だけにした理由を、より分かる文（ファイルのコードを動かします など）と、中身を見せるファイルで補う（判定は変えない）
   function explainWithCodeGuard(): void {
-    let cwd = initialCwd;
+    const note = (r: Said): void => { if (!reasons.includes(r.text)) { reasons.push(r.text); reasonKeys.push(r.key); } };
+    // undefined: cd の先が分からない（ワイルドカード・変数・cd -・popd など）。相対のスクリプトは、ありえないフォルダ UNKNOWN_CWD の下に読んで、見せられないものにする
+    let cwd: string | undefined = initialCwd;
     const segs = segments(command, { backticks: !windows });
     for (const [i, seg] of segs.entries()) {
       unshown ??= unshownCodeOf(seg, cwd);
-      for (const found of codeFindings(seg, { cwd, language, selfHosts, msys, ps: isPowerShell(shell), prev: seg.stdin === 'pipe' ? segs[i - 1] : undefined })) {
-        if (!reasons.includes(found.reason)) { reasons.push(found.reason); reasonKeys.push(found.key); }
-        for (const file of found.scripts) addScript(file);
+      const ctx = inShell(seg, { cwd: cwd ?? UNKNOWN_CWD, language, selfHosts, msys, ps: isPowerShell(shell), windows, prev: seg.stdin === 'pipe' ? segs[i - 1] : undefined });
+      for (const found of codeFindings(seg, ctx)) {
+        note({ text: found.reason, key: found.key });
+        for (const file of found.scripts) {
+          if (!isInside(UNKNOWN_CWD, file)) { addScript(file); continue; }
+          unshown ??= file.slice(UNKNOWN_CWD.length + 1);
+          limits = true;
+          note(say('list.cwd_unknown', { input: unshown }));
+        }
       }
-      if (CWD_CMDS.has(seg.cmd)) {
+      if (CWD_CMDS.has(seg.cmd) || seg.cmd === 'popd') {
         const target = seg.args.find(a => !a.startsWith('-'));
-        const e = target ? expandPath(target, cwd, process.env, language, msys) : undefined;
-        if (e && 'path' in e) cwd = e.path;
+        const e = target && !/[*?[\]{}]/u.test(target) ? expandPath(target, ctx.cwd, process.env, language, ctx.msys) : undefined;
+        cwd = e && 'path' in e && !isInside(UNKNOWN_CWD, e.path) ? e.path : undefined;
       }
     }
     for (const st of assignedStatements) {
       for (const seg of segments(joinWords(st.words, true))) {
         unshown ??= unshownCodeOf(seg, initialCwd);
-        for (const found of codeFindings(seg, { cwd: initialCwd, language, selfHosts, msys, ps: true })) {
-          if (!reasons.includes(found.reason)) { reasons.push(found.reason); reasonKeys.push(found.key); }
+        for (const found of codeFindings(seg, { cwd: initialCwd, language, selfHosts, msys, ps: true, windows })) {
+          note({ text: found.reason, key: found.key });
           for (const file of found.scripts) addScript(file);
         }
       }

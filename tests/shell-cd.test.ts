@@ -207,6 +207,25 @@ test('Git Bash: /proc/cygdrive/d/... and /proc/self/root/d/... are checked as D:
   for (const c of ['cat /proc/self/environ', 'echo x > /proc/self/root/etc/gitconfig', 'cat /proc/cygdrive']) assert.ok(gitBash(c).decision === 'deny' && gitBash(c).reasonKeys.includes('scope.drive_dotdot'), c);
 });
 
+// 確かめの札に見せるファイル: PowerShell から呼んだ bash -c の中は Git Bash の決まりで読む（/d/x は D:/x）。
+// cd の先が分からなければ（ワイルドカード・cd -・変数）、前のフォルダで相対のスクリプトを決めず、見せられないものにして、分からない理由を足す
+test('the files shown for a code ask: bash -c inside PowerShell reads /d/x as D:/x; after a cd with an unknown target a relative script is unknown, not read from the old folder', { skip: process.platform !== 'win32' }, t => {
+  const ws = realish(tempDir(t));
+  mkdirSync(join(ws, 'sub'));
+  for (const f of ['a.js', 'sub/a.js']) writeFileSync(join(ws, f), '1\n');
+  const run = (command: string, shell: 'bash' | 'powershell') => checkShellCommand(command, ws, { policy: { roots: [{ path: ws, mode: 'write' }], deny: [] }, outsideRoots: 'ask', shell, windows: true, gitIsolated: true });
+  const msys = `/${ws[0]!.toLowerCase()}${ws.replaceAll('\\', '/').slice(2)}`;
+  assert.deepEqual(run(`bash -c 'node ${msys}/a.js'`, 'powershell').scripts, [join(ws, 'a.js')]);
+  assert.deepEqual(run(`bash -c 'cd ${msys}/sub && node a.js'`, 'powershell').scripts, [join(ws, 'sub', 'a.js')]);
+  assert.deepEqual(run(`nohup bash -c 'node ${msys}/a.js'`, 'powershell').scripts, [join(ws, 'a.js')]);
+  assert.deepEqual(run('cd sub && node a.js', 'bash').scripts, [join(ws, 'sub', 'a.js')]);
+  for (const c of ['cd sub* && node a.js', 'cd - && node a.js', 'cd $X && node a.js']) {
+    const v = run(c, 'bash');
+    assert.deepEqual(v.scripts, [], c);
+    assert.ok(v.unshown !== undefined && v.reasonKeys.includes('list.cwd_unknown'), c);
+  }
+});
+
 test('git push の宛先の名前は、cd で動いた先のリポジトリの設定で調べる。いられるリポジトリのどれかに無い名前は今回だけ', t => {
   const f = fixture(t);
   mkdirSync(join(f.ws, 'rem'), { recursive: true });

@@ -12,6 +12,8 @@ export interface Segment {
   envAssign?: string[];
   // 標準入力の出どころ: 前のコマンドのパイプ・< のリダイレクト・ヒアドキュメントか here-string
   stdin?: 'pipe' | 'redirect' | 'heredoc';
+  // bash -c '…'・pwsh -c '…'・cmd /c '…' の中の語なら、その一番内側のシェル（パスの読み方が外と違いうる）
+  shell?: 'bash' | 'powershell' | 'cmd';
 }
 
 export function stripExeSuffix(basename: string): string {
@@ -261,13 +263,14 @@ function normalizeSegment(seg: string, depth: number, backticks: boolean, from: 
   if (depth >= 4) return [entry];
 
   let inner: string | null = null;
+  let shell: Segment['shell'];
   if (cmd === 'eval' || cmd === 'iex' || cmd === 'invoke-expression') inner = extractAfterFlag(seg, /\b(?:eval|iex|invoke-expression)\b/iu);
-  else if (POSIX_SHELLS.has(cmd) && entry.args.some(a => /^-\w*c\w*$/u.test(a))) inner = extractAfterFlag(seg, /(?:^|\s)-\w*c\w*(?=\s)/u);
-  else if (PWSH.has(cmd)) inner = extractAfterFlag(seg, /(?:^|\s)-(?:c|command)(?=\s)/iu);
-  else if (cmd === 'cmd') inner = extractAfterFlag(seg, /(?:^|\s)\/[ck](?=\s)/iu);
+  else if (POSIX_SHELLS.has(cmd) && entry.args.some(a => /^-\w*c\w*$/u.test(a))) [inner, shell] = [extractAfterFlag(seg, /(?:^|\s)-\w*c\w*(?=\s)/u), 'bash'];
+  else if (PWSH.has(cmd)) [inner, shell] = [extractAfterFlag(seg, /(?:^|\s)-(?:c|command)(?=\s)/iu), 'powershell'];
+  else if (cmd === 'cmd') [inner, shell] = [extractAfterFlag(seg, /(?:^|\s)\/[ck](?=\s)/iu), 'cmd'];
   return [
     entry,
-    ...(inner ? parseSegments(inner, depth + 1, backticks) : []),
+    ...(inner ? parseSegments(inner, depth + 1, backticks).map(s => (shell && !s.shell ? { ...s, shell } : s)) : []),
     ...braceBodies(seg).flatMap(body => parseSegments(body, depth + 1, backticks)),
   ];
 }

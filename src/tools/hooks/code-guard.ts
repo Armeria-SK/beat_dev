@@ -29,6 +29,7 @@ export interface CodeContext {
   msys?: boolean;
   // PowerShell の文（外のプログラムへ渡る並びが読んだ語と違いうる）
   ps?: boolean;
+  windows?: boolean;
   prev?: Segment | undefined;
   depth?: number;
 }
@@ -220,13 +221,14 @@ const PY_MODULE_FLAG = /^-[bBdEhiIOPqRsSuvVx]*m(.*)$/u;
 const PERL_FLAG = /^-[MmI]/u;
 const LOCAL_ONLY_MODULES = new Set(['pytest', 'unittest']);
 
-export function unshownCodeOf(seg: Segment, cwd: string): string | undefined {
+// cwd: undefined はフォルダが分からない（その名前のファイルがありうる）
+export function unshownCodeOf(seg: Segment, cwd: string | undefined): string | undefined {
   if (!INTERPRETER.test(seg.cmd)) return undefined;
   if (/^(?:python\d*(?:\.\d+)?|py|pypy\d*)$/u.test(seg.cmd)) {
     const at = seg.args.findIndex(a => PY_MODULE_FLAG.test(a));
     if (at < 0) return undefined;
     const module = PY_MODULE_FLAG.exec(seg.args[at]!)![1] || seg.args[at + 1] || '';
-    const local = [`${module}.py`, `${module}/__init__.py`].some(name => existsSync(join(cwd, name)));
+    const local = cwd === undefined || [`${module}.py`, `${module}/__init__.py`].some(name => existsSync(join(cwd, name)));
     return LOCAL_ONLY_MODULES.has(module) && !local ? undefined : `${seg.cmd} ${seg.args[at]}`;
   }
   const flag = seg.args.find(a => (seg.cmd === 'perl' ? PERL_FLAG : PRELOAD_FLAG).test(a));
@@ -532,7 +534,11 @@ export function gitConfigCode(a: readonly string[], language: Language): CodeFin
   return withC || writes ? [finding(language, 'code.git_config', { cmd: `git ${a.slice(0, 3).join(' ')}`.trim() }, false)] : [];
 }
 
-export function codeFindings(seg: Segment, ctx: CodeContext): CodeFinding[] {
+// bash -c '…' などの中の語は、そのシェルの決まりで読む（PowerShell から呼んだ Git Bash の /d/x は D:/x）
+export const inShell = (seg: Segment, ctx: CodeContext): CodeContext => (seg.shell ? { ...ctx, msys: ctx.windows === true && seg.shell === 'bash', ps: seg.shell === 'powershell' } : ctx);
+
+export function codeFindings(seg: Segment, outer: CodeContext): CodeFinding[] {
+  const ctx = inShell(seg, outer);
   const interpreter = interpreterFindings(seg, ctx);
   const fileCommand = interpreter.length ? [] : commandFileFindings(seg, ctx);
   const argFile = interpreter.length || fileCommand.length ? [] : argFileFindings(seg, ctx);
