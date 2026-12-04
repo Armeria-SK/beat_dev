@@ -14,7 +14,7 @@ const REFUSED = [
   'web.research_fetch_limit', 'web.research_search_limit', 'web.research_time', 'web.research_unseen', 'web.research_bang',
   'file.outside', 'file.root_write', 'file.root_read', 'file.root_sep', 'file.readonly', 'file.symlink',
   'wt.git_shared', 'wt.write_main', 'wt.push_beat', 'wt.main_path', 'wt.opaque', 'wt.git_env', 'wt.outside_path',
-  'fix.outside', 'fix.push', 'fix.network', 'fix.background',
+  'fix.outside', 'fix.push', 'fix.network', 'fix.background', 'fix.sed',
 ] as const;
 
 const OWNER = [

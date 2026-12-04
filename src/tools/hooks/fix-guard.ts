@@ -10,8 +10,9 @@ export const FIX_BACKGROUND = 'fix.background';
 export const FIX_PUSH = 'fix.push';
 export const FIX_NETWORK = 'fix.network';
 export const FIX_OUTSIDE = 'fix.outside';
+export const FIX_SED = 'fix.sed';
 
-export type FixKey = typeof FIX_BACKGROUND | typeof FIX_PUSH | typeof FIX_NETWORK | typeof FIX_OUTSIDE;
+export type FixKey = typeof FIX_BACKGROUND | typeof FIX_PUSH | typeof FIX_NETWORK | typeof FIX_OUTSIDE | typeof FIX_SED;
 
 export interface FixShellFacts {
   // 写しのフォルダ（実体のパス）と、この呼び出しの作業フォルダ
@@ -108,6 +109,8 @@ export function fixShellRefusal(f: FixShellFacts): FixRefusal | undefined {
   const shown = f.command.trim().slice(0, 200);
   const all = flatten(f.statements);
   if (f.background || f.reasonKeys.some(key => DETACHING.has(key)) || all.some(st => st.reasonKeys.some(key => DETACHING.has(key)))) return { key: FIX_BACKGROUND, detail: shown };
+  // sed がコマンドを動かしうる（inner が null）: 理由と書き直し方を示す
+  if (all.some(st => /^g?sed$/iu.test(st.program) && st.inner === null)) return { key: FIX_SED, detail: shown };
   if (f.reasonKeys.includes('code.launcher') || all.some(startsOutsideJob) || WMI_CREATE.test(f.command)) return { key: FIX_BACKGROUND, detail: shown };
   if (f.pushes > 0) return { key: FIX_PUSH, detail: shown };
   if (f.fetched || f.sends || f.askKinds.includes('egress') || all.some(reachesNetwork)) return { key: FIX_NETWORK, detail: shown };

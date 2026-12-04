@@ -142,31 +142,15 @@ export function sedScriptRuns(script: string): boolean {
 }
 
 type SedWord = Partial<Pick<Word, 'dynamic' | 'glob' | 'kind' | 'split' | 'loose'>> & { text: string; vars?: ReadonlyArray<readonly [number, number]> | undefined };
-// 変数の語の $NAME・${NAME} を \0 に置く。置けない展開（$( )・`・$1 など）が残れば null。
-// 字句解析が本物の展開の位置（vars）を残した語は、そこだけを置く（'$d' の $ は sed の字のまま読む）。位置の無い語は $ の形で見分ける
-const VARIABLE = /\$\{[^}]*\}|\$(?:env:)?[A-Za-z_][A-Za-z0-9_]*/u;
-const neutral = (w: SedWord): string | null => {
-  let text = w.text;
-  if (!w.vars) {
-    const out = text.split(VARIABLE).join('\0');
-    return /\$\(|`|\$[0-9@*#?!$-]/u.test(out) ? null : out;
-  }
-  for (const [s, e] of [...w.vars].reverse()) {
-    const name = text.slice(s, e);
-    if (s < 0 || VARIABLE.exec(name)?.[0] !== name) return null;
-    text = `${text.slice(0, s)}\0${text.slice(e)}`;
-  }
-  return text;
-};
-// 語の from から後ろ（-e… の値）。展開の位置もずらす
-const after = (w: SedWord, from: number): SedWord => ({ ...w, text: w.text.slice(from), vars: w.vars?.map(([s, e]) => [s - from, e - from] as const) });
+// 語の from から後ろ（-e… の値）
+const after = (w: SedWord, from: number): SedWord => ({ ...w, text: w.text.slice(from) });
 // 語の [from, to) で始まる展開があるか（旗の名前の位置の変数）。位置の無い語は $ の字で見分ける
 const expands = (w: SedWord, from: number, to: number): boolean => w.dynamic !== false && (w.vars ? w.vars.some(([s]) => s >= from && s < to) : w.text.slice(from, to).includes('$'));
 
 // ファイルの語が、展開で - から始まる語（GNU sed は場所を問わず旗と読む）になりうるか。先頭がワイルドカード・{・変数のもの
 const dashable = (w: SedWord): boolean => (w.glob === true || (w.dynamic ?? /[$`]/u.test(w.text))) && /^[*?[{$`]/u.test(w.text);
 
-// sed の呼び出しがコマンドを動かしうるか。-e の分は GNU と同じに改行でつないで読む。-f のスクリプト（ファイルの中身は読めない）と、置けない展開の残る変数の語は動かしうる扱い。
+// sed の呼び出しがコマンドを動かしうるか。-e の分は GNU と同じに改行でつないで読む。-f のスクリプト（ファイルの中身は読めない）と、変数・置換の入ったスクリプト（値しだいで旗や e になる）は動かしうる扱い。
 // -- より前のワイルドカード・{ , } の語（別の語に化け、GNU sed は後ろの -e… も旗と読む。ファイルの語は dashable のものだけ）・スクリプトの位置のワイルドカード・旗の名前の位置の変数・
 // PowerShell 5.1 が読みと違う並びで渡す語（'' が消える）も動かしうる扱い
 export function sedRuns(args: readonly SedWord[], ps = false): boolean {
@@ -206,6 +190,18 @@ export function sedRuns(args: readonly SedWord[], ps = false): boolean {
   const script = scripts.length ? undefined : first;
   if (script?.glob || args.slice(0, end).some(w => (w !== script && operands.includes(w) ? dashable(w) : w.glob === true))) return true;
   if (scripts.length === 0) { if (!first) return false; scripts.push(first); }
-  const texts = scripts.map(s => (s.dynamic === true ? neutral(s) : s.text));
-  return texts.some(t => t === null) || sedScriptRuns(texts.join('\n'));
+  return scripts.some(s => s.dynamic === true) || sedScriptRuns(scripts.map(s => s.text).join('\n'));
 }
+
+type PlainWord = { text: string; dynamic?: boolean; glob?: boolean };
+// find の始まり（-H・-L・-P・-D x・-O… のあと、式の最初の語の前。無ければ .）がすべて字のままか。そうなら出す名前には始まりが頭に付き、- で始まらない
+export function findStartsPlain(args: readonly PlainWord[]): boolean {
+  let i = 0;
+  while (/^-(?:[HLPD]|O\d*)$/u.test(args[i]?.text ?? '')) i += args[i]!.text === '-D' ? 2 : 1;
+  for (; i < args.length && !/^[-(!]/u.test(args[i]!.text); i++) if (args[i]!.dynamic || args[i]!.glob) return false;
+  return true;
+}
+// パイプの前の find -print0 から、ファイルを読まない xargs -0 が受け取る名前（始まりがすべて字のままなら - で始まらない）
+export const findNulNames = (find: readonly PlainWord[], xargs: readonly PlainWord[]): boolean => find[0]?.text === 'find' && findStartsPlain(find.slice(1))
+  && find.some(w => w.text === '-print0') && !find.some(w => /^-(?:f?printf?|f?ls|exec(?:dir)?|ok(?:dir)?|fprint0)$/u.test(w.text))
+  && xargs.some(w => /^(?:-0|--null)$/u.test(w.text)) && !xargs.some(w => /^(?:-a|--arg-file)/u.test(w.text));

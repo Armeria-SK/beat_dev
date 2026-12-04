@@ -7,6 +7,7 @@ import { outboundOf, pushesOf, type OutboundEnv } from '../src/tools/hooks/outbo
 import { codeFindings } from '../src/tools/hooks/code-guard.ts';
 import { segments } from '../src/tools/hooks/parse-cmd.ts';
 import { sedRuns, straceStart } from '../src/tools/hooks/launch-wrappers.ts';
+import { fixShellRefusal } from '../src/tools/hooks/fix-guard.ts';
 import { worktreeGitRefusal } from '../src/tools/hooks/worktree-git.ts';
 import { guardRowOf, routeOf, type GuardModules } from './helpers/guard-route.ts';
 import { tempDir } from './helpers.ts';
@@ -87,17 +88,18 @@ test('P6b: GNU sed e (command and s///e flag) is send, in bash -c and bare; sed 
     `sed ':x
 t x e hostname' a.txt`, `sed 'b end e hostname' a.txt`, 'sed "s/a/b/$F" a.txt', 'sed -e "1p" -e "$P" a.txt', 'sed "s/a/$(id)/" a.txt', 'sed "${N}e" a.txt',
     `sed "s/a/$X/;"'$e id' a.txt`, `sed -e"s/a/$X/;"'$e id' a.txt`,
+    'sed -n "${N}p" a.txt', 'sed -i "s/a/$X/" a.txt', 'sed -i "s/version = .*/version = ${V}/" a.txt', `sed "s/a/$X/;"'$d' a.txt`, `sed "s/a/$X/;\\$d" a.txt`,
+    'read -r N < a.txt; sed -n "${N}p" a.txt',
   ];
   assert.deepEqual(wrong(sends, c => kindOf(c) === 'send'), []);
   const quiet = [
     `sed 's/a/b/' a.txt`, `sed -n '/e/p' a.txt`, `sed -i 's/e/E/g' a.txt`, `sed -i.bak -e 's/x/y/' a.txt`, `sed '1i hello; e not run' a.txt`, `sed '$a\\\nend; e no' a.txt`,
     `sed 'y/abc/efg/' a.txt`, `sed -e '/x/w out.txt; e no' a.txt`, `sed -E 's/(e+)/[\\1]/g' a.txt`, `sed '\\,e,d' a.txt`, `bash -c "sed 's/e/f/' a.txt"`,
-    'sed -n "${N}p" a.txt', 'sed -i "s/a/$X/" a.txt', 'sed -i "s/version = .*/version = ${V}/" a.txt', `sed -e 'a\\' -e 'e is appended text' a.txt`, `sed ':a p' a.txt`, `sed -n '/x/b end p' a.txt`,
-    `sed "s/a/$X/;"'$d' a.txt`, `sed "s/a/$X/;\\$d" a.txt`,
+    `sed -e 'a\\' -e 'e is appended text' a.txt`, `sed ':a p' a.txt`, `sed -n '/x/b end p' a.txt`, `sed -n '$p' a.txt`,
   ];
   assert.deepEqual(wrong(quiet, c => kindOf(c) === undefined), []);
   assert.equal(kindOf(`sed $x'$e id' a.txt`, 'powershell'), 'send');
-  assert.equal(kindOf(`sed -n $n'p;$d' a.txt`, 'powershell'), undefined);
+  assert.equal(kindOf(`sed -n $n'p;$d' a.txt`, 'powershell'), 'send');
 });
 
 test('P6b: gpg keyserver operations and openssl ocsp / s_time / cmp / s_server are send; local gpg / openssl stay as they were', t => {
@@ -132,7 +134,8 @@ test('P6b review: sed with a variable in option position, a glob or brace word, 
   const bash = ['sed -$X a.txt', 'sed -n$X a.txt', 'sed --expression$X=1e a.txt', 'sed {b,-e1e} a.txt', `sed 's/a/b/' *.txt`, `sed -- {'1e id',x} a.txt`];
   assert.deepEqual(wrong(bash, c => kindOf(c) === 'send'), []);
   assert.equal(kindOf(`sed '' '1e id' a.txt`, 'powershell'), 'send');
-  assert.deepEqual(wrong([`sed -e"s/a/$X/" a.txt`, `sed --expression="s/a/$X/" a.txt`, `sed '' a.txt`], c => kindOf(c) === undefined), []);
+  assert.deepEqual(wrong([`sed -e"s/a/$X/" a.txt`, `sed --expression="s/a/$X/" a.txt`], c => kindOf(c) === 'send'), []);
+  assert.equal(kindOf(`sed '' a.txt`), undefined);
   assert.equal(kindOf(`sed 's/a/b/' a.txt`, 'powershell'), undefined);
   const keys = (c: string, ps = false): string[] => segments(c).flatMap(seg => codeFindings(seg, { language: 'en', cwd: process.cwd(), selfHosts: [], ps }).map(f => f.key));
   for (const c of ['sed -$X a.txt', 'sed --expression$X=1e a.txt', 'sed {b,-e1e} a.txt']) assert.ok(keys(c).includes('code.launcher'), c);
@@ -145,13 +148,39 @@ test('P6b review: sed with a variable in option position, a glob or brace word, 
 test('re-review: a sed file word counts as running code only when it can expand to a word starting with -; src/*.md, ./*.md and -- *.md do not', t => {
   const { kindOf } = setup(t);
   const runs = [`sed -i 's/a/b/' *.md`, `sed -n p "$F" a.txt`, `for f in *.md; do sed -n p "$f" a.txt; done`, `ls *.md | xargs sed -n p`, `git ls-files | xargs sed -i 's/a/b/'`,
-    `sed s/a*/b/ a.txt`, `sed -e s/a/b/ "$F"`, 'sed {b,-e1e} a.txt', `sed -i 's/a/b/' {-e1e,x}`, `sed -- *.sed a.txt`, `sed -n p $F`];
+    `sed s/a*/b/ a.txt`, `sed -e s/a/b/ "$F"`, 'sed {b,-e1e} a.txt', `sed -i 's/a/b/' {-e1e,x}`, `sed -- *.sed a.txt`, `sed -n p $F`, 'sed -n "${N}p" a.txt'];
   assert.deepEqual(wrong(runs, c => kindOf(c) === 'send'), []);
-  const plain = [`sed -i -e 's/a/b/' -- *.md`, `sed -i 's/a/b/' ./*.md`, `sed -i 's/a/b/' src/*.md`, `sed -i 's/a/b/' ~/x/*.md`, `sed -i 's/a/b/' src/{a,b}.md`, `sed -i 's/a/b/' -- "$F"`, 'sed -n "${N}p" a.txt'];
+  const plain = [`sed -i -e 's/a/b/' -- *.md`, `sed -i 's/a/b/' ./*.md`, `sed -i 's/a/b/' src/*.md`, `sed -i 's/a/b/' ~/x/*.md`, `sed -i 's/a/b/' src/{a,b}.md`, `sed -i 's/a/b/' -- "$F"`];
   assert.deepEqual(wrong(plain, c => kindOf(c) === undefined), []);
   const keys = (c: string): string[] => segments(c).flatMap(seg => codeFindings(seg, { language: 'en', cwd: process.cwd(), selfHosts: [] }).map(f => f.key));
   assert.deepEqual(wrong([`sed -i 's/a/b/' *.md`, `sed -n p "$F" a.txt`, 'xargs sed -n p'], c => keys(c).includes('code.launcher')), []);
   assert.deepEqual(wrong([`sed -i -e 's/a/b/' -- *.md`, `sed -i 's/a/b/' src/*.md`, `sed '$d' a.txt`, `sed -n p '$F'`], c => !keys(c).includes('code.launcher')), []);
+});
+
+// 最後の審査: 引用符の中でも "$@"・"$*"・"${a[@]}" は、空なら語ごと消えて位置をずらす。find の出す名前（始まりがすべて字のまま）は始まりが頭に付くので - で始まらない。
+// 直す実行で sed を断るときは、理由と ./*.md・-- *.md を示す
+test('final review: quoted "$@" shifts a wrapper start; names from find with literal start points do not count for sed; a fix run explains the sed refusal', t => {
+  const { dir, kindOf } = setup(t);
+  const MODS = { checkShellCommand, pushesOf, outboundOf } as unknown as GuardModules;
+  const row = (c: string) => guardRowOf(MODS, c, 'bash', dir, { roots: [{ path: dir, mode: 'write' }], deny: [] });
+  for (const v of ['"$@"', '"$*"']) {
+    for (const c of [`strace -o ${v} x git push origin main`, `strace -o ${v} x rm -rf ~`]) assert.ok(row(c).outbound === 'send' && row(c).reasonKeys.includes('code.wrapped_unknown'), c);
+  }
+  assert.equal(routeOf(row('strace -o "${a[@]}" x git push origin main'), { judgeOff: false }), 'refused');
+  assert.ok(!row('strace -o "$O" x ls').reasonKeys.includes('code.wrapped_unknown'));
+  const keys = (c: string): string[] => segments(c).flatMap((seg, i, all) => codeFindings(seg, { language: 'en', cwd: dir, selfHosts: [], prev: seg.stdin === 'pipe' ? all[i - 1] : undefined }).map(f => f.key));
+  const found = [`find . -name '*.md' -exec sed -i 's/a/b/' {} +`, `find src -name '*.md' -exec sed -n p {} \;`, `find . -name '*.md' -print0 | xargs -0 sed -i 's/a/b/'`, `find -L src lib -type f -print0 | xargs -0 -r sed -n p`];
+  assert.deepEqual(wrong(found, c => kindOf(c) === undefined && !keys(c).includes('code.launcher')), []);
+  const names = [`git ls-files | xargs sed -i 's/a/b/'`, `ls *.md | xargs sed -n p`, `find . -name '*.md' | xargs sed -n p`, `find "$D" -exec sed -n p {} +`, `find * -exec sed -n p {} +`,
+    `find . -printf '%f\\0' | xargs -0 sed -n p`, `find . -print0 | xargs -0 -a list sed -n p`,
+    `{ echo x; find . -print0; } | xargs -0 sed -n p`];
+  assert.deepEqual(wrong(names, c => kindOf(c) === 'send' && keys(c).includes('code.launcher')), []);
+  const fix = (command: string) => {
+    const v = checkShellCommand(command, dir, { policy: { roots: [{ path: dir, mode: 'write' }], deny: [] }, outsideRoots: 'ask', shell: 'bash', windows: false });
+    return fixShellRefusal({ copy: dir, cwd: dir, command, background: false, statements: v.statements, paths: v.paths, writes: v.writes, reasonKeys: v.reasonKeys, askKinds: v.askKinds, fetched: false, pushes: 0, sends: kindOf(command) === 'send' });
+  };
+  for (const c of [`sed -i 's/a/b/' *.md`, `sed -n "$X" a.txt`]) assert.equal(fix(c)?.key, 'fix.sed', c);
+  assert.equal(fix(`sed -i 's/a/b/' ./*.md`), undefined);
 });
 
 test('P6b: straceStart and sedRuns', () => {
@@ -164,12 +193,14 @@ test('P6b: straceStart and sedRuns', () => {
   assert.equal(sedRuns([{ text: '-i' }, { text: '1e x' }]), true);
 });
 
-test('P6b review: sed with a variable inside a literal script is not wt.opaque in a worktree task; a variable-only script still is', t => {
+// 最後の審査: スクリプトの中の変数も、値しだいで旗（N='-e1e …' の "${N}p"）やコマンド（X='b/;1e …' の s/a/$X/）になるので wt.opaque
+test('P6b review: sed with a variable anywhere in its script is wt.opaque in a worktree task', t => {
   const ws = realish(tempDir(t));
   const policy: ScopePolicy = { roots: [{ path: ws, mode: 'write' }], deny: [] };
   const refusal = (command: string) => worktreeGitRefusal(checkShellCommand(command, ws, { policy, outsideRoots: 'ask', shell: 'bash', windows: false }).statements,
     { worktree: ws, productRoot: `${ws}-main`, cwd: ws, command, remotes: () => ['origin'], sharedConfig: () => '' });
-  assert.equal(refusal('sed -n "${N}p" a.txt')?.key, undefined);
-  assert.equal(refusal('sed -i "s/a/$X/" a.txt')?.key, undefined);
+  assert.equal(refusal('sed -n "${N}p" a.txt')?.key, 'wt.opaque');
+  assert.equal(refusal('sed -i "s/a/$X/" a.txt')?.key, 'wt.opaque');
+  assert.equal(refusal(`sed -n '$p' a.txt`)?.key, undefined);
   assert.equal(refusal('sed "$S" a.txt')?.key, 'wt.opaque');
 });

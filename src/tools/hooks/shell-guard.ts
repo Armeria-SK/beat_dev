@@ -818,7 +818,9 @@ export function checkShellCommand(command: string, initialCwd: string, opts: She
       stdin, shapes: [...st.shapes], reasonKeys: result.reasons.map(r => r.id ?? r.key),
       deletes: result.deletes, targets: [], writes: [], piped: st.pipedIn || st.pipedOut, redirected: st.redirects.length > 0, cwd: track.known && track.now.length === 1 ? here : null, cwds: [...track.now], own: [], shell, msys,
     };
-    const source = name ? innerSource(name, st.words, shell, stdin) : undefined;
+    // パイプで直前から流れてくる文（bash の字句解析は upstream を付けないので、すぐ前の | で終わる文）
+    const up = st.upstream ?? (st.pipedIn ? classified.statements[index - 1] : undefined);
+    const source = name ? innerSource(name, st.words, shell, stdin, up?.pipedOut ? up.words : undefined) : undefined;
     const matchedEntries = allowEntries.filter(entry => entryMatches(entry, st.words, windows));
     const allowedByConfig = matchedEntries.length > 0;
     const depth = opts.depth ?? 0;
