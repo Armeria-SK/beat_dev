@@ -84,7 +84,7 @@ export async function checkToolchain(names: readonly string[] = TOOLCHAIN, optio
     const alias = platform === 'win32' && (storeAlias(file, readlink) || realAlias(file, realpath));
     const stub: ToolCheck = { name, state: 'alias', path: file, version: null };
     if (alias && !name.startsWith('python')) return stub;
-    if (platform === 'win32' && !/\.(?:exe|com)$/iu.test(file)) return { name, state: 'found', path: file, version: null };
+    if (platform === 'win32' && !/\.(?:exe|com)$/iu.test(file)) return alias ? stub : { name, state: 'found', path: file, version: null };
     try {
       const out = await run(file, VERSION_ARGS.get(name) ?? ['--version'], { timeout: VERSION_TIMEOUT_MS, shell: false, windowsHide: true, cwd: homedir(), env: { ...env, GOTOOLCHAIN: 'local' } });
       const version = out.split(/\r?\n/u).map(line => line.trim()).find(Boolean)?.slice(0, 200) ?? null;

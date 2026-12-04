@@ -115,7 +115,7 @@ test('実行役向けの計画モードの指示: Claude Code 向けは MCP の�
   assert.match(text, /<beat-acceptance-change>/u);
   assert.doesNotMatch(text, /mcp__beat__/u);
   for (const body of [tools, text]) {
-    assert.doesNotMatch(body, /<!--|\{build_button\}|ask_owner/u, 'no marker, no unreplaced name, no tool the runtime does not have');
+    assert.doesNotMatch(body, /<!--|\{build_button\}|\{approve_button\}|ask_owner/u, 'no marker, no unreplaced name, no tool the runtime does not have');
     assert.match(body, /^# Plan mode/u);
     assert.match(body, new RegExp(`"${PLAN_BUTTON.git}"`, 'u'));
   }

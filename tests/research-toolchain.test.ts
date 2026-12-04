@@ -141,15 +141,15 @@ test('PC の道具の確かめ: リンクを 8 段までたどり（相対の先
 
 test('PC の道具の確かめ: 動かす前に本当のパス（realpath）を見て、WindowsApps の下か、見られないときは alias とする（python 以外は動かさない）', async t => {
   const dir = tempDir(t);
-  for (const name of ['python', 'ruby', 'go']) writeFileSync(join(dir, `${name}.exe`), '');
+  for (const name of ['python', 'ruby', 'php', 'go']) writeFileSync(join(dir, `${name}.exe`), '');
   const apps = ['C:', 'Program Files', 'WindowsApps', 'Pkg_1.0_x64__abc', 'python.exe'].join(BS);
   const { calls, run } = spy();
   const realpath = (file: string): string => {
-    if (file.endsWith('python.exe')) return apps;
+    if (file.endsWith('python.exe') || file.endsWith('php.exe')) return apps;
     if (file.endsWith('ruby.exe')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
     return file;
   };
-  const result = await checkToolchain(['python', 'ruby', 'go'], { platform: 'win32', env: { PATH: dir, PATHEXT: '.EXE' }, run, readlink: () => null, realpath });
-  assert.deepEqual(result.map(r => [r.name, r.state]), [['python', 'alias'], ['ruby', 'alias'], ['go', 'installed']]);
+  const result = await checkToolchain(['python', 'ruby', 'php', 'go'], { platform: 'win32', env: { PATH: dir, PATHEXT: '.EXE' }, run, readlink: () => null, realpath });
+  assert.deepEqual(result.map(r => [r.name, r.state]), [['python', 'alias'], ['ruby', 'alias'], ['php', 'alias'], ['go', 'installed']]);
   assert.deepEqual(calls.map(c => c.file), [join(dir, 'python.exe'), join(dir, 'go.exe')]);
 });

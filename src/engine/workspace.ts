@@ -43,7 +43,12 @@ export const PLAN_BUTTON = { git: 'Build with this plan', other: 'Start with thi
 
 export const planButton = (root: string): string => PLAN_BUTTON[gitFolder(root) ? 'git' : 'other'];
 
-const fillButtons = (text: string, root: string): string => text.replaceAll('{build_button}', planButton(root)).replaceAll('{approve_button}', gitFolder(root) ? 'Approve changes and Build' : 'Approve changes and Start');
+export const APPROVE_BUTTON = { git: 'Approve changes and Build', other: 'Approve changes and Start' } as const;
+
+function fillButtons(text: string, root: string): string {
+  const k = gitFolder(root) ? 'git' : 'other';
+  return text.replaceAll('{build_button}', PLAN_BUTTON[k]).replaceAll('{approve_button}', APPROVE_BUTTON[k]);
+}
 
 export function requirementsText(paths: AppPaths, available: number): string {
   return readIfExists(join(paths.templates, available < REQUIREMENTS_COMPACT_BELOW ? 'requirements.compact.md' : 'requirements.md')).replace(/\r\n/gu, '\n');
