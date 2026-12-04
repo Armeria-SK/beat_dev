@@ -106,6 +106,9 @@ test('A-14 ホスト: domain: はサブドメインも、domain:= はそのホ�
   assert.equal(decideByRules(set, { tool: 'browser_act', hosts: ['badexample.com'] }, ENV), undefined);
   assert.equal(decideByRules(set, { tool: 'web_fetch', hosts: ['docs.example.org'] }, ENV)?.list, 'allow');
   assert.equal(decideByRules(set, { tool: 'web_fetch', hosts: ['api.docs.example.org'] }, ENV), undefined);
+  const ask = compileRules({ ask: ['browser_act(domain:=asked.example.net)', 'WebFetch(domain:example.org)'] });
+  for (const host of ['asked.example.net.', 'asked.example.net..', 'ASKED.example.net...']) assert.equal(decideByRules(ask, { tool: 'browser_act', hosts: [host] }, ENV)?.list, 'ask', host);
+  assert.equal(decideByRules(ask, { tool: 'web_fetch', hosts: ['docs.example.org..'] }, ENV)?.list, 'ask');
 });
 
 // ── 項目 2: deny は、git の大域の旗がどこに挟まっていても勝つ。あとの deny-all が、読めないコマンドの ask に負けない ──

@@ -3,7 +3,7 @@ export type Order = 1 | 3 | 4 | 5;
 const REFUSED = [
   'guard.empty', 'guard.fork_bomb', 'guard.elevate', 'guard.cwd_many', 'guard.no_command', 'guard.hard_denied', 'guard.device_write', 'guard.config_denied',
   'guard.download_exec', 'guard.irreversible', 'guard.write_readonly', 'guard.path_unresolved', 'guard.self_port', 'scope.deny',
-  'scope.cmd_subst', 'scope.other_home', 'scope.unknown_env', 'scope.glob_dotdot', 'scope.hazard_prefix', 'scope.hazard_stream', 'scope.hazard_device', 'scope.secret', 'scope.deny_list',
+  'scope.cmd_subst', 'scope.other_home', 'scope.unknown_env', 'scope.glob_dotdot', 'scope.drive_dotdot', 'scope.hazard_prefix', 'scope.hazard_stream', 'scope.hazard_device', 'scope.secret', 'scope.deny_list',
   'lex.denied', 'lex.curly_quote', 'lex.dash', 'lex.space', 'lex.fullwidth', 'lex.control', 'lex.depth', 'lex.unclosed', 'lex.backtick', 'lex.backslash', 'lex.parse_token',
   'lex.block_comment', 'lex.provider_var', 'lex.dollar_form', 'lex.fd', 'lex.dev_net', 'lex.here_expand', 'lex.tilde_user', 'lex.ps_expand', 'lex.here_string', 'lex.ansi_c',
   'lex.unexpected', 'lex.chain_op', 'lex.bash_sub',
@@ -14,7 +14,7 @@ const REFUSED = [
   'web.research_fetch_limit', 'web.research_search_limit', 'web.research_time', 'web.research_unseen', 'web.research_bang',
   'file.outside', 'file.root_write', 'file.root_read', 'file.root_sep', 'file.readonly', 'file.symlink',
   'wt.git_shared', 'wt.write_main', 'wt.push_beat', 'wt.main_path', 'wt.opaque', 'wt.git_env', 'wt.outside_path',
-  'fix.outside', 'fix.push', 'fix.network', 'fix.background',
+  'fix.outside', 'fix.push', 'fix.network', 'fix.background', 'fix.sed',
 ] as const;
 
 const OWNER = [

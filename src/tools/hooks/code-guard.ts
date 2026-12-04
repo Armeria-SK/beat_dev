@@ -4,7 +4,7 @@ import type { Language } from '../../config/schema.ts';
 import { guardText, type GuardMessageKey } from '../../shared/messages/guard.ts';
 import { CODE_ENV } from './decision-order.ts';
 import { segments, STATEMENT_WORDS, stripQuotedContent, type Segment } from './parse-cmd.ts';
-import { OPAQUE_LAUNCHERS, sedRuns, straceStart } from './launch-wrappers.ts';
+import { agentStart, OPAQUE_LAUNCHERS, sedRuns, straceStart } from './launch-wrappers.ts';
 import { expandPath } from './scope.ts';
 import { loopbackHost, selfPortsOf, selfTarget, type SelfServer } from './self-port.ts';
 
@@ -25,6 +25,11 @@ export interface CodeContext {
   cwd: string;
   language: Language;
   selfHosts: readonly string[];
+  // Git Bash（msys）のパス（/c/… は C:/…）
+  msys?: boolean;
+  // PowerShell の文（外のプログラムへ渡る並びが読んだ語と違いうる）
+  ps?: boolean;
+  windows?: boolean;
   prev?: Segment | undefined;
   depth?: number;
 }
@@ -206,7 +211,7 @@ const fileLike = (arg: string): boolean => /[\\/]/u.test(arg) || /\.[A-Za-z0-9]{
 
 function resolveScript(raw: string, ctx: CodeContext): string | undefined {
   if (!raw || raw === '-') return undefined;
-  const expanded = expandPath(raw, ctx.cwd, process.env, ctx.language);
+  const expanded = expandPath(raw, ctx.cwd, process.env, ctx.language, ctx.msys);
   return 'path' in expanded ? expanded.path : undefined;
 }
 const resolveAll = (raws: readonly string[], ctx: CodeContext): string[] => [...new Set(raws.flatMap(r => resolveScript(r, ctx) ?? []))].slice(0, 4);
@@ -216,13 +221,14 @@ const PY_MODULE_FLAG = /^-[bBdEhiIOPqRsSuvVx]*m(.*)$/u;
 const PERL_FLAG = /^-[MmI]/u;
 const LOCAL_ONLY_MODULES = new Set(['pytest', 'unittest']);
 
-export function unshownCodeOf(seg: Segment, cwd: string): string | undefined {
+// cwd: undefined はフォルダが分からない（その名前のファイルがありうる）
+export function unshownCodeOf(seg: Segment, cwd: string | undefined): string | undefined {
   if (!INTERPRETER.test(seg.cmd)) return undefined;
   if (/^(?:python\d*(?:\.\d+)?|py|pypy\d*)$/u.test(seg.cmd)) {
     const at = seg.args.findIndex(a => PY_MODULE_FLAG.test(a));
     if (at < 0) return undefined;
     const module = PY_MODULE_FLAG.exec(seg.args[at]!)![1] || seg.args[at + 1] || '';
-    const local = [`${module}.py`, `${module}/__init__.py`].some(name => existsSync(join(cwd, name)));
+    const local = cwd === undefined || [`${module}.py`, `${module}/__init__.py`].some(name => existsSync(join(cwd, name)));
     return LOCAL_ONLY_MODULES.has(module) && !local ? undefined : `${seg.cmd} ${seg.args[at]}`;
   }
   const flag = seg.args.find(a => (seg.cmd === 'perl' ? PERL_FLAG : PRELOAD_FLAG).test(a));
@@ -367,6 +373,8 @@ function wrappedCommand(seg: Segment): string[] | null | undefined {
     return tokens.length ? tokens : null;
   }
   if (seg.cmd === 'strace') { const at = straceStart(seg.args); return at === null ? null : seg.rawArgs.slice(at); }
+  const agent = agentStart(seg.cmd, seg.args);
+  if (agent !== undefined) return agent === null ? null : seg.rawArgs.slice(agent);
   const valueFlags = WRAPPED_VALUE_FLAGS[seg.cmd];
   if (!valueFlags) return undefined;
   let i = 0;
@@ -393,7 +401,7 @@ function spawnFindings(seg: Segment, ctx: CodeContext): CodeFinding[] {
     return [finding(lang, 'code.powershell', { cmd: seg.cmd }, false, at >= 0 && seg.args[at + 1] ? resolveAll([seg.args[at + 1]!], ctx) : [])];
   }
   if (LAUNCHERS.has(seg.cmd) || OPAQUE_LAUNCHERS.has(seg.cmd) || (seg.cmd === 'certutil' && seg.args.some(a => /^-urlcache$/iu.test(a)))
-    || ((seg.cmd === 'sed' || seg.cmd === 'gsed') && sedRuns(seg.args.map(text => ({ text }))))) return [finding(lang, 'code.launcher', { cmd: seg.cmd }, false)];
+    || ((seg.cmd === 'sed' || seg.cmd === 'gsed') && sedRuns(seg.args.map((text, i) => ({ text, kind: 'plain', glob: /^[^'"]*[*?[{]/u.test(seg.rawArgs[i] ?? ''), dynamic: /[$`]/u.test((seg.rawArgs[i] ?? '').replace(/'[^']*'/gu, '')) })), ctx.ps))) return [finding(lang, 'code.launcher', { cmd: seg.cmd }, false)];
   const inner = wrappedCommand(seg);
   if (inner === undefined) return [];
   if (inner === null) return seg.cmd === 'xargs' || seg.cmd === 'find' ? [] : [finding(lang, 'code.wrapped_unknown', { cmd: seg.cmd }, false)];
@@ -526,7 +534,11 @@ export function gitConfigCode(a: readonly string[], language: Language): CodeFin
   return withC || writes ? [finding(language, 'code.git_config', { cmd: `git ${a.slice(0, 3).join(' ')}`.trim() }, false)] : [];
 }
 
-export function codeFindings(seg: Segment, ctx: CodeContext): CodeFinding[] {
+// bash -c '…' などの中の語は、そのシェルの決まりで読む（PowerShell から呼んだ Git Bash の /d/x は D:/x）
+export const inShell = (seg: Segment, ctx: CodeContext): CodeContext => (seg.shell ? { ...ctx, msys: ctx.windows === true && seg.shell === 'bash', ps: seg.shell === 'powershell' } : ctx);
+
+export function codeFindings(seg: Segment, outer: CodeContext): CodeFinding[] {
+  const ctx = inShell(seg, outer);
   const interpreter = interpreterFindings(seg, ctx);
   const fileCommand = interpreter.length ? [] : commandFileFindings(seg, ctx);
   const argFile = interpreter.length || fileCommand.length ? [] : argFileFindings(seg, ctx);

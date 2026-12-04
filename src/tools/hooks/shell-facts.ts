@@ -1,6 +1,7 @@
 import { posix } from 'node:path';
+import { psMangled } from './allowlist-ps.ts';
 import { WRAPPED_VALUE_FLAGS } from './code-guard.ts';
-import { OPAQUE_LAUNCHERS, sedRuns, straceStart } from './launch-wrappers.ts';
+import { agentStart, OPAQUE_LAUNCHERS, sedRuns, straceStart } from './launch-wrappers.ts';
 import type { ShellKind, Word } from './shell-lex.ts';
 
 export interface FactWord { text: string; dynamic: boolean; glob: boolean }
@@ -27,6 +28,8 @@ export interface StatementFacts {
   // この文が動きうるすべての作業フォルダ（cwd が null でも分かっている分）
   cwds?: string[];
   shell?: ShellKind;
+  // Git Bash（msys）の文（/c/… は C:/…）
+  msys?: boolean;
   inner?: StatementFacts[] | null;
   // 作業フォルダが分からないので inner を null にした、包んだコマンドの中の文（push を落とさないため）
   unknownInner?: StatementFacts[];
@@ -34,10 +37,15 @@ export interface StatementFacts {
   own?: Array<{ input: string; path?: string; write: boolean }>;
 }
 
-export type InnerSource = { text: string; shell: ShellKind } | null | undefined;
+// unsure: 中のコマンドの始まりが確かでない（読んだ位置から調べるが、別のコマンドが動きうる）
+export type InnerSource = { text: string; shell: ShellKind; unsure?: true } | null | undefined;
 
 const SAFE = /^[A-Za-z0-9_./:=@%+,~^-]+$/u;
 const PLACEHOLDER = '"$1"';
+// 引用符の中でも、空なら語ごと消える展開（"$@"・"$*"。${…} の形は字句解析が断る）
+const VANISH = /\$[@*]/u;
+// 旗と中のコマンドの頭に、位置をずらしうる語（bash は引用符の外の変数〔空なら消え、空白で分かれる〕と "$@"・"$*"、PowerShell 5.1 は変数〔空なら消える〕と読みと違う並びで渡す語〔-P: と値が分かれる・'' が消える〕）があれば、始まりは確かでない
+const unsureIf = (words: readonly Word[], ps: boolean): { unsure?: true } => (words.some(w => (ps ? w.dynamic || psMangled(w) !== '' : w.dynamic && (!w.quoted || VANISH.test(w.text)))) ? { unsure: true } : {});
 
 function quote(w: Word | FactWord, ps: boolean): string {
   if (w.dynamic) return `"${w.text}"`;
@@ -45,7 +53,11 @@ function quote(w: Word | FactWord, ps: boolean): string {
   return ps ? `'${w.text.replaceAll("'", "''")}'` : `'${w.text.replaceAll("'", `'"'"'`)}'`;
 }
 
-export const joinWords = (words: readonly Word[], ps: boolean): string => words.map(w => quote(w, ps)).join(' ');
+// PowerShell では、頭が引用符の語（"$x"・'a b'）だと文字の式になるので、& を付けてコマンドとして動かす
+export const joinWords = (words: readonly Word[], ps: boolean): string => {
+  const text = words.map(w => quote(w, ps)).join(' ');
+  return ps && /^['"]/u.test(text) ? `& ${text}` : text;
+};
 const anyDynamic = (words: readonly Word[]): boolean => words.some(w => w.dynamic);
 
 const STDIN_SCRIPT = /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/u;
@@ -165,9 +177,10 @@ function wrapped(program: string, args: readonly Word[], ps: boolean, shell: She
   let rest = args.slice(i);
   if (program === 'parallel') { const stop = rest.findIndex(w => w.text === ':::'); if (stop >= 0) rest = rest.slice(0, stop); }
   if (rest.length === 0) return program === 'xargs' ? undefined : null;
-  if (program === 'watch') return anyDynamic(rest) ? null : { text: rest.map(w => w.text).join(' '), shell: 'bash' };
+  const unsure = unsureIf(args.slice(0, i + 1), ps);
+  if (program === 'watch') return anyDynamic(rest) ? null : { text: rest.map(w => w.text).join(' '), shell: 'bash', ...unsure };
   const text = joinWords(rest, ps);
-  return { text: program === 'xargs' || program === 'parallel' ? `${text} ${PLACEHOLDER}` : text, shell };
+  return { text: program === 'xargs' || program === 'parallel' ? `${text} ${PLACEHOLDER}` : text, shell, ...unsure };
 }
 
 function findExec(args: readonly Word[], shell: ShellKind): InnerSource {
@@ -176,7 +189,8 @@ function findExec(args: readonly Word[], shell: ShellKind): InnerSource {
   for (const w of args) {
     if (tokens) {
       if (w.text === ';' || w.text === '+') { if (!tokens.length) return null; parts.push(tokens.join(' ')); tokens = undefined; continue; }
-      tokens.push(w.text === '{}' ? PLACEHOLDER : quote(w, false));
+      // find は語の中の {} も名前に置く（'1{}'）。その語は分からない名前の入った語として調べる
+      tokens.push(w.text.includes('{}') ? `"${(w.dynamic ? w.text : w.text.replace(/[\\"`$]/gu, '\\$&')).replaceAll('{}', '$1')}"` : quote(w, false));
     } else if (/^-(?:exec|execdir|ok|okdir)$/u.test(w.text)) tokens = [];
   }
   if (tokens) { if (!tokens.length) return null; parts.push(tokens.join(' ')); }
@@ -188,19 +202,21 @@ function envCommand(args: readonly Word[], shell: ShellKind): InnerSource {
   for (let i = 0; i < args.length; i++) {
     const w = args[i]!;
     const t = w.text;
+    // 読まずに飛ばした -u の値が位置をずらしうるなら、始まりは確かでない
+    const at = (text: string, sh = shell): InnerSource => ({ text, shell: sh, ...unsureIf(args.slice(0, i + 1), false) });
     if (w.dynamic) return null;
     if (t === '-S' || t === '--split-string' || t.startsWith('--split-string=') || /^-S./u.test(t)) {
       const value = t === '-S' || t === '--split-string' ? args[++i]?.text : t.startsWith('-S') ? t.slice(2) : t.slice(t.indexOf('=') + 1);
       if (value === undefined) return null;
-      return { text: [...assigns, value, joinWords(args.slice(i + 1), false)].join(' ').trim(), shell: 'bash' };
+      return at([...assigns, value, joinWords(args.slice(i + 1), false)].join(' ').trim(), 'bash');
     }
     if (t === '-C' || t === '--chdir' || t.startsWith('--chdir=')) return null;
     if (t === '-u' || t === '--unset') { i++; continue; }
-    if (t === '--') { const rest = args.slice(i + 1); return rest.length ? { text: [...assigns, joinWords(rest, false)].join(' '), shell } : undefined; }
+    if (t === '--') { const rest = args.slice(i + 1); return rest.length ? at([...assigns, joinWords(rest, false)].join(' ')) : undefined; }
     if (unknownLong('env', t)) return null;
     if (t.startsWith('-')) continue;
     if (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(t)) { assigns.push(quote(w, false)); continue; }
-    return { text: [...assigns, joinWords(args.slice(i), false)].join(' '), shell };
+    return at([...assigns, joinWords(args.slice(i), false)].join(' '));
   }
   return undefined;
 }
@@ -345,8 +361,11 @@ export function innerSource(program: string, words: readonly Word[], shell: Shel
   if (program === 'env') return envCommand(args, shell);
   if (['exec', 'time', 'setsid', 'nohup', 'command', 'unbuffer', 'chronic', 'winpty', '!', 'coproc', 'builtin'].includes(program) || (program === 'start' && !ps)) return prefixCommand(program, args, ps, shell);
   if (program === 'forfiles' || OPAQUE_LAUNCHERS.has(program)) return null;
-  if (program === 'strace') { const at = straceStart(args.map(w => w.text)); return at === null ? null : { text: joinWords(args.slice(at), ps), shell }; }
-  if ((program === 'sed' || program === 'gsed') && sedRuns(args)) return null;
+  const inside = (at: number | null): InnerSource => (at === null ? null : { text: joinWords(args.slice(at), ps), shell, ...unsureIf(args.slice(0, at + 1), ps) });
+  if (program === 'strace') return inside(straceStart(args.map(w => w.text)));
+  const agent = agentStart(program, args.map(w => w.text));
+  if (agent !== undefined) return inside(agent);
+  if ((program === 'sed' || program === 'gsed') && sedRuns(args, ps)) return null;
   if (['npm', 'pnpm', 'yarn', 'npx', 'pnpx'].includes(program)) return packageExec(program, args, shell);
   if (program === 'git') return gitInner(words);
   if (START_PROCESS.has(program) && (ps || program !== 'start')) return startProcess(args);

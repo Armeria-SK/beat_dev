@@ -44,10 +44,34 @@ const DEPENDENCY_FOLDER = /(?:^|\/)node_modules(?:\/|$)/iu;
 
 const DEVICE_NAMES = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/iu;
 
-export type Expanded = { path: string } | { unresolved: string };
+// refuse: 名前を調べられないので、決まらないだけでなく止めるもの
+export type Expanded = { path: string } | { unresolved: string; refuse?: true };
 
-export function expandPath(input: string, cwd: string, env: NodeJS.ProcessEnv = process.env, language: Language = DEFAULT_LANGUAGE): Expanded {
-  let p = input.replace(/^["']|["']$/gu, '');
+// p を base から読むと、.. がドライブの根より上に出るか（Git Bash では /c/.. は Git の入れ物で、/c/../d/x は D:\x）
+const aboveDrive = (base: string, p: string): boolean => {
+  let depth = /^(?:[A-Za-z]:)?[\\/]/u.test(p) ? 0 : base.split(/[\\/]/u).filter(Boolean).length - 1;
+  return p.replace(/^[A-Za-z]:/u, '').split(/[\\/]/u).some(part => (depth += part === '..' ? -1 : Number(part !== '' && part !== '.')) < 0);
+};
+
+// Git Bash（msys）の /c/…・/proc/cygdrive/c/…・/proc/self/root/c/… は C:/… のこと（PowerShell では今のドライブの \c\…）。
+// .. で /c の上に出るもの・ほかの /proc/… は、Git の入れ物の中で名前を調べられないので undefined
+export function drivePath(text: string, msys: boolean | undefined): string | undefined {
+  if (!msys) return text;
+  const drive = /^(?:\/proc\/(?:cygdrive|self\/root))?\/([A-Za-z])(?:\/|$)/u.exec(text);
+  if (!drive) return /^\/proc(?:\/|$)/iu.test(text) ? undefined : text;
+  const to = `${drive[1]!.toUpperCase()}:/${text.slice(drive[0].length)}`;
+  return aboveDrive('', to) ? undefined : to;
+}
+
+// シェルの語が指すパスを base から読む（Git Bash の /c/… は C:/…）。決まらなければ undefined
+export const shellPath = (base: string, text: string, msys: boolean | undefined): string | undefined => {
+  const to = drivePath(text, msys);
+  return to === undefined ? undefined : resolve(base, to);
+};
+
+export function expandPath(input: string, cwd: string, env: NodeJS.ProcessEnv = process.env, language: Language = DEFAULT_LANGUAGE, msys = false): Expanded {
+  let p = drivePath(input.replace(/^["']|["']$/gu, ''), msys);
+  if (p === undefined) return { unresolved: guardText(language, 'scope.drive_dotdot'), refuse: true };
   // 展開や解決をする前に決める（* ? のワイルドカードの読み取りや resolve で、別の場所に化けないように）。調べる側 (placePath) が止める
   if (isRemotePath(p)) return { path: p.replaceAll('/', '\\') };
   if (/\$\(|`|<\(|>\(/u.test(p)) return { unresolved: guardText(language, 'scope.cmd_subst') };
@@ -72,8 +96,13 @@ export function expandPath(input: string, cwd: string, env: NodeJS.ProcessEnv = 
     const parts = p.split(/[\\/]/u);
     const first = parts.findIndex(part => /[*?[\]{}]/u.test(part));
     if (parts.slice(first).some(part => part === '..')) return { unresolved: guardText(language, 'scope.glob_dotdot') };
-    p = parts.slice(0, first).join('/') || '.';
+    // 先頭の / の直後の * は根から。Git Bash の / は Git の入れ物なので、名前を調べられない
+    if (msys && first === 1 && parts[0] === '') return { unresolved: guardText(language, 'scope.drive_dotdot'), refuse: true };
+    p = parts.slice(0, first).join('/') || (first ? '/' : '.');
+    // D: だけは「D の今のフォルダ」なので、根にする
+    if (/^[A-Za-z]:$/u.test(p)) p += '/';
   }
+  if (msys && aboveDrive(cwd, p)) return { unresolved: guardText(language, 'scope.drive_dotdot'), refuse: true };
   return { path: resolve(cwd, p) };
 }
 

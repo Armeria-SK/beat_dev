@@ -207,7 +207,7 @@ export function pathMatches(rule: PermissionRule, path: string, env: MatchEnv): 
 }
 
 export function hostMatches(rule: PermissionRule, host: string): boolean {
-  const h = host.toLowerCase().replace(/\.$/u, '');
+  const h = host.toLowerCase().replace(/\.+$/u, '');
   return rule.exact ? h === rule.domain : h === rule.domain || h.endsWith(`.${rule.domain}`);
 }
 

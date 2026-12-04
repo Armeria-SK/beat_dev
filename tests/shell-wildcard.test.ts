@@ -430,3 +430,27 @@ test('wildcardMatches: 読めない形は、include では当たる（含める�
   // @ts-expect-error use が無い
   assert.equal(typeof wildcardMatches('a', 'a'), 'boolean');
 });
+
+// 再審査の指摘: ドライブの根のすぐ下のワイルドカード（D:/[m]y/…）は、手前を D: と読み、そのドライブの今のフォルダ（作業フォルダ）として調べていた。
+// 禁止の場所の読み取り・AGENTS.md への書き込みが許され、秘密の鍵も外の確かめだけだった。Git Bash の /e*/… は Git の入れ物の中なので、名前を調べられず止める
+test('a glob right after the drive root is read from that root (not the current folder); under Git Bash a glob right after / is refused', { skip: process.platform !== 'win32' }, t => {
+  const ws = realish(tempDir(t));
+  for (const d of ['denied', '.ssh']) mkdirSync(join(ws, d));
+  for (const f of ['denied/x', '.ssh/id_rsa', 'AGENTS.md']) writeFileSync(join(ws, f), 'x\n');
+  const policy: ScopePolicy = { roots: [{ path: ws, mode: 'write' }], deny: [join(ws, 'denied')], instructions: [join(ws, 'AGENTS.md')] };
+  const run = (command: string, shell: 'bash' | 'powershell') => checkShellCommand(command, ws, { policy, outsideRoots: 'ask', shell, windows: true, gitIsolated: true });
+  const native = ws.replaceAll('\\', '/');
+  const wild = `${native.slice(0, 3)}[${native[3]}]${native.slice(4)}`;
+  const denied = (c: string, shell: 'bash' | 'powershell', key: string): boolean => { const v = run(c, shell); return v.decision === 'deny' && v.reasonKeys.includes(key); };
+  // D: だけのパスは、そのドライブの「今のフォルダ」。このプロセスの今のフォルダを作業フォルダにして、取り違えが見える形で調べる
+  const before = process.cwd();
+  process.chdir(ws);
+  try {
+    assert.ok(denied(`cat ${wild}/denied/x`, 'bash', 'scope.deny'));
+    assert.ok(denied(`Get-Content ${wild}/denied/x`, 'powershell', 'scope.deny'));
+    assert.ok(denied(`cat ${wild}/.ssh/id_rsa`, 'bash', 'scope.deny'));
+    assert.ok(run(`echo x > ${wild}/AGENTS.md`, 'bash').reasonKeys.includes('guard.write_instructions'));
+    assert.deepEqual(expandGlob(`${wild.replaceAll('/', '\\')}\\denied\\x`, false).matches, [join(ws, 'denied', 'x')]);
+  } finally { process.chdir(before); }
+  for (const c of ['echo x >> /e*/gitconfig', 'echo x >> /e[t]c/profile', 'cat /e*/passwd']) assert.ok(denied(c, 'bash', 'scope.drive_dotdot'), c);
+});
