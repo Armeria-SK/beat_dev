@@ -30,6 +30,9 @@
 .ui-acc__pair dd { margin: 0; color: var(--ink-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ui-acc__pair dd.ui-acc__mono { font: 400 12px/18px var(--font-mono); color: var(--ink); }
 .ui-plan__after { margin: 0; }
+.ui-plan__cards { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.ui-plan .ui-plan__card { max-width: none; margin: 0; font-family: var(--font-sans); text-align: left; cursor: pointer; }
+.ui-plan .ui-plan__card[aria-current="true"] { border-color: var(--pulse); }
 .ui-cov { scroll-margin-top: var(--space-3); }
 .ui-cov__counts { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: 0; color: var(--ink); font-size: 13px; line-height: 20px; }
 .ui-cov__empty { margin: 0; }
