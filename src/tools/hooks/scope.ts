@@ -53,11 +53,14 @@ const aboveDrive = (base: string, p: string): boolean => {
   return p.replace(/^[A-Za-z]:/u, '').split(/[\\/]/u).some(part => (depth += part === '..' ? -1 : Number(part !== '' && part !== '.')) < 0);
 };
 
-// Git Bash（msys）の /c/… は C:/… のこと（PowerShell では今のドライブの \c\…）。.. で /c の上に出るものは決まらないので undefined
+// Git Bash（msys）の /c/…・/proc/cygdrive/c/…・/proc/self/root/c/… は C:/… のこと（PowerShell では今のドライブの \c\…）。
+// .. で /c の上に出るもの・ほかの /proc/… は、Git の入れ物の中で名前を調べられないので undefined
 export function drivePath(text: string, msys: boolean | undefined): string | undefined {
-  const drive = msys ? /^\/([A-Za-z])(?:\/|$)/u.exec(text)?.[1] : undefined;
-  const to = drive ? `${drive.toUpperCase()}:/${text.slice(3)}` : text;
-  return drive && aboveDrive('', to) ? undefined : to;
+  if (!msys) return text;
+  const drive = /^(?:\/proc\/(?:cygdrive|self\/root))?\/([A-Za-z])(?:\/|$)/u.exec(text);
+  if (!drive) return /^\/proc(?:\/|$)/iu.test(text) ? undefined : text;
+  const to = `${drive[1]!.toUpperCase()}:/${text.slice(drive[0].length)}`;
+  return aboveDrive('', to) ? undefined : to;
 }
 
 // シェルの語が指すパスを base から読む（Git Bash の /c/… は C:/…）。決まらなければ undefined

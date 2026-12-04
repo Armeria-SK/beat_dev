@@ -192,6 +192,21 @@ test('Git Bash: a relative .. that climbs past the drive root is refused; PowerS
   assert.equal(refused(`Get-Content ${climb}a.txt`, 'powershell'), false);
 });
 
+// 再審査の指摘: Git Bash は /proc/cygdrive/d/… と /proc/self/root/d/… も D:/… として外のプログラムに渡す。今のドライブの \proc\… と読み、守る場所・禁止の場所を見落としていた。
+// この 2 つは D:/… と同じに調べ、ほかの /proc/… は名前を調べられないので止める
+test('Git Bash: /proc/cygdrive/d/... and /proc/self/root/d/... are checked as D:/...; any other /proc path is refused', { skip: process.platform !== 'win32' }, t => {
+  const ws = realish(tempDir(t));
+  for (const d of ['skills', 'denied', 'guarded']) mkdirSync(join(ws, d));
+  writeFileSync(join(ws, 'AGENTS.md'), 'x\n');
+  const policy: ScopePolicy = { roots: [{ path: ws, mode: 'write' }], deny: [join(ws, 'denied')], askOnWrite: [join(ws, 'skills')], skillsDir: join(ws, 'skills'), instructions: [join(ws, 'AGENTS.md')], guarded: { roots: [join(ws, 'guarded')] } };
+  const gitBash = (command: string) => checkShellCommand(command, ws, { policy, outsideRoots: 'ask', shell: 'bash', windows: true, gitIsolated: true });
+  const native = ws.replaceAll('\\', '/');
+  const msys = `/${ws[0]!.toLowerCase()}${native.slice(2)}`;
+  const same = (c: string): string[] => { const want = gitBash(c.replaceAll('%', native)); return ['/proc/cygdrive', '/proc/self/root'].flatMap(p => { const got = gitBash(c.replaceAll('%', `${p}${msys}`)); return got.decision === want.decision && got.reasonKeys.join() === want.reasonKeys.join() ? [] : [`${p}: ${c} ${got.decision} ${got.reasonKeys.join()} / ${want.decision} ${want.reasonKeys.join()}`]; }); };
+  assert.deepEqual(['echo x > %/skills/a.md', 'echo x > %/AGENTS.md', 'echo x > %/guarded/x', 'cat %/denied/x', 'cat %/a.txt'].flatMap(same), []);
+  for (const c of ['cat /proc/self/environ', 'echo x > /proc/self/root/etc/gitconfig', 'cat /proc/cygdrive']) assert.ok(gitBash(c).decision === 'deny' && gitBash(c).reasonKeys.includes('scope.drive_dotdot'), c);
+});
+
 test('git push の宛先の名前は、cd で動いた先のリポジトリの設定で調べる。いられるリポジトリのどれかに無い名前は今回だけ', t => {
   const f = fixture(t);
   mkdirSync(join(f.ws, 'rem'), { recursive: true });
