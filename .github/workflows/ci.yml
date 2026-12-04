@@ -45,15 +45,13 @@ jobs:
         with:
           node-version: 24.x
           cache: npm
-      - name: git identity for tests that commit
-        run: |
-          git config --global user.name "beat-ci"
-          git config --global user.email "beat-ci@users.noreply.github.com"
       - name: temp folder by its long name (the runner default is the 8.3 short name RUNNER~1)
         run: |
-          $long = Join-Path $env:USERPROFILE "AppDataLocalTemp"
+          $long = Join-Path $env:USERPROFILE "AppData\Local\Temp"
           "TEMP=$long" >> $env:GITHUB_ENV
           "TMP=$long" >> $env:GITHUB_ENV
+      - name: scratch folder the product expects at its root (gitignored, so a fresh clone has none)
+        run: New-Item -ItemType Directory -Force tmp | Out-Null
       - run: npm ci
       - name: tests
         run: node --import ./tests/helpers/tsx-loader.mjs --test --test-reporter=spec --test-shard=${{ matrix.shard }}/8 "tests/**/*.test.ts"
