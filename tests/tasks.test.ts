@@ -364,6 +364,9 @@ test('クレジット切れでも、道具を 1 回でも呼んだあとの実�
   assert.deepEqual([logged.error_kind, logged.tool_calls > 0], ['billing', true]);
   assert.equal(s.app.tasks.get(task.id)!.attempts, 1, '試行に数える');
   assert.equal(s.app.worker.runsLastHour(), 1, '1 時間の回数に数える');
+  const after = s.app.tasks.get(task.id)!;
+  assert.deepEqual([after.status, after.run_at], ['ready', s.clock.now + MIN], '通常の再試行（1 分後）');
+  assert.equal(s.app.notifications.list().filter(n => n.kind === 'health_alert' && n.title.includes('out of credit')).length, 1, '残高切れの知らせは出す');
 });
 
 test('A-4 道具で終え方を決めないまま 3 回続いたら、理由つきの failed にして質問票に stuck の行を足す（間は休まない。2 回目の指示にその旨の 1 行）', async t => {

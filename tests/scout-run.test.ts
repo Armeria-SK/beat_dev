@@ -674,6 +674,10 @@ test('scout: a failure whose body only mentions "billing" (an echoed request) do
   await s.app.worker.tick();
   assert.equal(s.scoutRows()[0]!.status, 'failed');
   assert.equal(s.count('notifications', "dedup_key LIKE 'scout-rest:%'"), 0);
+  s.adapter('far').scripts.push(reply('again'));
+  s.clock.now += 30 * MIN;
+  await s.app.worker.tick();
+  assert.equal(s.scoutRows().length, 2, 'the scout runs again soon, not at midnight');
 });
 
 test('scout: a model that fails every time makes at most 3 scout rows in 10 minutes, and an unusable model makes none', async t => {

@@ -1467,14 +1467,16 @@ export class Worker {
       notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.runtime_limit', { runtime }), body: result.errorMessage, link: '#/settings', dedupKey: `runtime-limit:${runtime}` });
       return;
     }
-    if (result.errorKind === 'billing' && !(new Runs(this.#d.db).get(runId)?.tool_calls)) {
+    const run = new Runs(this.#d.db).get(runId);
+    const creditAlert = () => { const model = run?.model_id ?? ''; notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.credit', { model }), body: result.errorMessage, link: '#/settings', dedupKey: `credit:${model}` }); };
+    if (result.errorKind === 'billing' && !run?.tool_calls) {
       const reason = taskText(language, 'reason.credit', { detail: result.errorMessage.split('\n')[0]!, delay: CREDIT_WAIT_MIN });
       const last = tasks.events(task.id).find(e => e.kind === 'requeued');
       tasks.setReady(task.id, { runAt: now + CREDIT_WAIT_MIN * 60_000, ...(last?.content === reason ? {} : { reason }) });
-      const model = new Runs(this.#d.db).get(runId)?.model_id ?? '';
-      notifications.notify({ kind: 'health_alert', title: taskText(language, 'notify.credit', { model }), body: result.errorMessage, link: '#/settings', dedupKey: `credit:${model}` });
+      creditAlert();
       return;
     }
+    if (result.errorKind === 'billing') creditAlert();
     const attempts = task.attempts + 1;
     if (attempts >= task.max_attempts) {
       tasks.finish(task.id, 'failed', result.errorMessage, 'worker', runId);
