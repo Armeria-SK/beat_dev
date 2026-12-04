@@ -168,9 +168,13 @@ Overview の「Pause」で、裏の作業をまとめて一時停止できます
 | `npm run dev` | ファイルを変えると再起動する |
 | `npm run build:web` | 画面をビルドする（`web/dist`） |
 | `npm run dev:web` | 画面だけを開発する（Vite。API は `npm start` のサーバーへ転送） |
-| `npm test` | テスト |
+| `npm test` | 速い組のテスト（本物のプロセス・アプリ全体・git・ポートを使わないもの。ふだんの手元用） |
+| `npm run test:heavy` | 重い組のテスト（`tests/tiers.json` の一覧。`-- 1/8` のように分けて流せる） |
+| `npm run test:all` | 全部のテスト |
+| `node scripts/test-tiers.ts` | 速い組・重い組の一覧（`tests/tiers.json`）を、全部のテストを実際に流して作り直す（プロセスを起こす・ポートを開く・アプリ全体を作るファイルが重い組） |
+| `node scripts/test-shards.ts timings <junit ファイル>…` | CI が残した junit の結果から `tests/timings.json`（重い組の分け方に使う、ファイルごとの秒数）を更新する |
 | `npm run typecheck` | 型チェック（サーバーと画面） |
-| `npm run check` | 型チェック＋テスト＋画面のビルド |
+| `npm run check` | 型チェック＋全部のテスト＋画面のビルド |
 
 サーバーは `src/`、画面は `web/src/`（React + Vite）、テストは `tests/` にあります。
 `node scripts/preview-server.ts` で、作り物のデータだけを使う試しのサーバー（ポート 4797）を起動できます。この README の画像も、このサーバーで撮りました。
