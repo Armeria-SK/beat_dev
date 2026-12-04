@@ -397,6 +397,8 @@ test('a stop while beat runs the gate after the turn ends the run as stopped, sa
     turnEnded = true;
     feed.done();
   };
+  // the task is running, as the worker leaves it: the check stops itself once a second if its task no longer runs (checkSignal)
+  assert.ok(r.s.app.tasks.claim(r.task.id, 60_000, r.conversation.id));
   const started = r.s.app.engine.runTask(r.task, r.conversation.id, 'Task');
   assert.ok(started.ok);
   while (!turnEnded) await new Promise(resolve => setTimeout(resolve, 20));
