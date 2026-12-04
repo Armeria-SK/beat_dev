@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -10,6 +10,8 @@ import { MIGRATIONS } from '../src/db/migrations.ts';
 import { Runs, type RunRow } from '../src/db/runs.ts';
 import type { Usage } from '../src/engine/types.ts';
 import { tempDir } from './helpers.ts';
+
+const BACKUP = /^beat-v\d+-.+\.db$/;
 
 test('マイグレーションは新規でも再オープンでも同じ状態になる', t => {
   const path = join(tempDir(t), 'beat.db');
@@ -34,6 +36,24 @@ test('未適用のマイグレーションがあれば、適用前にバック�
   openDatabase(path, MIGRATIONS.slice(0, 1)).close();
   openDatabase(path, [...MIGRATIONS, 'CREATE TABLE extra (id INTEGER) STRICT;'], { backupDir: join(dir, 'backups') }).close();
   assert.equal(readdirSync(join(dir, 'backups')).length, 1);
+});
+
+test('バックアップは新しい 3 個だけ残し、形の違うファイルは触らない', t => {
+  const dir = tempDir(t);
+  const backups = join(dir, 'backups');
+  const migrate = (name: string) => {
+    openDatabase(join(dir, name), MIGRATIONS.slice(0, 1)).close();
+    openDatabase(join(dir, name), MIGRATIONS, { backupDir: backups }).close();
+  };
+  migrate('a.db');
+  const [first] = readdirSync(backups);
+  for (const name of ['beat-v1-2020-01-01T00-00-00-000Z.db', 'beat-v1-2020-01-02T00-00-00-000Z.db', 'beat-v2-2020-01-03T00-00-00-000Z.db', 'beat-v2-2020-01-04T00-00-00-000Z.db', 'notes.txt', 'beat-vX.db']) writeFileSync(join(backups, name), '');
+  migrate('b.db');
+  const all = readdirSync(backups);
+  const kept = all.filter(n => BACKUP.test(n));
+  assert.equal(kept.length, 3);
+  assert.ok(kept.includes(first!) && kept.includes('beat-v2-2020-01-04T00-00-00-000Z.db'));
+  assert.ok(all.includes('notes.txt') && all.includes('beat-vX.db'));
 });
 
 test('発言を追加すると、会話の行が無くても同じトランザクションで作る', () => {

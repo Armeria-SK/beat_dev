@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export type Migration = string | ((db: DatabaseSync) => void);
@@ -7,6 +7,8 @@ export type Migration = string | ((db: DatabaseSync) => void);
 export interface OpenOptions {
   backupDir?: string;
 }
+
+const BACKUPS_KEPT = 3;
 
 export function openDatabase(path: string, migrations: readonly Migration[], options: OpenOptions = {}): DatabaseSync {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -21,6 +23,10 @@ export function openDatabase(path: string, migrations: readonly Migration[], opt
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       const target = join(options.backupDir, `beat-v${current}-${stamp}.db`);
       db.prepare('VACUUM INTO ?').run(target);
+      // 新しい 3 個だけ残す。順は名前の時刻印（ISO なので文字の順 = 時刻の順。ファイルの更新時刻は複製や復元で変わる）
+      const stampOf = (name: string) => /^beat-v\d+-(.+)\.db$/.exec(name)?.[1];
+      const old = readdirSync(options.backupDir).filter(name => stampOf(name)).sort((a, b) => stampOf(b)!.localeCompare(stampOf(a)!)).slice(BACKUPS_KEPT);
+      for (const name of old) rmSync(join(options.backupDir, name), { force: true });
     }
     transaction(db, () => {
       for (let version = current; version < migrations.length; version++) {
