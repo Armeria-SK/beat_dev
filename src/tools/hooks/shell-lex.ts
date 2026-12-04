@@ -25,6 +25,8 @@ export interface Word {
   block?: Statement[];
   // 計算プロパティのハッシュテーブルのキー（kind: 'hash'、小文字）
   hashKeys?: string[];
+  // dynamic の語の text の中の、本物の展開（$NAME・${NAME}・$( ) など）の [始め, 終わり)。'…' の中や \$ の $ は字なので入らない。位置の分からない部品を含む語には無い
+  vars?: Array<[number, number]> | undefined;
 }
 
 export interface Redirect { op: string; fd: string; target: Word | null }
@@ -85,6 +87,11 @@ const hex = (ch: string) => `U+${ch.codePointAt(0)!.toString(16).toUpperCase().p
 
 const blank = (): Statement => ({ kind: 'command', words: [], redirects: [], assigns: [], pipedIn: false, pipedOut: false, background: false, shapes: [], source: '' });
 const plain = (text: string, over: Partial<Word> = {}): Word => ({ text, dynamic: false, glob: false, quoted: false, home: false, kind: 'plain', ...over });
+// a と b を（gap 字あけて）つないだ語の、展開の位置。どちらかの位置が分からなければ分からない
+const joinVars = (a: Word, b: Word, gap: number): Array<[number, number]> | undefined => {
+  const at = a.text.length + gap;
+  return (a.dynamic && !a.vars) || (b.dynamic && !b.vars) ? undefined : [...(a.vars ?? []), ...(b.vars ?? []).map(([s, e]): [number, number] => [s + at, e + at])];
+};
 
 // ASCII の引用符（' と "）の中を空白に置き換えた文字列
 function outsidePsStrings(src: string): string {
@@ -411,6 +418,7 @@ function lexBash(src: string, depth: number, sink: Statement[], env: BashEnv): L
 
   const readWord = (): Word | LexFail => {
     const w = plain('');
+    const add = (r: { text: string; dynamic: boolean }): void => { if (r.dynamic) (w.vars ??= []).push([w.text.length, w.text.length + r.text.length]); w.text += r.text; w.dynamic ||= r.dynamic; };
     const stops = dbl ? ' \t\n' : ' \t\n;&|()<>';
     // [[ … ]] の中の語は空白でだけ切るが、]] のすぐあとの ; & | ( ) < > では、bash も ]] を閉じる
     while (i < n && !stops.includes(src[i]!) && !(dbl && w.text === ']]' && !w.quoted && ';&|()<>'.includes(src[i]!))) {
@@ -439,7 +447,7 @@ function lexBash(src: string, depth: number, sink: Statement[], env: BashEnv): L
           if (c === '$') {
             const r = readDollar(true);
             if (isFail(r)) return r;
-            w.text += r.text; w.dynamic ||= r.dynamic;
+            add(r);
             continue;
           }
           w.text += c;
@@ -450,7 +458,7 @@ function lexBash(src: string, depth: number, sink: Statement[], env: BashEnv): L
       else if (ch === '$') {
         const r = readDollar(false);
         if (isFail(r)) return r;
-        w.text += r.text; w.dynamic ||= r.dynamic;
+        add(r);
       } else if (ch === '~' && w.text === '' && !w.quoted) {
         const next = src[i + 1];
         if (next === undefined || next === '/' || /\s/u.test(next) || ';&|()<>'.includes(next)) { w.home = true; w.text = '~'; i++; } else return fail('tilde_user');
@@ -459,7 +467,7 @@ function lexBash(src: string, depth: number, sink: Statement[], env: BashEnv): L
         const r = readSubstitution(i + 1);
         if (r.fail) return r.fail;
         if (ch === '>') cur.shapes.push('process_out');
-        w.text += src.slice(i, r.end + 1); w.dynamic = true;
+        add({ text: src.slice(i, r.end + 1), dynamic: true });
         i = r.end + 1;
       } else if (ch === '*' || ch === '?' || ch === '[') { w.glob = true; w.text += ch; i++; } else if (ch === '{') {
         const close = src.indexOf('}', i);
@@ -662,7 +670,8 @@ function lexBash(src: string, depth: number, sink: Statement[], env: BashEnv): L
 
 // ── PowerShell ──────────────────────────────────────────────────────────
 
-interface Tok { t: 'word' | 'str' | 'var' | 'sub' | 'arr' | 'hash' | 'splat' | 'type' | 'member' | 'static' | 'p' | 'redir'; v: string; sp: boolean; dyn?: boolean; glob?: boolean; subs?: Tok[][]; split?: true }
+const PS_VAR = /^\$(?:([A-Za-z_][A-Za-z0-9_]*):)?([A-Za-z_][A-Za-z0-9_?]*)|^\$[?_^$]/u;
+interface Tok { t: 'word' | 'str' | 'var' | 'sub' | 'arr' | 'hash' | 'splat' | 'type' | 'member' | 'static' | 'p' | 'redir'; v: string; sp: boolean; dyn?: boolean; glob?: boolean; subs?: Tok[][]; split?: true; vars?: Array<[number, number]> }
 
 const PS_WORD_STOPS = new Set([' ', '\t', '\r', '\n', ';', '|', '&', '(', ')', '{', '}', ',', "'", '"', '`', '$', '<', '>']);
 // 引数の位置の @名前 のすぐあとがこの字なら、PowerShell 5.1 の Parser は splatting ではなく 1 つの語（Generic）と読み、@ ごと文字のまま渡す（npm i @types/three）。
@@ -882,6 +891,7 @@ function scanPs(src: string, shell: ShellKind, from: number, level: number, sub:
       let value = '';
       let dyn = false;
       const subs: Tok[][] = [];
+      const vars: Array<[number, number]> = [];
       let j = i + 1;
       for (;;) {
         if (j >= n) return fail('unclosed', '"');
@@ -897,17 +907,18 @@ function scanPs(src: string, shell: ShellKind, from: number, level: number, sub:
             const inner = scanPs(src, shell, j + 2, level + 1, true);
             if (isFail(inner)) return inner;
             if (naiveSubEnd(src, j + 2) !== inner.end) return fail('ps_expand', '$(');
+            vars.push([value.length, value.length + inner.end - j]);
             value += src.slice(j, inner.end);
             subs.push(inner.toks);
             dyn = true;
             j = inner.end;
             continue;
           }
-          if (/^[\p{L}\p{Nd}_?$^:]/u.test(src.slice(j + 1, j + 3))) dyn = true;
+          if (/^[\p{L}\p{Nd}_?$^:]/u.test(src.slice(j + 1, j + 3))) { dyn = true; vars.push([value.length, value.length + (PS_VAR.exec(src.slice(j, j + 120))?.[0].length ?? 1)]); }
         }
         value += c; j++;
       }
-      push({ t: 'str', v: value, dyn, ...(subs.length ? { subs } : {}) }); i = j + 1; continue;
+      push({ t: 'str', v: value, dyn, vars, ...(subs.length ? { subs } : {}) }); i = j + 1; continue;
     }
     if (ch === '@') {
       const next = src[i + 1];
@@ -934,7 +945,7 @@ function scanPs(src: string, shell: ShellKind, from: number, level: number, sub:
       const next = src[i + 1];
       if (next === '(') { push({ t: 'sub', v: '$(' }); i += 2; parens++; continue; }
       if (next === '{') return fail('provider_var', '${…}');
-      const m = /^\$(?:([A-Za-z_][A-Za-z0-9_]*):)?([A-Za-z_][A-Za-z0-9_?]*)|^\$[?_^$]/u.exec(src.slice(i, i + 120));
+      const m = PS_VAR.exec(src.slice(i, i + 120));
       if (!m) return fail('unexpected', '$');
       if (m[1] !== undefined && !['env', 'global', 'script', 'local', 'private'].includes(m[1].toLowerCase())) return fail('provider_var', `$${m[1]}:`);
       push({ t: 'var', v: m[1] !== undefined && m[1].toLowerCase() === 'env' ? `env:${m[2]}` : m[2] ?? m[0].slice(1), dyn: true });
@@ -1132,14 +1143,14 @@ function lexPowerShell(src: string, shell: ShellKind, sink: Statement[]): LexFai
   const operand = (depth: number, st: Statement): Word | LexFail | null => {
     const t = peek()!;
     // .メンバー・[添字] が続くと、値は計算されたもの（'a'.Replace(..) など）。元の文字ではないので、パスとして読めない印の $( … ) にする
-    if (t.t === 'var') { k++; if (t.v !== '?' && t.v.includes('?')) st.shapes.push(`expr:$${t.v}`); const start = k; const r = chain(depth, st, true, t.v.startsWith('env:') ? 'text' : 'object'); return r ?? (k > start ? plain('$(…)', { kind: 'paren', dynamic: true }) : plain(`$${t.v}`, { dynamic: true })); }
+    if (t.t === 'var') { k++; if (t.v !== '?' && t.v.includes('?')) st.shapes.push(`expr:$${t.v}`); const start = k; const r = chain(depth, st, true, t.v.startsWith('env:') ? 'text' : 'object'); return r ?? (k > start ? plain('$(…)', { kind: 'paren', dynamic: true }) : plain(`$${t.v}`, { dynamic: true, vars: [[0, t.v.length + 1]] })); }
     if (t.t === 'str') {
       k++;
       const inner = stringSubs(t, depth);
       if (inner) return inner;
       const start = k;
       const r = chain(depth, st, true, 'text');
-      return r ?? (k > start ? plain('$(…)', { kind: 'paren', dynamic: true }) : plain(t.v, { quoted: true, dynamic: t.dyn === true }));
+      return r ?? (k > start ? plain('$(…)', { kind: 'paren', dynamic: true }) : plain(t.v, { quoted: true, dynamic: t.dyn === true, vars: t.vars }));
     }
     if (t.t === 'p' && t.v === '(' || t.t === 'sub' || t.t === 'arr') {
       k++;
@@ -1213,7 +1224,7 @@ function lexPowerShell(src: string, shell: ShellKind, sink: Statement[]): LexFai
         if (isFail(next)) return next;
         if (!next) return fail('unexpected', ',');
         const loose: boolean = word.loose === true || next.loose === true || comma.sp || newline || after?.sp === true || word.text === '' || next.text === '';
-        word = { ...word, text: `${word.text},${next.text}`, dynamic: word.dynamic || next.dynamic, glob: word.glob || next.glob, ...(loose ? { loose: true } : {}) };
+        word = { ...word, text: `${word.text},${next.text}`, dynamic: word.dynamic || next.dynamic, glob: word.glob || next.glob, vars: joinVars(word, next, 1), ...(loose ? { loose: true } : {}) };
       }
     }
     return word;
@@ -1248,7 +1259,7 @@ function lexPowerShell(src: string, shell: ShellKind, sink: Statement[]): LexFai
   };
 
   const mergeWord = (a: Word, b: Word): Word => ({
-    ...a, text: a.text + b.text, dynamic: a.dynamic || b.dynamic, glob: a.glob || b.glob, quoted: a.quoted || b.quoted, kind: b.kind === 'plain' ? a.kind : b.kind,
+    ...a, text: a.text + b.text, dynamic: a.dynamic || b.dynamic, glob: a.glob || b.glob, quoted: a.quoted || b.quoted, kind: b.kind === 'plain' ? a.kind : b.kind, vars: joinVars(a, b, 0),
     ...(b.block ? { block: b.block } : {}), ...(b.hashKeys ? { hashKeys: b.hashKeys } : {}),
   });
   const finish = (st: Statement): Statement => { st.source = st.words.map(w => w.text).join(' '); sink.push(st); return st; };

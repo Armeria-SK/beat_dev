@@ -115,17 +115,30 @@ export function sedScriptRuns(script: string): boolean {
   }
 }
 
-// 変数の語の $NAME・${NAME} を \0 に置く。置けない展開（$( )・`・$1 など）が残れば null
-const VARIABLE = /\$\{[^}]*\}|\$(?:env:)?[A-Za-z_][A-Za-z0-9_]*/gu;
-const neutral = (text: string): string | null => {
-  const out = text.replace(VARIABLE, '\0');
-  return /\$\(|`|\$[0-9@*#?!$-]/u.test(out) ? null : out;
+type SedWord = { text: string; dynamic?: boolean | undefined; vars?: ReadonlyArray<readonly [number, number]> | undefined };
+// 変数の語の $NAME・${NAME} を \0 に置く。置けない展開（$( )・`・$1 など）が残れば null。
+// 字句解析が本物の展開の位置（vars）を残した語は、そこだけを置く（'$d' の $ は sed の字のまま読む）。位置の無い語は $ の形で見分ける
+const VARIABLE = /\$\{[^}]*\}|\$(?:env:)?[A-Za-z_][A-Za-z0-9_]*/u;
+const neutral = (w: SedWord): string | null => {
+  let text = w.text;
+  if (!w.vars) {
+    const out = text.split(VARIABLE).join('\0');
+    return /\$\(|`|\$[0-9@*#?!$-]/u.test(out) ? null : out;
+  }
+  for (const [s, e] of [...w.vars].reverse()) {
+    const name = text.slice(s, e);
+    if (s < 0 || VARIABLE.exec(name)?.[0] !== name) return null;
+    text = `${text.slice(0, s)}\0${text.slice(e)}`;
+  }
+  return text;
 };
+// 語の from から後ろ（-e… の値）。展開の位置もずらす
+const after = (w: SedWord, from: number): SedWord => ({ text: w.text.slice(from), dynamic: w.dynamic, vars: w.vars?.map(([s, e]) => [s - from, e - from] as const) });
 
 // sed の呼び出しがコマンドを動かしうるか。-e の分は GNU と同じに改行でつないで読む。-f のスクリプト（ファイルの中身は読めない）と、置けない展開の残る変数の語は動かしうる扱い
-export function sedRuns(args: ReadonlyArray<{ text: string; dynamic?: boolean | undefined }>): boolean {
-  const scripts: Array<{ text: string; dynamic?: boolean | undefined }> = [];
-  let first: { text: string; dynamic?: boolean | undefined } | undefined;
+export function sedRuns(args: readonly SedWord[]): boolean {
+  const scripts: SedWord[] = [];
+  let first: SedWord | undefined;
   for (let i = 0; i < args.length; i++) {
     const w = args[i]!;
     const t = w.text;
@@ -133,7 +146,7 @@ export function sedRuns(args: ReadonlyArray<{ text: string; dynamic?: boolean | 
     if (!t.startsWith('-') || t === '-') { first ??= w; continue; }
     if (t.startsWith('--')) {
       const name = t.slice(2).split('=')[0]!;
-      const value = t.includes('=') ? { text: t.slice(t.indexOf('=') + 1), dynamic: w.dynamic } : undefined;
+      const value = t.includes('=') ? after(w, t.indexOf('=') + 1) : undefined;
       if (name.length > 0 && 'file'.startsWith(name)) return true;
       if (name.length > 0 && 'expression'.startsWith(name)) { const v = value ?? args[++i]; if (!v) return true; scripts.push(v); continue; }
       if (name.length > 0 && 'line-length'.startsWith(name) && !value) i++;
@@ -145,7 +158,7 @@ export function sedRuns(args: ReadonlyArray<{ text: string; dynamic?: boolean | 
       if (ch === 'f') return true;
       if (ch === 'e' || ch === 'l') {
         const rest = t.slice(k + 1);
-        const v = rest ? { text: rest, dynamic: w.dynamic } : args[++i];
+        const v = rest ? after(w, k + 1) : args[++i];
         if (!v) return true;
         if (ch === 'e') scripts.push(v);
         break;
@@ -153,6 +166,6 @@ export function sedRuns(args: ReadonlyArray<{ text: string; dynamic?: boolean | 
     }
   }
   if (scripts.length === 0) { if (!first) return false; scripts.push(first); }
-  const texts = scripts.map(s => (s.dynamic === true ? neutral(s.text) : s.text));
+  const texts = scripts.map(s => (s.dynamic === true ? neutral(s) : s.text));
   return texts.some(t => t === null) || sedScriptRuns(texts.join('\n'));
 }

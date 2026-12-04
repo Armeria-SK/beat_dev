@@ -51,14 +51,18 @@ test('P6b: GNU sed e (command and s///e flag) is send, in bash -c and bare; sed 
     `sed 's/a/b/w out.txt' -e '1e hostname' a.txt`, `sed ':a e hostname' a.txt`, `sed 'v 4.2 e hostname' a.txt`, `sed 'tx e hostname' a.txt`,
     `sed ':x
 t x e hostname' a.txt`, `sed 'b end e hostname' a.txt`, 'sed "s/a/b/$F" a.txt', 'sed -e "1p" -e "$P" a.txt', 'sed "s/a/$(id)/" a.txt', 'sed "${N}e" a.txt',
+    `sed "s/a/$X/;"'$e id' a.txt`, `sed -e"s/a/$X/;"'$e id' a.txt`,
   ];
   assert.deepEqual(wrong(sends, c => kindOf(c) === 'send'), []);
   const quiet = [
     `sed 's/a/b/' a.txt`, `sed -n '/e/p' a.txt`, `sed -i 's/e/E/g' a.txt`, `sed -i.bak -e 's/x/y/' a.txt`, `sed '1i hello; e not run' a.txt`, `sed '$a\\\nend; e no' a.txt`,
     `sed 'y/abc/efg/' a.txt`, `sed -e '/x/w out.txt; e no' a.txt`, `sed -E 's/(e+)/[\\1]/g' a.txt`, `sed '\\,e,d' a.txt`, `bash -c "sed 's/e/f/' a.txt"`,
     'sed -n "${N}p" a.txt', 'sed -i "s/a/$X/" a.txt', 'sed -i "s/version = .*/version = ${V}/" a.txt', `sed -e 'a\\' -e 'e is appended text' a.txt`, `sed ':a p' a.txt`, `sed -n '/x/b end p' a.txt`,
+    `sed "s/a/$X/;"'$d' a.txt`, `sed "s/a/$X/;\\$d" a.txt`,
   ];
   assert.deepEqual(wrong(quiet, c => kindOf(c) === undefined), []);
+  assert.equal(kindOf(`sed $x'$e id' a.txt`, 'powershell'), 'send');
+  assert.equal(kindOf(`sed -n $n'p;$d' a.txt`, 'powershell'), undefined);
 });
 
 test('P6b: gpg keyserver operations and openssl ocsp / s_time are send; local gpg / openssl stay as they were', t => {
