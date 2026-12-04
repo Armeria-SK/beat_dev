@@ -279,9 +279,9 @@ export async function runRuntimeTurn(deps: RuntimeTurnDeps, input: RuntimeTurnIn
     const content = redactExact(paragraph, secrets, true);
     paragraph = '';
     if (content.trim() === '') return;
-    const from = Math.max(0, messageFrom - text.length);
+    let shown = content;
+    if (hidePlans) { const from = messageFrom - text.length; shown = content.slice(0, from) + hidePlanBlocks(content.slice(from), tool => engineText(language, 'runtime.plan_block_written', { block: engineText(language, PLAN_BLOCK_NAME[tool]) })); }
     text += content;
-    const shown = hidePlans ? content.slice(0, from) + hidePlanBlocks(content.slice(from), tool => engineText(language, 'runtime.plan_block_written', { block: engineText(language, PLAN_BLOCK_NAME[tool]) })) : content;
     save({ role: 'assistant', content: stoppedPartway ? `${shown}\n\n${engineText(language, 'runtime.stopped_partway')}` : shown });
   };
   // 実行役が言ってきた入力は、伏せてから保存し・画面へ出す（鍵らしい名前の値、環境の API キーの値、長すぎる入力）

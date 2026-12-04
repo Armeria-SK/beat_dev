@@ -188,7 +188,7 @@ test('Codex の計画モード: 返事の中の計画・受け入れの塊を be
   assert.deepEqual((r.s.app.db.prepare('SELECT tool FROM tool_calls ORDER BY rowid').all() as Array<{ tool: string }>).map(row => row.tool), ['plan_write', 'acceptance_write'], 'written through beat\'s own tools');
   assert.ok(r.events.some(e => e.type === 'plan.changed'));
   const shown = r.rows(conversation).filter(m => m.role === 'assistant').map(m => (m as { content: string }).content).join('\n').trimEnd();
-  assert.equal(shown, 'I read the folder. The plan is saved.\n\nWrote the plan.\n\nWrote the list of acceptance items.', 'the owner sees one line for each tag, not the tags (the plan itself is in the Plan pane)');
+  assert.equal(shown, 'I read the folder. The plan is saved.\n\nSent the plan to beat (result in the row below).\n\nSent the list of acceptance items to beat (result in the row below).', 'the owner sees one line for each tag, not the tags (the plan itself is in the Plan pane)');
   assert.deepEqual(toolRows(r, conversation).map(m => [m.name, m.isError, m.gate]), [
     ['codex:commandExecution', true, { by: 'guard', key: 'plan_mode' }], ['codex:fileChange', true, { by: 'guard', key: 'plan_mode' }],
     ['codex:plan_write', undefined, { by: 'runtime' }], ['codex:acceptance_write', undefined, { by: 'runtime' }],
@@ -220,6 +220,19 @@ test('Codex の塊が読めない・beat の道具が断る（秘密の文字列
   await settled(r.s.app, second.runId);
   assert.equal(r.s.app.plans.view(projectId, second.conversation).content, null, 'a secret-looking plan is refused by the same check as beat\'s own plan tool');
   assert.equal(toolRows(r, second.conversation)[0]!.isError, true);
+});
+
+test('Codex の受け入れの塊が読めても beat の道具に断られる（source・check が無い）ときは、返事の行は「書いた」と言わず、結果は下の行へ回す', async t => {
+  const r = await rig(t, { kind: 'codex' });
+  const { id: projectId } = await r.product();
+  await r.check();
+  r.runtime.script = feed => { feed.push({ type: 'text', delta: '<beat-acceptance>{"items":[{"result":"It works"}]}</beat-acceptance>' }); feed.done(); };
+  const { conversation, runId } = await start(r, projectId);
+  await settled(r.s.app, runId);
+  const shown = r.rows(conversation).filter(m => m.role === 'assistant').map(m => (m as { content: string }).content).join('\n').trim();
+  assert.equal(shown, 'Sent the list of acceptance items to beat (result in the row below).');
+  assert.deepEqual(rowsOf(r, conversation), [['codex:acceptance_write', true]]);
+  assert.equal(r.s.app.acceptance.read(projectId, conversation), undefined);
 });
 
 const BLOCK = (plan: string) => `<beat-plan language="en">\n${plan}\n</beat-plan>`;

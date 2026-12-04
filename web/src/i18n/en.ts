@@ -1723,7 +1723,7 @@ export const en = {
   'ui.pending.rememberConfirm': 'Approve and remember',
   'ui.pending.rememberPush': 'Pushes in this product will run without asking, including commits you have not seen: beat also skips its check of what the push sends.',
   'ui.pending.rememberOutside': 'This also runs without asking after a run has read text from elsewhere (web pages, downloads, files from others). Text there could steer a run into using it.',
-  'ui.pending.approveReply': 'Approve this time only',
+  'ui.pending.approveReply': 'Approve for this reply',
   'ui.pending.reject': 'Reject',
   'ui.pending.rejectReason': 'Reason (optional, goes back to the task)',
   'ui.pending.cancel': 'Cancel',

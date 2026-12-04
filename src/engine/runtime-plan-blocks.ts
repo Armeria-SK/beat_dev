@@ -103,7 +103,7 @@ export const planBlocksOf = (text: string): PlanBlock[] => scan(linesOf(text)).m
 // 持ち主に見せる返事の文から、取り出せた塊（planBlocksOf が読むもの）を、塊ごとの 1 行に置き換える。読めなかった塊はそのまま残す（中身が持ち主に見えるように）
 export function hidePlanBlocks(text: string, line: (tool: PlanBlockTool) => string): string {
   const lines = linesOf(text);
-  for (const found of scan(lines).filter(f => 'input' in f.block).sort((a, b) => b.from - a.from)) lines.splice(found.from, found.to - found.from + 1, line(found.block.tool), ...(found.rest.trim() === '' ? [] : [found.rest]));
+  for (const found of scan(lines).filter((f, _, all) => 'input' in f.block && !all.some(g => g !== f && g.from <= f.from && f.to <= g.to)).sort((a, b) => b.from - a.from)) lines.splice(found.from, found.to - found.from + 1, line(found.block.tool), ...(found.rest.trim() === '' ? [] : [found.rest]));
   return lines.join('\n');
 }
 

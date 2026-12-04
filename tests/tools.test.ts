@@ -649,7 +649,7 @@ test('PowerShell の引数: 文字コードの設定のあと、コマンドの�
 const autoShell = resolveShell('auto');
 const powershellAuto = process.platform === 'win32' && /^(?:powershell|pwsh)$/u.test(autoShell.name);
 
-test('PowerShell の前置き: npm・pnpm・yarn の .ps1 の shim には、ガードと同じ探し方で見つけた .cmd への別名を固定の文で置く', { skip: process.platform !== 'win32' && 'Windows の PATHEXT の探し方' }, t => {
+test('PowerShell の前置き: npm・npx・pnpm・yarn の .ps1 の shim には、ガードと同じ探し方で見つけた .cmd への別名を固定の文で置く', { skip: process.platform !== 'win32' && 'Windows の PATHEXT の探し方' }, t => {
   const root = tempDir(t);
   const both = join(root, "it's ‘q’‚r‛");
   const ps1Only = join(root, 'ps1-only');
