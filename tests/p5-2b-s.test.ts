@@ -209,6 +209,19 @@ test('5-2b-s 取り消したまま答えていない急ぐ質問は、戻すと�
   assert.equal(s.app.tasks.get(task.id)!.status, 'waiting');
 });
 
+test('5-2b-s 「Stop the Build」を選んで取り消したタスクを戻すと、聞き直す（実行待ちにしない）', async t => {
+  const s = await setup(t);
+  const task = s.app.tasks.create({ title: 'Guarded', origin: 'user', actor: 'user' });
+  s.app.tasks.setWaiting(task.id, 'question', 'Files changed?');
+  const asked = s.app.questions.addGuardedStop({ projectId: null, taskId: task.id, conversationId: null, question: 'Files changed?' });
+  s.app.tasks.finish(task.id, 'cancelled', null, 'user');
+  assert.equal((await s.json(`/api/questions/${asked.id}/answer`, 'POST', { choice: 1 })).status, 200);
+  assert.equal(s.app.tasks.get(task.id)!.status, 'cancelled');
+  assert.equal(s.app.tasks.uncancel(task.id, 'user').status, 'waiting');
+  const open = s.app.questions.list({ status: 'open', taskId: task.id });
+  assert.deepEqual(open.map(row => row.question), ['Files changed?'], '同じ質問をもう一度立てる');
+});
+
 function prepare(t: { after: (fn: () => void) => void }) {
   const dir = tempDir(t);
   const paths = resolvePaths(dir);
