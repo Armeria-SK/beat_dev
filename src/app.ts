@@ -770,14 +770,19 @@ export class App {
   // 止まりきらないものがあっても、ms で待ちを切って閉じる（close だけだと、まだ動いている実行が閉じた DB に書きに行く）
   async shutdown(ms = 30_000): Promise<void> {
     if (this.#closed) return;
-    if (this.#mergeTimer) clearInterval(this.#mergeTimer);
+    clearInterval(this.#mergeTimer);
     this.#replayStop.abort();
     this.worker.stop();
-    this.engine.saveQueued();
-    const work = [this.engine.close(), this.worker.idle(), this.research.close(), this.background.stopAll(), this.mcp.stop(), this.browser.close(), this.#impersonation.close(), this.#processes.closeAll(), ...this.#work];
+    // 待たせている発言は、止めた実行が終わるときに、その返事のあとへ順に保存される（先に保存すると、止めた返事が発言より後ろに並ぶ）
+    const stopping = [this.engine.close(), this.worker.idle(), this.research.close(), this.background.stopAll(), this.mcp.stop(), this.browser.close(), this.#impersonation.close(), this.#processes.closeAll()];
+    const drained = (async () => {
+      await Promise.allSettled(stopping);
+      // 止めている間に始まった実行・足された片付け（終わったタスクの裏のコマンドを止めるなど）も、なくなるまで待つ
+      while (this.#work.size || this.engine.activeRuns().length) await Promise.allSettled([this.engine.close(), ...this.#work]);
+      return false;
+    })();
     let timer: NodeJS.Timeout | undefined;
-    // 止めている間に足された片付け（終わったタスクの裏のコマンドを止めるなど）も、もう 1 回だけ待つ
-    const late = await Promise.race([Promise.allSettled(work).then(() => Promise.allSettled([...this.#work])).then(() => false), new Promise<boolean>(resolve => { timer = setTimeout(resolve, ms, true); })]);
+    const late = await Promise.race([drained, new Promise<boolean>(resolve => { timer = setTimeout(resolve, ms, true); })]);
     clearTimeout(timer);
     if (late) this.log(`[WARN] Some work had not stopped ${ms / 1000} s after shutting down began; closing anyway`);
     this.close();
@@ -787,7 +792,7 @@ export class App {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
-    if (this.#mergeTimer) clearInterval(this.#mergeTimer);
+    clearInterval(this.#mergeTimer);
     this.#gitNoticeOff();
     this.#replayStop.abort();
     this.runtimeApprovals.close();

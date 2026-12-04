@@ -262,7 +262,7 @@ test('実行の途中で落ちて、起動し直したあとのやり直しも�
     const rows = second.pending.list({ status: 'waiting' });
     assert.deepEqual(rows.map(r => [r.kind, r.tainted]), [['judge', true]], '再起動後のやり直しも外から読んだ扱いで積まれる');
     assert.ok(judgeTextOf(adapter.judged[0]!).includes(TAINTED_NOTE));
-  } finally { await second.shutdown(); await new Promise(resolve => setTimeout(resolve, 50)); }
+  } finally { await second.shutdown(); }
 });
 
 // ── 文だけの返事が切れて beat が続きを頼んだとき（model-auto PR B）の安全の見張り ──

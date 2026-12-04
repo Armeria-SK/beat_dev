@@ -23,6 +23,7 @@ const en = {
   'run.stopped': 'Scout run stopped: {reason}',
   'stop.off': 'background work was turned off',
   'stop.paused': 'background work was paused',
+  'stop.shutdown': 'beat was shutting down',
   'stop.mode': 'the product research mode was turned off',
   'stop.route': 'no model is set for the scout (routing.scout)',
   'stop.archived': 'the product was archived',

@@ -577,7 +577,7 @@ export class BackgroundJobs {
   // beat を止める: 新しいコマンドを断り、動いているものを止めて、入れ物の手伝いが閉じ終わるまで待つ（closeAll は待たずにその場で止める）
   async stopAll(): Promise<void> {
     this.#closed = true;
-    await Promise.all([...this.#jobs.values()].map(async job => { await this.#halt(job, 'system'); await job.opened; await job.runJob?.close(); }));
+    await Promise.allSettled([...this.#jobs.values()].map(async job => { await this.#halt(job, 'system'); await job.opened; await job.runJob?.close(); }));
   }
 
   closeAll(): void {

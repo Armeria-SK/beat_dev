@@ -46,8 +46,7 @@ async function setup(t: { after: (fn: () => void) => void }, edit: (c: AppConfig
     adapterOverride: p => (adapter = new FakeAdapter(p)),
   });
   await app.status.probeAll(app.config());
-  let closed = false;
-  const close = () => { if (!closed) { closed = true; app.close(); } };
+  const close = () => app.close();
   t.after(() => app.shutdown());
   const product = (name: string, checkCommand: string | null = 'node check.js') => {
     const root = join(tempDir(t), name);

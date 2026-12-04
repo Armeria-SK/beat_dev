@@ -90,7 +90,7 @@ export function createShutdown(steps: ShutdownSteps): Shutdown {
     closing = true;
     // どの段で投げても、止める待ちの時計が切れるか、止め終わるかで finish に着く（app.shutdown も自分の上限 30 秒で切るので、時計はそれより長くする）
     const wait = new Promise<void>(resolve => { timer = setTimeout(resolve, steps.drainWaitMs ?? 35_000); });
-    log('[INFO] Shutting down…');
+    log('[INFO] Shutting down… (press Ctrl+C again to stop now)');
     try { steps.closeWeb(); } catch (error) { log(`[ERROR] Failed to close the web server: ${printable(error, steps.secrets)}`); }
     // drain が同期で投げたときも、待ちが失敗した扱い（= すぐ finish）になる
     const stopped = new Promise<unknown>(resolve => { resolve(steps.drain()); });

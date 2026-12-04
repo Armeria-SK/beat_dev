@@ -41,14 +41,8 @@ type Options = NonNullable<Parameters<typeof startApp>[1]>;
 
 async function setup(t: Parameters<typeof startApp>[0], options: Options = {}) {
   const products = realpathSync.native(trackedTempDir());
-  let jobs: BackgroundJobs | undefined;
-  t.after(async () => {
-    const running = new Set(jobs?.list().filter(job => job.state === 'running').map(job => job.conversationId));
-    for (const conversationId of running) await jobs!.stopWhere({ conversationId });
-  });
   const s = await startApp(t, { models: [fakeModel('m1')], projectFolderExempt: [products], tools: builtinTools(), judge: '{"decision":"allow","reason":"fits"}', ...options });
-  jobs = s.app.background;
-  t.after(async () => { s.app.background.closeAll(); await removeDir(products); });
+  t.after(() => removeDir(products));
   const product = async (name: string) => {
     const dir = join(products, name);
     mkdirSync(dir, { recursive: true });
@@ -357,7 +351,6 @@ test('6-2: 止まる時: shell_stop・会話をしまう・タスクが終わる
   assert.equal(stateOf(s, otherJob), 'running');
 
   s.app.close();
-  Object.assign(s.app, { close: () => undefined });
   assert.equal(stateOf(s, otherJob), 'stopped', 'App.close stops everything');
   assert.equal(s.app.background.get(otherJob)!.stoppedBy, 'system');
 });

@@ -352,7 +352,7 @@ test('添付の無い履歴の上で始まる実行（もう一度）は、今�
   assert.equal(roles(s).at(-1), 'assistant:書きました');
 });
 
-test('終了するとき、待たせている発言は保存だけして残す（メモリの中だけの待ちが、再起動で消えない）。新しい実行は始めない', async t => {
+test('終了するとき、待たせている発言は止めた返事のあとに保存だけして残す（メモリの中だけの待ちが、再起動で消えない。やり直せる）。新しい実行は始めない', async t => {
   const dir = tempDir(t);
   const paths = resolvePaths(dir);
   mkdirSync(paths.data, { recursive: true });
@@ -366,8 +366,14 @@ test('終了するとき、待たせている発言は保存だけして残す�
   const open = () => new App({ paths, databasePath, log: () => undefined, workerTimers: false, adapterOverride: provider => { const made = new FakeAdapter(provider); adapters.push(made); return made; } });
 
   const first = open();
-  const g = gate();
-  adapters[0]!.scripts = [after(g, say('届かない返事'))];
+  const streamed = gate();
+  // 返事を途中まで書いてから、止められるまで待つ
+  adapters[0]!.scripts = [async function* (req) {
+    yield { type: 'text', delta: '途中の返事' };
+    streamed.open();
+    await new Promise<void>(resolve => req.signal.addEventListener('abort', () => resolve(), { once: true }));
+    throw req.signal.reason;
+  }];
   await first.status.probeAll(first.config());
   const sent = first.engine.send(CONVERSATION, '最初の発言');
   assert.ok(sent.ok);
@@ -376,13 +382,13 @@ test('終了するとき、待たせている発言は保存だけして残す�
   assert.equal(first.engine.send(CONVERSATION, '待たせた発言 1').ok, true);
   assert.equal(first.engine.send(CONVERSATION, '待たせた発言 2').ok, true);
   assert.equal(first.engine.pending(CONVERSATION).length, 2);
-  first.close();
-  await new Promise(resolve => setTimeout(resolve, 50));
+  await streamed.promise;
+  await first.shutdown();
 
   // 一時フォルダを消す前に DB を閉じる（Windows では開いたままだと消せない）
   const second = open();
   try {
-    assert.deepEqual(second.conversations.messages(CONVERSATION).map(m => `${m.role}:${m.text}`), ['user:最初の発言', 'user:待たせた発言 1', 'user:待たせた発言 2'], '待たせていた発言が、送った順に残っている');
+    assert.deepEqual(second.conversations.messages(CONVERSATION).map(m => `${m.role}:${m.text.slice(0, 5)}`), ['user:最初の発言', 'assistant:途中の返事', 'user:待たせた発', 'user:待たせた発'], '止めた返事のあとに、待たせていた発言が送った順に残っている');
     assert.equal(second.runs.recent(10).length, 1, '終了のときに新しい実行は始めない');
   } finally { await second.shutdown(); }
 });

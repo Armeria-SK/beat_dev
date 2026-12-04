@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -18,7 +18,7 @@ import type { Task } from '../src/tasks/store.ts';
 import { Worker } from '../src/tasks/worker.ts';
 import { createWebServer } from '../src/web/server.ts';
 import { isScoutState } from '../web/src/ui/scout.ts';
-import { FakeAdapter, fail, reply, type Script, tempDir, testConfig, trackedTempDir } from './helpers.ts';
+import { FakeAdapter, fail, removeDir, reply, type Script, tempDir, testConfig, trackedTempDir } from './helpers.ts';
 import { MIN, toolCall } from './helpers/task-app.ts';
 
 const gitAvailable = spawnSync('git', ['--version']).status === 0;
@@ -60,8 +60,7 @@ async function setup(t: { after: (fn: () => void) => void }, options: Options = 
   await app.status.probeAll(app.config());
   const close = () => app.shutdown();
   t.after(close);
-  // 実行の終わりのあとも git を使う後片づけが少し続くので、閉じたあとに、イベントループを止めずに待ちながら消す
-  if (!options.dir) t.after(async () => { for (let i = 0; ; i += 1) { try { rmSync(dir, { recursive: true, force: true }); return; } catch (error) { if (i >= 50) throw error; await new Promise(resolve => setTimeout(resolve, 100)); } } });
+  if (!options.dir) t.after(() => removeDir(dir));
   const root = join(dir, 'shop');
   let projectId = app.projects.list()[0]?.id;
   if (!projectId) {

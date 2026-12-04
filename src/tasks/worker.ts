@@ -261,6 +261,8 @@ export class Worker {
     this.#stopped = true;
     clearTimeout(this.#timer);
     this.#timer = undefined;
+    // 動いている考える実行・直す実行も止める（直す実行の確かめのコマンドは engine の停止では止まらない）。止めた理由を残すので、直しの失敗には数えない
+    this.#guardScout(() => 'stop.shutdown');
   }
 
   requestRun(taskId: string): void {
@@ -668,7 +670,8 @@ export class Worker {
     release();
     try {
       const result = await started.done;
-      if (engine.wasPreempted(started.runId)) { reviews.requeue(job.id); return 'ran'; }
+      // 譲った・beat を止めて止まった振り返りは積み直す（失敗にすると、同じきっかけでは二度と積まれない）
+      if (engine.wasPreempted(started.runId) || (engine.closing && !result.ok && result.errorKind === 'cancelled')) { reviews.requeue(job.id); return 'ran'; }
       if (result.ok && result.truncated) {
         // 切れた振り返りは、最後まで書けていないので使わない（見た発言の位置も進めず、整理の案も出さない。次のきっかけでやり直す）
         reviews.finish(job.id, 'failed', taskText(language, 'review.truncated'));
@@ -729,16 +732,16 @@ export class Worker {
   #whileScout(c: AppConfig): void {
     const now = this.#now();
     if (providerModels(c).length) this.#d.tasks.spawnDueSchedules();
-    this.#guardScout(c);
+    this.#guardScout(run => this.#scoutStopReason(c, run));
     if (this.#stopped || this.#d.autoSchedule === false || !this.#scoutRunning()) return;
     const at = Math.min(this.#d.tasks.nextWakeAt({ mayBranch: mayBranch(c) }) ?? Infinity, this.#budgetFreeAt(c, now) ?? Infinity, now + IDLE_POLL_MS);
     this.#schedule(Math.max(1000, at - now));
   }
 
-  #guardScout(c: AppConfig): void {
+  #guardScout(reason: (run: WorkerRunning) => ScoutMessageKey | undefined): void {
     const run = this.#scoutRunning();
     if (!run || this.#scoutStops.has(run.runId)) return;
-    const why = this.#scoutStopReason(c, run);
+    const why = reason(run);
     if (!why) return;
     this.#scoutStops.set(run.runId, why);
     this.#d.engine.stop(run.runId);

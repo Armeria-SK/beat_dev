@@ -242,6 +242,18 @@ test('R-4 4: ワーカーの一時停止中・保管した会話・取り消し�
   assert.equal(notices(s).length, 3, '取り消しの知らせは保存される');
 });
 
+test('R-4 4b: beat を止めているあいだに届いた知らせでは起こさない（起こしても、その場で止まる実行が残るだけ）', async t => {
+  const s = await taskApp(t);
+  await chatOnce(s);
+  const before = chatRuns(s).length;
+  const task = madeIn(s, 'during shutdown');
+  await s.app.engine.close();
+  s.app.tasks.finish(task.id, 'done', 'x', 'beat');
+  await idle(s);
+  assert.equal(chatRuns(s).length, before, '止めているあいだに起きた');
+  assert.equal(notices(s).length, 1, '知らせは保存される');
+});
+
 test('R-4 5: 回の最後の往復のあいだに届いた知らせは、回が終わってから起こす。持ち主が止めた回のあとは起こさない', async t => {
   const s = await taskApp(t, c => { c.providers[0]!.maxParallel = 2; });
   await chatOnce(s);
