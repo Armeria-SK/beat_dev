@@ -719,6 +719,7 @@ export const en = {
   'ui.ev.passed': (command: string) => `${command} · passed`,
   'ui.ev.failed': (command: string) => `${command} · failed`,
   'ui.ev.held': (command: string) => `${command} · held in Pending`,
+  'ui.ev.timedOut': (command: string, seconds: number) => `${command} · stopped at the ${seconds} s limit, could not be checked in time`,
   'ui.ev.notDone': (reason: string) => `Not done: ${reason}`,
   'ui.pf.filter': 'Product',
   'ui.pf.product': 'Product',

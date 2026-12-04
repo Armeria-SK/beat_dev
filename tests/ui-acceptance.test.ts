@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Acceptance, AcceptanceItem, PlanDoc } from '../web/src/api.ts';
-import { t } from '../web/src/i18n/index.ts';
+import { setExplainLanguage, t } from '../web/src/i18n/index.ts';
 import { acceptanceMeta, checkLabel, conversationLink, evidenceLines, itemDetails, outsideContent, showAcceptance, shownItems, shownNotDoing, sourceLabel, stateLabel } from '../web/src/ui/acceptance.ts';
 
 // 受け入れの一覧の表示（beat 3-1b-u）。画面を持たない決まり: 並べ方・札の言葉・開いた中身（web/src/ui/acceptance.ts）。
@@ -162,6 +162,22 @@ test('ui/acceptance: claimed は分かるが reason が知らない値なら、�
   const why = itemDetails(odd).find(d => d.label === 'ui.acc.detail.why');
   assert.ok(why && 'note' in why);
   assert.equal(why.note, 'ui.acc.reason.not_found');
+});
+
+test('ui/acceptance (gate-timeout): 時間切れの証拠は「失敗」でなく、上限の秒数つきの「時間内に確かめられなかった」で出す', () => {
+  const timedOut = { tool: 'shell_run', command: 'node slow.js', timedOut: true, seconds: 120, at: 1 };
+  setExplainLanguage('en');
+  try {
+    assert.deepEqual(evidenceLines([timedOut]), [{ text: 'node slow.js · stopped at the 120 s limit, could not be checked in time' }]);
+    assert.deepEqual(evidenceLines([timedOut], { short: true }), evidenceLines([timedOut]), '短い写し（Awaiting check のカード）でも同じ行');
+    assert.equal(itemDetails(item('A-1', { state: 'unverified', evidence: [timedOut] })).find(d => d.label === 'ui.acc.detail.evidence' && 'text' in d && /120 s limit/u.test(d.text)) !== undefined, true, '項目の詳しい欄にも出る');
+    assert.deepEqual(evidenceLines([{ tool: 'shell_run', command: 'node slow.js', ok: false, output: 'boom', at: 1 }]), [{ text: 'node slow.js · failed', output: 'boom' }], '本当の失敗は今までどおり');
+    assert.deepEqual(evidenceLines([{ tool: 'shell_run', command: 'node slow.js', ok: true, timedOut: true, seconds: 120, at: 1 }]), [{ text: 'node slow.js · stopped at the 120 s limit, could not be checked in time' }], '時間切れの印があれば「通った」とは出さない');
+    setExplainLanguage('ja');
+    assert.deepEqual(evidenceLines([timedOut]), [{ text: 'node slow.js · 上限の 120 秒で止められ、時間内に確かめられませんでした' }]);
+  } finally {
+    setExplainLanguage('en');
+  }
 });
 
 test('ui/acceptance (backlog 7-9): with short, a tagged call shows the tool and a short readable target, not its input JSON, even when the copied input was cut off; without it the full copy stays (PlanPane details)', () => {

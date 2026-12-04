@@ -245,6 +245,7 @@ export const ja = {
   'ui.check.stale': '表示したあとに変わりました。もう一度見てください。',
   'ui.check.listChanged': 'acceptance.json が beat の外で変えられました',
   'ui.check.listChangedText': 'ファイルが固定した一覧とまた同じになるまで、beat はこのタスクを完了と認めません。ファイルを戻すか、beat を通して一覧を変えてください。',
+  'ui.ev.timedOut': (command: string, seconds: number) => `${command} · 上限の ${seconds} 秒で止められ、時間内に確かめられませんでした`,
   'ui.ev.notDone': (reason: string) => `できませんでした: ${reason}`,
   'ui.pf.restoredUnder': (name: string) => `アーカイブされている ${name} の下に戻りました。サイドバーに出すには、製品を戻してください。`,
   'ui.newtask.needTitle': '題を入れてください',
