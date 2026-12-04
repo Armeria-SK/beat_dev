@@ -1050,3 +1050,24 @@ test('gate-timeout T6: このタスクの中で本当に落ちたあとに時間
   assert.deepEqual([after.status, after.check_state], ['done', 'awaiting']);
   assert.equal(s.events(task.id, 'item_check_failed').length, 1, '前の失敗は失敗に数えたまま');
 });
+
+test('gate-timeout T7: 親のタスクで本当に落ちた項目が、それを受け持つ子のタスクで時間切れになっても、前の失敗を証拠に残す', { timeout: 120_000 }, async t => {
+  const s = await setup(t, c => { c.tools.shell.timeoutSec = ROOMY; });
+  const FLAKY = 'node flaky.js';
+  const p = s.product('shop', [{ result: 'Tests pass', check: command(FLAKY) }]);
+  writeFileSync(join(p.root, 'flaky.js'), "const fs = require('fs'); if (!fs.existsSync('once')) { fs.writeFileSync('once', ''); console.log('1 test failed'); process.exit(1); } setTimeout(() => undefined, 120_000);");
+  const parent = s.task(p.id, ['A-1']);
+  await s.run(parent.id, [done(), toolCall('task_create', { title: 'child', body: 'do A-1', items: ['A-1'] })]);
+  assert.equal(lastText(s.toolTexts(parent.id), 'task_complete').isError, true);
+  const failedMark = s.app.acceptance.itemStates(p.id)['A-1']!;
+  assert.deepEqual([failedMark.state, failedMark.taskId], ['open', parent.id]);
+  const child = s.app.db.prepare('SELECT id FROM tasks WHERE spawned_by = ?').get(parent.id) as { id: string };
+  await s.run(child.id, [done()]);
+  assert.equal(lastText(s.toolTexts(child.id), 'task_complete').isError, false);
+  assert.deepEqual(shellRuns(s), [FLAKY, FLAKY]);
+  const mark = s.app.acceptance.itemStates(p.id)['A-1']!;
+  assert.deepEqual([mark.state, mark.by, mark.taskId], ['unverified', 'gate', child.id]);
+  const copy = mark.evidence[0] as { timedOut?: boolean; failedBefore?: { output?: string } };
+  assert.equal(copy.timedOut, true);
+  assert.match(copy.failedBefore?.output ?? '', /1 test failed/u, JSON.stringify(mark.evidence));
+});

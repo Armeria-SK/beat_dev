@@ -275,7 +275,7 @@ export async function runGate(ctx: ToolContext, task: Task, input: readonly Gate
     } else if (result === 'timed_out') {
       const seconds = itemCommandSeconds(ctx.config);
       const before = list.states[entry.id];
-      const failed = before?.taskId === task.id ? before.evidence.find((e): e is { output?: unknown; at?: unknown } => e !== null && typeof e === 'object' && (e as { tool?: unknown }).tool === 'shell_run' && (e as { ok?: unknown }).ok === false) : undefined;
+      const failed = before?.evidence.find((e): e is { output?: unknown; at?: unknown } => e !== null && typeof e === 'object' && (e as { tool?: unknown }).tool === 'shell_run' && (e as { ok?: unknown }).ok === false);
       const failedBefore = failed ? { failedBefore: { ...(typeof failed.output === 'string' && failed.output ? { output: failed.output } : {}), at: failed.at } } : {};
       marks.push({ id: entry.id, state: 'unverified', evidence: [{ tool: 'shell_run', command: shown, timedOut: true, seconds, ...failedBefore, at }] });
       lines.push(t('state_timed_out', { id: entry.id, seconds }));

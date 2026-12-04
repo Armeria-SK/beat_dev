@@ -247,7 +247,7 @@ export const ja = {
   'ui.check.listChangedText': 'ファイルが固定した一覧とまた同じになるまで、beat はこのタスクを完了と認めません。ファイルを戻すか、beat を通して一覧を変えてください。',
   'ui.ev.timedOut': (command: string, seconds: number) => `${command} · 上限の ${seconds} 秒で止められ、時間内に確かめられませんでした`,
   'ui.ev.timedOutNoLimit': (command: string) => `${command} · 上限の時間で止められ、時間内に確かめられませんでした`,
-  'ui.ev.failedBefore': (line: string) => `${line} · このタスクの中で、その前に失敗しています`,
+  'ui.ev.failedBefore': (line: string) => `${line} · その前に失敗しています`,
   'ui.ev.notDone': (reason: string) => `できませんでした: ${reason}`,
   'ui.pf.restoredUnder': (name: string) => `アーカイブされている ${name} の下に戻りました。サイドバーに出すには、製品を戻してください。`,
   'ui.newtask.needTitle': '題を入れてください',
