@@ -541,7 +541,7 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
   const [picked, setPicked] = useState<number | null>(null);
   const [earlier, setEarlier] = useState<PlanDoc | 'failed' | null>(null);
   const [listing, setListing] = useState(false);
-  useEffect(() => { setListing(false); }, [productId, conversationId]);
+  const focusNext = useRef<'card' | 'button' | null>(null);
   useEffect(() => { if (reveal) { setListing(false); setPicked(null); } }, [reveal]);
   useEffect(() => {
     if (conversationId === undefined) { setPlans(null); return undefined; }
@@ -670,6 +670,12 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
   const step = revealStep({ reveal, accLoaded: acc !== null, accFailed, state, shown });
 
   const away = listing || viewing !== null;
+  useEffect(() => {
+    const want = focusNext.current;
+    if (want === null || (want === 'card') !== listing) return;
+    focusNext.current = null;
+    rootRef.current?.querySelector<HTMLElement>(want === 'card' ? '.ui-plan__card[aria-current="true"]' : '[data-plans]')?.focus();
+  }, [listing, viewing?.n]);
   useEffect(() => {
     if (step === 'none' || step === 'wait' || away) return;
     const section = coverageRef.current;
@@ -810,14 +816,24 @@ export function PlanPane({ productId, conversationId, revision, taskRevision = '
     ? { hint: editHint(acc, change), busy: accBusy, locked: access === 'locked', base: editBase(acc), onEdit: changeItems }
     : undefined;
 
-  const picker = choices.length > 0 && <Button variant="ghost" small data-plans onClick={() => setListing(true)}>{t('ui.plan.all', choices.length)}</Button>;
+  const onScreen = viewing ?? choices.find(p => p.current) ?? null;
+  const picker = choices.length > 0 && (
+    <>
+      {onScreen && <span className="bt-label" data-plan-shown>{t('ui.plan.number', onScreen.n)}</span>}
+      <Button variant="ghost" small data-plans aria-expanded={false} onClick={() => { focusNext.current = 'card'; setListing(true); }}>{t('ui.plan.all', choices.length)}</Button>
+    </>
+  );
 
   if (listing && choices.length > 0) {
-    const awaiting = !planless && action?.kind === 'build';
+    const awaiting = !planless && buildAction({ state, mode: 'read', acc, task, isGit, pending: building, noProvider, change })?.kind === 'build';
+    const leave = () => { focusNext.current = 'button'; setListing(false); };
     return (
-      <div ref={rootRef} className="ui-plan">
-        <div className="bt-pane__bar"><span className="bt-label">{t('ui.plan.all', choices.length)}</span></div>
-        <PlanCards cards={choices.map(p => planCard(p, viewing?.n ?? null, awaiting))} onOpen={card => { setPicked(card.current ? null : card.n); setListing(false); }} />
+      <div ref={rootRef} className="ui-plan" onKeyDown={e => { if (e.key === 'Escape') leave(); }}>
+        <div className="bt-pane__bar">
+          <span className="bt-label">{t('ui.plan.all', choices.length)}</span>
+          <Button variant="ghost" small data-plans-close onClick={leave}>{t('ui.close')}</Button>
+        </div>
+        <PlanCards cards={choices.map(p => planCard(p, viewing?.n ?? null, awaiting))} onOpen={card => { setPicked(card.current ? null : card.n); leave(); }} />
       </div>
     );
   }

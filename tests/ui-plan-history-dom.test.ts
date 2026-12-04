@@ -215,6 +215,71 @@ test('ui/PlanPane（DOM）plan-cards: a reveal that arrives while the list (or a
   }
 });
 
+const shownPlan = () => document.body.querySelector('.bt-pane__bar [data-plan-shown]')?.textContent ?? null;
+const key = (name: string) => update(() => { document.activeElement!.dispatchEvent(new window.KeyboardEvent('keydown', { key: name, bubbles: true })); });
+
+test('ui/PlanPane（DOM）plan-cards: the bar names the plan on screen, and only when the conversation has more than one', async () => {
+  let list: PlanEntry[] = [{ ...TWO, n: 1 }];
+  serve(() => list);
+  const props = { productId: PRODUCT, conversationId: CHAT, revision: '0', taskRevision: '0', isGit: true };
+  const shown = await render(createElement(PlanPane, props));
+  await settle(); await settle();
+  assert.equal(shownPlan(), null);
+  list = [ONE, TWO];
+  await update(() => shown.root.render(createElement(PlanPane, { ...props, revision: '1' })));
+  await settle(); await settle();
+  assert.equal(shownPlan(), 'Plan 2');
+  assert.equal(listButton()!.getAttribute('aria-expanded'), 'false');
+  await openList();
+  await openCard(1);
+  assert.equal(shownPlan(), 'Plan 1');
+});
+
+test('ui/PlanPane（DOM）plan-cards: keyboard focus follows each switch — the card of the plan on screen when the list opens, the list button when a plan opens', async () => {
+  serve(() => [ONE, TWO]);
+  await render(createElement(PlanPane, { productId: PRODUCT, conversationId: CHAT, revision: '0', taskRevision: '0', isGit: true }));
+  await settle(); await settle();
+  await openList();
+  assert.equal(document.activeElement, card(2));
+  await openCard(1);
+  assert.equal(document.activeElement, listButton());
+  await openList();
+  assert.equal(document.activeElement, card(1));
+  await openCard(2);
+  assert.equal(document.activeElement, listButton());
+});
+
+test('ui/PlanPane（DOM）plan-cards: Close and Escape leave the list for the screen the owner came from', async () => {
+  serve(() => [ONE, TWO]);
+  await render(createElement(PlanPane, { productId: PRODUCT, conversationId: CHAT, revision: '0', taskRevision: '0', isGit: true }));
+  await settle(); await settle();
+  await openList();
+  await click(byText(bar() as HTMLElement, 'button', 'Close'));
+  await settle();
+  assert.equal(cards().length, 0);
+  assert.match(docText(), /new-step/u);
+  assert.equal(document.activeElement, listButton());
+
+  await openList();
+  await openCard(1);
+  await openList();
+  await key('Escape');
+  await settle(); await settle();
+  assert.equal(cards().length, 0);
+  assert.ok(document.body.querySelector('[data-sealed]'), 'back on the earlier plan');
+  assert.equal(document.activeElement, listButton());
+});
+
+test('ui/PlanPane（DOM）plan-cards: the card keeps "Awaiting approval" while the current plan is open for editing', async () => {
+  serve(() => [ONE, TWO], pending);
+  await render(createElement(PlanPane, { productId: PRODUCT, conversationId: CHAT, revision: '0', taskRevision: '0', isGit: true }));
+  await settle(); await settle();
+  await click(byText(bar(), 'button', 'Edit'));
+  assert.equal(byText(bar(), 'button', 'Approve changes and Build'), undefined);
+  await openList();
+  assert.equal(card(2)!.querySelector('[data-awaiting-approval]')?.textContent, 'Awaiting approval');
+});
+
 test('ui/PlanPane（DOM）S-C2: when the owner\'s own Save starts a new plan, the pane says so', async () => {
   serve(() => [{ ...TWO, n: 1 }]);
   await render(createElement(PlanPane, { productId: PRODUCT, conversationId: CHAT, revision: '0', taskRevision: '0', isGit: true }));
