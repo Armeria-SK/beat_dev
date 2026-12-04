@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24.x
@@ -37,6 +39,8 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24.x
@@ -45,6 +49,11 @@ jobs:
         run: |
           git config --global user.name "beat-ci"
           git config --global user.email "beat-ci@users.noreply.github.com"
+      - name: temp folder by its long name (the runner default is the 8.3 short name RUNNER~1)
+        run: |
+          $long = Join-Path $env:USERPROFILE "AppDataLocalTemp"
+          "TEMP=$long" >> $env:GITHUB_ENV
+          "TMP=$long" >> $env:GITHUB_ENV
       - run: npm ci
       - name: tests
         run: node --import ./tests/helpers/tsx-loader.mjs --test --test-reporter=spec --test-shard=${{ matrix.shard }}/8 "tests/**/*.test.ts"
