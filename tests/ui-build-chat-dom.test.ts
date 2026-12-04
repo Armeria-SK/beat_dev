@@ -245,7 +245,7 @@ const buildLive = (drafts: LiveDraft[], counts: { questions?: number; pending?: 
 const running = (extra: Partial<ChatBuild> = {}) => build('running', { conversation_id: TASK_CONV, checklist: { items: STEPS, tainted: false }, ...extra });
 const toolsAfter = (container: HTMLElement) => { const next = row(container)?.nextElementSibling; return next?.matches('.bt-tools') ? next : null; };
 
-test('ui/Conversation（DOM・build-in-chat）: 動いている Build のタスクの会話に今の道具があれば、Build の Notice のすぐ下に running の ToolRow が 1 本（動詞と対象）、その下に Open the session（タスクの会話へ）', async () => {
+test('ui/Conversation（DOM・build-in-chat）: 動いている Build のタスクの会話に今の道具があれば、Build の Notice のすぐ下に running の ToolRow が 1 本（動詞と対象）。タスクの実行の会話への繋ぎ（Open the session）は無い（slim-ui 段 A）', async () => {
   const drafts = [liveDraft({ activeTool: 'shell_run', activeInput: '{"command":"npm test"}', toolCallId: 'c1', toolStartedAt: Date.now() })];
   const { container } = await renderChat([running()], { buildLive: buildLive(drafts) });
   const tools = toolsAfter(container)!;
@@ -255,9 +255,8 @@ test('ui/Conversation（DOM・build-in-chat）: 動いている Build のタス�
   assert.equal(tools.querySelector('.bt-tool__verb')?.textContent, 'Run');
   assert.match(tools.querySelector('.bt-tool__target')?.textContent ?? '', /npm test/u);
   assert.match(tools.querySelector('.bt-tool__meta')?.textContent ?? '', /^running/u);
-  const link = tools.nextElementSibling!.querySelector('a')!;
-  assert.equal(link.textContent, 'Open the session');
-  assert.equal(link.getAttribute('href'), `#/c/${TASK_CONV}`);
+  assert.equal(container.querySelector(`a[href="#/c/${TASK_CONV}"]`), null);
+  assert.equal(container.querySelector('.ui-build__session'), null);
   assert.equal(container.querySelectorAll('.bt-tool--running').length, 1);
 });
 

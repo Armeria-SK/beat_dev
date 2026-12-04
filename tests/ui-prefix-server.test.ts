@@ -23,7 +23,6 @@ interface KanbanProps {
   pendingByTask: ReadonlyMap<string, number>; questionsByTask: ReadonlyMap<string, number>; onOpenChanges?: (target: ChangesTarget) => void;
 }
 const { Kanban } = await loadTsx<{ Kanban: ComponentType<KanbanProps> }>('../web/src/ui/screens/Kanban.tsx', import.meta.url);
-const { TaskScreen } = await loadTsx<{ TaskScreen: ComponentType<{ id: string; revision: string; worker: null; projects: readonly Project[]; pending: number }> }>('../web/src/ui/screens/Task.tsx', import.meta.url);
 
 const gitAvailable = spawnSync('git', ['--version']).status === 0;
 const GIT_ENV = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
@@ -128,22 +127,4 @@ test('ui/Kanban (8-6c, real server): a real Pre-fix from 8-6b reads "Pre-fix · 
   assert.equal(check.querySelector('.bt-card__head .bt-label')?.textContent, en['ui.kanban.prefix.mergeIt']);
   assert.ok(byText(check, 'button', en['ui.kanban.markMerged']));
   assert.equal(check.querySelector('[data-prefix-diff]'), null);
-});
-
-test('ui/Task (8-6c, real server): the task screen of a real Pre-fix names the 8-6b events (Pre-fix, Branch) instead of their raw kinds', { skip: !gitAvailable }, async t => {
-  const s = await realPrefix(t);
-  const kinds = s.app.tasks.events(s.proposal.id).map(e => e.kind);
-  assert.ok(kinds.includes('prefix'), kinds.join(','));
-  await globalThis.fetch(`/api/tasks/${s.proposal.id}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-  for (let i = 0; i < 50 && !s.app.tasks.events(s.proposal.id).some(e => e.kind === 'worktree'); i++) await new Promise(resolve => setTimeout(resolve, 20));
-  assert.ok(s.app.tasks.events(s.proposal.id).some(e => e.kind === 'worktree'), 'rejecting the pre-fix records the branch event');
-  const { container } = await render(createElement(TaskScreen, { id: s.proposal.id, revision: '0', worker: null, projects: s.projects, pending: 0 }));
-  await settle();
-  const titles = [...container.querySelectorAll('.ui-event .bt-row__title')].map(el => el.firstChild?.textContent ?? '');
-  assert.ok(titles.includes(en['tasks.event.prefix']), titles.join(' | '));
-  assert.ok(titles.includes(en['tasks.event.worktree']), titles.join(' | '));
-  assert.ok(!titles.includes('prefix') && !titles.includes('worktree'), 'no raw event kind on the screen');
-  const texts = [...container.querySelectorAll('.ui-event__text')].map(el => el.textContent ?? '');
-  assert.ok(texts.some(text => text.startsWith(`Pre-fix rejected, so the branch ${s.row.branch}`)), texts.join(' | '));
-  assert.ok(!texts.some(text => text.includes('event.prefix')), 'no raw text key');
 });

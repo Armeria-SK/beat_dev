@@ -37,7 +37,7 @@ import { ProductHome } from './screens/ProductHome.tsx';
 import { Runs } from './screens/Runs.tsx';
 import { Schedule } from './screens/Schedule.tsx';
 import { Skills } from './screens/Skills.tsx';
-import { TaskScreen } from './screens/Task.tsx';
+import { TaskRedirect } from './screens/TaskRedirect.tsx';
 import { Settings } from './settings/Settings.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { notificationToast } from './toast-list.ts';
@@ -73,6 +73,7 @@ function viewTitle(t: T, route: Route, conversation: ConversationRow | undefined
     case 'new': return t('ui.session.new');
     case 'chat': return conversation?.title || t('ui.session.untitled');
     case 'overview': return t('ui.nav.overview');
+    case 'task':
     case 'kanban': return t('ui.nav.kanban');
     case 'schedule': return t('ui.nav.schedule');
     case 'notifications': return t('ui.nav.notifications');
@@ -80,7 +81,6 @@ function viewTitle(t: T, route: Route, conversation: ConversationRow | undefined
     case 'skills': return t('ui.nav.skills');
     case 'runs': return t('ui.nav.runs');
     case 'archived': return t('ui.nav.archived');
-    case 'task': return t('ui.nav.task');
     case 'pending': return t('ui.nav.pending');
     case 'questions': return t('ui.nav.questions');
     case 'settings': return t('ui.nav.settings');
@@ -433,7 +433,7 @@ export function App() {
     open: paneCount > 0, onToggle: panes.toggle, onOpenTask: panes.openTask,
     ...(paneProduct ? { onOpenPlan: panes.openPlan, onOpenPending: () => panes.openPane('pending'), onOpenTerminal: panes.openTerminal, onOpenChanges: panes.openChanges } : {}),
   } : undefined;
-  // task-pane P-2: #/c/<会話>/t/<タスク> は、その会話の Tasks の欄でタスクを開く（Task の画面・Runs の Open in pane）
+  // task-pane P-2: #/c/<会話>/t/<タスク> は、その会話の Tasks の欄でタスクを開く（#/tasks/<id> の移す口・Runs の Open in pane）
   const routeTask = route.view === 'chat' && route.taskId && route.id === chatId ? route.taskId : null;
   const openTask = useRef(panes.openTask);
   openTask.current = panes.openTask;
@@ -483,9 +483,9 @@ export function App() {
         ) : (
           <main className="bt-screen" inert={drawer}>
             {behind.view === 'kanban' ? (
-              <Kanban conversations={conversations} drafts={drafts} checklists={checklists} revision={live.taskRevision + live.epoch} projects={projects} pendingByTask={pendingByTask} questionsByTask={questionsByTask} waits={worker?.waiting} onOpenChanges={openChangesOf} />
+              <Kanban conversations={conversations} drafts={drafts} checklists={checklists} revision={live.taskRevision + live.epoch} projects={projects} pendingByTask={pendingByTask} questionsByTask={questionsByTask} waits={worker?.waiting} onOpenChanges={openChangesOf} focusTask={behind.taskId} />
             ) : behind.view === 'task' ? (
-              <TaskScreen key={behind.id} id={behind.id} revision={`${live.taskRevision}:${live.epoch}:${live.pendingRevision}`} worker={worker} projects={projects} pending={pendingByTask.get(behind.id) ?? 0} />
+              <TaskRedirect key={behind.id} id={behind.id} />
             ) : behind.view === 'overview' ? (
               <Overview waiting={waiting} conversations={conversations} drafts={drafts} checklists={checklists} worker={worker} onWorker={setWorker} revision={live.taskRevision + live.epoch} projects={projects} projectsLoaded={live.projectsLoaded} questionCounts={live.questionCounts} pendingCounts={live.pendingCounts} />
             ) : behind.view === 'product' ? (
@@ -523,8 +523,7 @@ export function App() {
             revision={paneProduct ? `${live.planRevisions.get(paneProduct) ?? 0}:${live.epoch}:${runningIn(drafts, conversations, paneProduct)}` : `${live.epoch}`}
             pending={{ waiting: live.pendingWaiting, counts: live.pendingCounts, projects, conversations, revision: pendingRevision, blocking: worker?.blocking, count: live.pendingCounts && paneProduct ? pendingFor(live.pendingCounts, paneProduct) : 0 }}
             questions={{ counts: live.questionCounts, revision: questionRevision, fixRevision, count: paneProduct ? questionsFor(live.questionCounts, paneProduct) : 0 }}
-            kanban={{ conversations, drafts, checklists, revision: live.taskRevision + live.epoch, projects, pendingByTask, questionsByTask, waits: worker?.waiting, count: paneProduct ? kanbanPaneCount(live.tasks.values(), paneProduct) : 0 }}
-            tasks={{ drafts, notices: live.notices, revisions: live.revisions, checklists, epoch: live.epoch, aiName: profile?.name, waits: worker?.waiting, onClearNotices: clearNotices }} />
+            kanban={{ conversations, drafts, checklists, revision: live.taskRevision + live.epoch, projects, pendingByTask, questionsByTask, waits: worker?.waiting, count: paneProduct ? kanbanPaneCount(live.tasks.values(), paneProduct) : 0 }} />
         )}
       </div>
       {drawer && <div className="ui-navveil" onClick={closeDrawer} inert={shut} />}
